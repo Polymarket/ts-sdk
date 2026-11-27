@@ -1054,8 +1054,8 @@ export type PublicClientOptions = {
   /**
    * Optional request authorization applied by the client when needed:
    * `platformApiKey` or `remotePlatformApiKey` for application attribution, or
-   * `builderApiKey`, `relayerApiKey` or `remoteBuilderSigning` for builder and
-   * submission authorization.
+   * `builderApiKey` or `remoteBuilderSigning` for builder signing. A Platform
+   * API Key and a builder key cannot be combined.
    */
   apiKey?: ApiKeyAuthorization;
 

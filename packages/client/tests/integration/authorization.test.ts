@@ -147,16 +147,12 @@ describe('authorization', () => {
 
   describe('platformApiKey', () => {
     it('attributes login and account requests to the key and renews and logs out without it', async ({
-      builderAuthentication,
-      builderCredentials,
       depositWalletAddress,
       depositWalletSigner,
       environment,
       platformKey,
     }) => {
-      const apiKey = platformApiKey(platformKey, {
-        submissionApiKey: builderAuthentication,
-      });
+      const apiKey = platformApiKey(platformKey);
       const fetchSpy = vi.spyOn(globalThis, 'fetch');
       const loggedIn = await createSecureClient({
         apiKey,
@@ -199,15 +195,13 @@ describe('authorization', () => {
           ),
         ).toBe(true);
       }
-      // Builder signing still rides along on the attributed account read.
+      // The account read carries the key and the session, and no builder signing.
       const [orders] = requests.filter((request) =>
         request.url.pathname.endsWith('/v1/me/orders'),
       );
       expect(orders?.headers.get('x-api-key')).toBe(platformKey);
       expect(orders?.headers.get('authorization')).toMatch(/^Bearer /);
-      expect(orders?.headers.get('poly_builder_api_key')).toBe(
-        builderCredentials.key,
-      );
+      expect(orders && submissionHeaders(orders)).toEqual([]);
     });
 
     it('signs in through a backend challenge proxy and logs in directly', async ({
@@ -325,17 +319,14 @@ describe('authorization', () => {
       }
     });
 
-    it('attributes account reads to the key and authorizes relayer reads with a relayer key', async ({
+    it('attributes account reads and wallet reads to the key without application key headers', async ({
       depositWalletAddress,
       depositWalletSigner,
       environment,
       platformKey,
-      relayerAuthentication,
     }) => {
       const secureClient = await createSecureClient({
-        apiKey: platformApiKey(platformKey, {
-          submissionApiKey: relayerAuthentication,
-        }),
+        apiKey: platformApiKey(platformKey),
         environment,
         signer: depositWalletSigner,
         wallet: depositWalletAddress,
@@ -344,7 +335,7 @@ describe('authorization', () => {
 
       try {
         await secureClient.listOpenOrders().firstPage();
-        // Reading execution parameters is relayer-authorized and has no side effect.
+        // Reading execution parameters has no side effect.
         await fetchExecuteParams(secureClient, {
           address: depositWalletAddress,
           type: RelayerTransactionType.WALLET,
@@ -363,12 +354,8 @@ describe('authorization', () => {
       const [executeParams] = requests.filter((request) =>
         request.url.pathname.endsWith('/execute-params'),
       );
-      expect(executeParams?.headers.get('relayer_api_key')).toBe(
-        process.env.POLYMARKET_RELAYER_API_KEY,
-      );
-      expect(executeParams?.headers.get('relayer_api_key_address')).toBe(
-        process.env.POLYMARKET_RELAYER_API_KEY_ADDRESS,
-      );
+      expect(executeParams?.headers.get('authorization')).toMatch(/^Bearer /);
+      expect(executeParams && submissionHeaders(executeParams)).toEqual([]);
     });
 
     it('restores a signer-only session without wallet setup, then binds the deployed Deposit Wallet under the key', async ({
@@ -560,12 +547,10 @@ describe('authorization', () => {
     });
 
     it.runIf(runMeteredTests)(
-      'places and cancels an order on the bearer session with the key and builder signing',
+      'places and cancels an order on the bearer session under the key',
       // Side effect: places one post-only BUY at the market's minimum price and
       // size, which rests without filling, then cancels it.
       async ({
-        builderAuthentication,
-        builderCredentials,
         depositWalletAddress,
         depositWalletSigner,
         environment,
@@ -575,9 +560,7 @@ describe('authorization', () => {
       }) => {
         const market = await findHighVolumeLowPriceMarket(publicClient);
         const secureClient = await createSecureClient({
-          apiKey: platformApiKey(platformKey, {
-            submissionApiKey: builderAuthentication,
-          }),
+          apiKey: platformApiKey(platformKey),
           environment,
           signer: depositWalletSigner,
           wallet: depositWalletAddress,
@@ -608,8 +591,8 @@ describe('authorization', () => {
         restingOrderId = undefined;
         vi.restoreAllMocks();
 
-        // Placement and cancellation both ride on the bearer session, carry the
-        // application key, and are builder-signed by the submission key.
+        // Placement and cancellation both ride on the bearer session and carry
+        // the application key, with no builder signing.
         const orderRequests = sentRequests(fetchSpy).filter((request) =>
           request.url.pathname.endsWith('/v1/orders'),
         );
@@ -617,12 +600,7 @@ describe('authorization', () => {
         for (const request of orderRequests) {
           expect(request.headers.get('authorization')).toMatch(/^Bearer /);
           expect(request.headers.get('x-api-key')).toBe(platformKey);
-          expect(request.headers.get('poly_builder_api_key')).toBe(
-            builderCredentials.key,
-          );
-          expect(request.headers.get('poly_builder_signature')).toEqual(
-            expect.any(String),
-          );
+          expect(submissionHeaders(request)).toEqual([]);
         }
         expect(clientIdOf(secureClient.credentials.accessToken)).toEqual(
           expect.any(String),
@@ -636,7 +614,6 @@ describe('authorization', () => {
       // Side effect: places one post-only BUY at the market's minimum price and
       // size, which rests without filling, then cancels it.
       async ({
-        builderCredentials,
         depositWalletAddress,
         depositWalletSigner,
         environment,
@@ -649,17 +626,10 @@ describe('authorization', () => {
           apiKey: platformApiKey(platformKey),
           environment,
         });
-        const signed: string[] = [];
-        server.use(
-          challengeProxy(backend),
-          remoteBuilderSigner(builderCredentials, signed),
-        );
-        // The browser holds neither the platform key nor the builder secret.
+        server.use(challengeProxy(backend));
+        // The browser does not hold the platform key.
         const secureClient = await createSecureClient({
-          apiKey: remotePlatformApiKey({
-            submissionApiKey: remoteBuilderSigning({ url: signerUrl }),
-            url: challengeUrl,
-          }),
+          apiKey: remotePlatformApiKey({ url: challengeUrl }),
           environment,
           signer: depositWalletSigner,
           wallet: depositWalletAddress,
@@ -694,11 +664,7 @@ describe('authorization', () => {
         vi.restoreAllMocks();
 
         // Orders go directly to the API on the bearer session, without the
-        // application key, and are builder-signed by the remote signer. It also
-        // signs the other builder routes, such as market and wallet reads.
-        expect(signed).toEqual(
-          expect.arrayContaining(['POST /order', 'DELETE /order']),
-        );
+        // application key and without builder signing.
         const orderRequests = sentRequests(fetchSpy).filter((request) =>
           request.url.pathname.endsWith('/v1/orders'),
         );
@@ -709,12 +675,7 @@ describe('authorization', () => {
           );
           expect(request.headers.get('authorization')).toMatch(/^Bearer /);
           expect(request.headers.get('x-api-key')).toBeNull();
-          expect(request.headers.get('poly_builder_api_key')).toBe(
-            builderCredentials.key,
-          );
-          expect(request.headers.get('poly_builder_signature')).toEqual(
-            expect.any(String),
-          );
+          expect(submissionHeaders(request)).toEqual([]);
         }
       },
       120_000,
@@ -814,48 +775,8 @@ describe('authorization', () => {
     );
 
     it.runIf(runMeteredTests)(
-      'reads and transfers under a platform key with a relayer key',
+      'reads and transfers from a browser session signed in through the challenge proxy',
       async ({
-        depositWalletAddress,
-        depositWalletSigner,
-        environment,
-        platformKey,
-        relayerAuthentication,
-      }) => {
-        const secureClient = await createSecureClient({
-          apiKey: platformApiKey(platformKey, {
-            submissionApiKey: relayerAuthentication,
-          }),
-          environment,
-          signer: depositWalletSigner,
-          wallet: depositWalletAddress,
-        });
-
-        try {
-          const { read, transfer } = await readAndTransfer(secureClient);
-          for (const request of [read, transfer]) {
-            expect(request.headers.get('authorization')).toMatch(/^Bearer /);
-            expect(request.headers.get('x-api-key')).toBe(platformKey);
-          }
-          // The relayer key authorizes only the gasless submission.
-          expect(read.headers.get('relayer_api_key')).toBeNull();
-          expect(transfer.headers.get('relayer_api_key')).toBe(
-            process.env.POLYMARKET_RELAYER_API_KEY,
-          );
-          expect(transfer.headers.get('relayer_api_key_address')).toBe(
-            process.env.POLYMARKET_RELAYER_API_KEY_ADDRESS,
-          );
-        } finally {
-          await secureClient.endAuthentication();
-        }
-      },
-      120_000,
-    );
-
-    it.runIf(runMeteredTests)(
-      'reads and transfers from a browser session with remote builder signing',
-      async ({
-        builderCredentials,
         depositWalletAddress,
         depositWalletSigner,
         environment,
@@ -865,17 +786,10 @@ describe('authorization', () => {
           apiKey: platformApiKey(platformKey),
           environment,
         });
-        const signed: string[] = [];
-        server.use(
-          challengeProxy(backend),
-          remoteBuilderSigner(builderCredentials, signed),
-        );
-        // The browser holds neither the platform key nor the builder secret.
+        server.use(challengeProxy(backend));
+        // The browser does not hold the platform key.
         const secureClient = await createSecureClient({
-          apiKey: remotePlatformApiKey({
-            submissionApiKey: remoteBuilderSigning({ url: signerUrl }),
-            url: challengeUrl,
-          }),
+          apiKey: remotePlatformApiKey({ url: challengeUrl }),
           environment,
           signer: depositWalletSigner,
           wallet: depositWalletAddress,
@@ -891,14 +805,9 @@ describe('authorization', () => {
               new URL(environment.predictions.rest).origin,
             );
             expect(request.headers.get('authorization')).toMatch(/^Bearer /);
-            expect(request.headers.get('poly_builder_api_key')).toBe(
-              builderCredentials.key,
-            );
+            expect(submissionHeaders(request)).toEqual([]);
             expect(request.headers.get('x-api-key')).toBeNull();
           }
-          expect(signed).toEqual(
-            expect.arrayContaining(['GET /data/orders', 'POST /submit']),
-          );
         } finally {
           await secureClient.endAuthentication();
         }

@@ -17,37 +17,22 @@ afterEach(() => {
 });
 
 describe('platform adapters', () => {
-  it('forwards submission authorization and takes gasless support from it alone', async () => {
-    const relayer = relayerApiKey({
-      key: 'synthetic-relayer',
-      address: signer,
-    });
-    const direct = platformApiKey(key, { submissionApiKey: relayer });
-    const remote = remotePlatformApiKey({ url: '/challenge' });
+  it('adds no application headers to gasless requests', async () => {
+    const adapters = [
+      relayerApiKey({ key: 'synthetic-relayer', address: signer }),
+      platformApiKey(key),
+      remotePlatformApiKey({ url: '/challenge' }),
+    ];
 
-    expect(
-      new Headers(
-        await direct.authorize({ method: 'POST', path: '/submit' }),
-      ).get('relayer_api_key'),
-    ).toBe('synthetic-relayer');
-    expect(direct.supportGasless).toBe(true);
-    expect(platformApiKey(key).supportGasless).toBe(false);
-    expect(remote.supportGasless).toBe(false);
-    expect(inspect(direct, { depth: 10 })).not.toContain(key);
-  });
-
-  it('rejects a platform adapter nested as submission authorization', () => {
-    expect(() =>
-      platformApiKey(key, {
-        submissionApiKey: platformApiKey('pm_sk_other-synthetic'),
-      }),
-    ).toThrow(/builder or submission/i);
-    expect(() =>
-      remotePlatformApiKey({
-        url: '/challenge',
-        submissionApiKey: remotePlatformApiKey({ url: '/other' }),
-      }),
-    ).toThrow(/builder or submission/i);
+    for (const adapter of adapters) {
+      expect(adapter.isBuilderKey).toBe(false);
+      expect(
+        new Headers(
+          await adapter.authorize({ method: 'POST', path: '/submit' }),
+        ),
+      ).toEqual(new Headers());
+    }
+    expect(inspect(adapters[1], { depth: 10 })).not.toContain(key);
   });
 });
 

@@ -720,7 +720,7 @@ it.each([
 it.each([
   ['POLY_BUILDER_API_KEY', '/v1/orders'],
   ['POLY_BUILDER_API_KEY', '/v1/trading/heartbeats'],
-  ['RELAYER_API_KEY', '/v1/wallets/transactions'],
+  ['POLY_BUILDER_API_KEY', '/v1/wallets/transactions'],
 ])('combines bearer and %s headers on %s', async (header, path) => {
   const pair = tokens();
   const client = await createSecureClient({
@@ -729,8 +729,7 @@ it.each([
     wallet: address,
     credentials: saved(pair),
     apiKey: {
-      isBuilderKey: header === 'POLY_BUILDER_API_KEY',
-      supportGasless: true,
+      isBuilderKey: true,
       authorize: async () =>
         new Headers({ [header]: 'synthetic-application-key' }),
     },
@@ -1207,7 +1206,6 @@ describe('failed secure-client creation owns newly issued sessions', () => {
         credentials: l2Credentials,
         apiKey: {
           isBuilderKey: false,
-          supportGasless: true,
           authorize: async () => ({}),
         },
       }),

@@ -2,15 +2,13 @@ import type { ServiceRequest, ServiceRequestMethod } from './ServiceClient';
 
 /**
  * The upstream credential family that an API key signs for:
- * builder keys sign trading requests, builder keys sign builder RFQ writes,
- * and gasless-capable keys sign wallet requests.
+ * builder keys sign trading requests, builder RFQ writes, and wallet requests.
  */
 type SigningFamily = 'trading' | 'builder-rfq' | 'wallet';
 
 /** The API-key capabilities that select which credential families a key signs. */
 export type ApiKeyCapabilities = {
   isBuilderKey: boolean;
-  supportGasless: boolean;
 };
 
 type SigningRoute = {
@@ -203,7 +201,7 @@ function signs(
     case 'builder-rfq':
       return capabilities.isBuilderKey && method !== 'GET';
     case 'wallet':
-      return capabilities.supportGasless;
+      return capabilities.isBuilderKey;
   }
 }
 

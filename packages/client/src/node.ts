@@ -1,15 +1,10 @@
 import process from 'node:process';
 import { invariant } from '@polymarket/types';
 import { z } from 'zod';
-import { DirectApiKeyAuthorizationSchema } from './authorization';
 import { makeErrorGuard, SigningError, UserInputError } from './errors';
 import { buildHmacSignature } from './hmac';
 import { parseUserInput } from './input';
-import type {
-  ApiKeyAuthorization,
-  ApiKeyAuthorizationOptions,
-  ApiKeyAuthorizationRequest,
-} from './types';
+import type { ApiKeyAuthorization, ApiKeyAuthorizationRequest } from './types';
 
 invariant(
   process.release.name === 'node',
@@ -43,10 +38,6 @@ class LocalBuilderApiKey implements ApiKeyAuthorization {
     return true;
   }
 
-  get supportGasless(): boolean {
-    return true;
-  }
-
   async authorize(request: ApiKeyAuthorizationRequest): Promise<HeadersInit> {
     try {
       const timestamp = Math.floor(Date.now() / 1000);
@@ -72,11 +63,6 @@ class LocalBuilderApiKey implements ApiKeyAuthorization {
   }
 }
 
-export type PlatformApiKeyOptions = {
-  /** Builder or submission authorization sent alongside the platform key, such as `builderApiKey` or `relayerApiKey`. It does not change the platform key's server-bound identity. */
-  submissionApiKey?: ApiKeyAuthorization;
-};
-
 export type PlatformApiKeyError = UserInputError;
 export const PlatformApiKeyError = makeErrorGuard(UserInputError);
 
@@ -87,10 +73,7 @@ export const PlatformApiKeyError = makeErrorGuard(UserInputError);
  * ```
  * @throws {@link PlatformApiKeyError} Thrown for an invalid key.
  */
-export function platformApiKey(
-  key: string,
-  options: PlatformApiKeyOptions = {},
-): ApiKeyAuthorization {
+export function platformApiKey(key: string): ApiKeyAuthorization {
   const secret = parseUserInput(
     key,
     z
@@ -98,39 +81,21 @@ export function platformApiKey(
       .min(1)
       .regex(/^[\x21-\x7e]+$/),
   );
-  const parsed = parseUserInput(
-    options,
-    z.object({ submissionApiKey: DirectApiKeyAuthorizationSchema.optional() }),
-  );
-  return new PlatformAuthorization(secret, parsed.submissionApiKey);
+  return new PlatformAuthorization(secret);
 }
 
 class PlatformAuthorization implements ApiKeyAuthorization {
   readonly #key: string;
-  readonly #directAuthorization: ApiKeyAuthorization | undefined;
-  constructor(
-    key: string,
-    directAuthorization: ApiKeyAuthorization | undefined,
-  ) {
+  constructor(key: string) {
     this.#key = key;
-    this.#directAuthorization = directAuthorization;
   }
   get isBuilderKey(): boolean {
-    return this.#directAuthorization?.isBuilderKey ?? false;
-  }
-  get supportGasless(): boolean {
-    return this.#directAuthorization?.supportGasless ?? false;
+    return false;
   }
   authorizeGateway(): Promise<Record<string, string>> {
     return Promise.resolve({ 'X-API-Key': this.#key });
   }
-  authorize(
-    request: ApiKeyAuthorizationRequest,
-    options?: ApiKeyAuthorizationOptions,
-  ): Promise<HeadersInit> {
-    return (
-      this.#directAuthorization?.authorize(request, options) ??
-      Promise.resolve({})
-    );
+  authorize(): Promise<HeadersInit> {
+    return Promise.resolve({});
   }
 }

@@ -55,11 +55,8 @@ const apiKey: ApiKeyAuthorization = {
   get isBuilderKey() {
     return false;
   },
-  get supportGasless() {
-    return true;
-  },
   authorize() {
-    return Promise.resolve({ RELAYER_API_KEY: 'key' });
+    return Promise.resolve({ POLY_BUILDER_API_KEY: 'key' });
   },
 };
 
@@ -624,8 +621,8 @@ describe('secure client gasless wallet setup', () => {
       expect(request.url).toBe(`${environment.predictions.rest}/cancel-all`);
       expect(request.headers.has('POLY_API_KEY')).toBe(false);
       expect(request.headers.has('POLY_SIGNATURE')).toBe(false);
-      // Order cancellation is not a wallet operation, so the relayer key stays local.
-      expect(request.headers.has('RELAYER_API_KEY')).toBe(false);
+      // The ended client is public, so the application key stays local.
+      expect(request.headers.has('POLY_BUILDER_API_KEY')).toBe(false);
     }
     expect(() => client.predictions).toThrow(
       'This client has ended authentication',
