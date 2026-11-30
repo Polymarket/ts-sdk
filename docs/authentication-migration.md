@@ -128,7 +128,7 @@ Set `predictions.rest` to the gateway origin without `/v1`, because request path
 
 Orders take their owner from the session's trading identity, never from the HTTP credentials.
 
-See [Platform API Keys](platform-api-keys.md) for server-only keys, challenge proxies and builder and submission authorization.
+See [Platform API Keys](platform-api-keys.md) for server-only keys, challenge proxies and builder authorization.
 
 ## Release verification
 

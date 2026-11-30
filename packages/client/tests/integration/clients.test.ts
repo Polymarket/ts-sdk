@@ -711,16 +711,9 @@ describe('clients', () => {
     it.runIf(runMeteredTests)(
       'onboards a new account under a platform key: signs in without a wallet, deploys the Deposit Wallet, then binds it',
       // Side effect: deploys a new Deposit Wallet on Polygon for a random signer
-      // through the gasless relayer, metered against the builder API key.
-      async ({
-        builderAuthentication,
-        environment,
-        platformKey,
-        randomEoaSigner,
-      }) => {
-        const apiKey = platformApiKey(platformKey, {
-          submissionApiKey: builderAuthentication,
-        });
+      // through a gasless transaction.
+      async ({ environment, platformKey, randomEoaSigner }) => {
+        const apiKey = platformApiKey(platformKey);
         const credentials = await createPublicClient({
           apiKey,
           environment,

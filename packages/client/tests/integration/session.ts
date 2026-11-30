@@ -28,6 +28,11 @@ export function clientIdOf(accessToken: string): unknown {
   return accessTokenPayload(accessToken).client_id;
 }
 
+/** Reads the builder code that a session's access token is attributed to, if any. */
+export function builderCodeOf(accessToken: string): unknown {
+  return accessTokenPayload(accessToken).builder_code;
+}
+
 /** Reads the lowercased wallet bound to a session's access token, if any. */
 export function walletClaim(accessToken: string): string | undefined {
   const wallet = accessTokenPayload(accessToken).wallet as string | undefined;

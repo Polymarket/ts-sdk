@@ -720,7 +720,7 @@ it.each([
 it.each([
   ['POLY_BUILDER_API_KEY', '/v1/orders'],
   ['POLY_BUILDER_API_KEY', '/v1/trading/heartbeats'],
-  ['RELAYER_API_KEY', '/v1/wallets/transactions'],
+  ['POLY_BUILDER_API_KEY', '/v1/wallets/transactions'],
 ])('combines bearer and %s headers on %s', async (header, path) => {
   const pair = tokens();
   const client = await createSecureClient({
@@ -729,8 +729,7 @@ it.each([
     wallet: address,
     credentials: saved(pair),
     apiKey: {
-      isBuilderKey: header === 'POLY_BUILDER_API_KEY',
-      supportGasless: true,
+      isBuilderKey: true,
       authorize: async () =>
         new Headers({ [header]: 'synthetic-application-key' }),
     },
@@ -796,7 +795,7 @@ it('sends predictions PUT requests with the session, application key and body, a
     );
     for (const request of puts) {
       expect(request.method).toBe('PUT');
-      expect(request.headers.get('x-api-key')).toBe(platformKey);
+      expect(request.headers.get('x-api-key')).toBeNull();
       expect(request.headers.get('content-type')).toContain('application/json');
       expect(request.headers.get('polymarket_client')).not.toBeNull();
       await expect(request.json()).resolves.toEqual(body);
@@ -1207,7 +1206,6 @@ describe('failed secure-client creation owns newly issued sessions', () => {
         credentials: l2Credentials,
         apiKey: {
           isBuilderKey: false,
-          supportGasless: true,
           authorize: async () => ({}),
         },
       }),

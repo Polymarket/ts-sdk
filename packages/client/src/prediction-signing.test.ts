@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { predictionSigningRequest } from './prediction-signing';
 import type { ServiceRequest, ServiceRequestMethod } from './ServiceClient';
 
-const builderKey = { isBuilderKey: true, supportGasless: true };
-const relayerKey = { isBuilderKey: false, supportGasless: true };
+const builderKey = { isBuilderKey: true };
+const relayerKey = { isBuilderKey: false };
 
 function request(
   method: ServiceRequestMethod,
@@ -68,7 +68,7 @@ describe('predictionSigningRequest', () => {
           '/v1/wallets/collateral-return/submit',
           '{"envelope":{"nonce":"1"},"plan_hash":"0x01"}',
         ),
-        relayerKey,
+        builderKey,
       ),
     ).toMatchObject({ method: 'POST', path: '/submit', body: '{"nonce":"1"}' });
   });
@@ -78,15 +78,10 @@ describe('predictionSigningRequest', () => {
     const submit = request('POST', '/v1/wallets/transactions', '{}');
 
     expect(predictionSigningRequest(order, relayerKey)).toBeUndefined();
-    expect(predictionSigningRequest(submit, relayerKey)).toMatchObject({
+    expect(predictionSigningRequest(submit, relayerKey)).toBeUndefined();
+    expect(predictionSigningRequest(submit, builderKey)).toMatchObject({
       path: '/submit',
     });
-    expect(
-      predictionSigningRequest(submit, {
-        isBuilderKey: true,
-        supportGasless: false,
-      }),
-    ).toBeUndefined();
   });
 
   it('signs gateway heartbeats as the upstream heartbeat with builder credentials only', () => {

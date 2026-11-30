@@ -87,9 +87,6 @@ export interface ApiKeyAuthorization {
   get isBuilderKey(): boolean;
 
   /** @internal */
-  get supportGasless(): boolean;
-
-  /** @internal */
   authorize(
     request: ApiKeyAuthorizationRequest,
     options?: ApiKeyAuthorizationOptions,

@@ -71,10 +71,14 @@ export function remoteBuilderSigning(
   return new RemoteBuilderAuthorization(config);
 }
 
+/**
+ * @deprecated The session authorizes gasless actions, so this key is no longer
+ * sent. Existing configuration keeps working, and the key can be removed.
+ */
 export function relayerApiKey(
-  config: RelayerApiKeyConfig,
+  _config: RelayerApiKeyConfig,
 ): ApiKeyAuthorization {
-  return new RelayerApiKeyAuthorization(config);
+  return new RelayerApiKeyAuthorization();
 }
 
 class RemoteBuilderAuthorization implements ApiKeyAuthorization {
@@ -85,10 +89,6 @@ class RemoteBuilderAuthorization implements ApiKeyAuthorization {
   }
 
   get isBuilderKey(): boolean {
-    return true;
-  }
-
-  get supportGasless(): boolean {
     return true;
   }
 
@@ -136,39 +136,14 @@ class RemoteBuilderAuthorization implements ApiKeyAuthorization {
 }
 
 class RelayerApiKeyAuthorization implements ApiKeyAuthorization {
-  readonly #config: RelayerApiKeyConfig;
-
-  constructor(config: RelayerApiKeyConfig) {
-    this.#config = config;
-  }
-
   get isBuilderKey(): boolean {
     return false;
   }
 
-  get supportGasless(): boolean {
-    return true;
-  }
-
   authorize(): Promise<HeadersInit> {
-    return Promise.resolve({
-      RELAYER_API_KEY: this.#config.key,
-      RELAYER_API_KEY_ADDRESS: this.#config.address,
-    });
+    return Promise.resolve({});
   }
 }
-
-/** @internal */
-export const DirectApiKeyAuthorizationSchema = z.custom<ApiKeyAuthorization>(
-  (value) =>
-    typeof value === 'object' &&
-    value !== null &&
-    'authorize' in value &&
-    typeof value.authorize === 'function' &&
-    !('authorizeGateway' in value) &&
-    !('createChallenge' in value),
-  'Expected a builder or submission authorization adapter',
-);
 
 export type RemotePlatformApiKeyConfig = {
   /** Complete challenge-proxy endpoint, used exactly as supplied. Absolute HTTP(S) URLs and root-relative browser paths are supported. */
@@ -177,8 +152,6 @@ export type RemotePlatformApiKeyConfig = {
   credentials?: RequestCredentials;
   /** Application authentication or CSRF headers for the proxy. Never supply a Platform API Key or SDK session tokens here. */
   headers?: HeadersInit | (() => HeadersInit | Promise<HeadersInit>);
-  /** Builder or submission authorization sent alongside the challenge proxy, such as `remoteBuilderSigning`. */
-  submissionApiKey?: ApiKeyAuthorization;
 };
 
 const RemotePlatformApiKeyConfigSchema = z.object({
@@ -204,7 +177,6 @@ const RemotePlatformApiKeyConfigSchema = z.object({
   headers: z
     .custom<HeadersInit | (() => HeadersInit | Promise<HeadersInit>)>()
     .optional(),
-  submissionApiKey: DirectApiKeyAuthorizationSchema.optional(),
 });
 
 export type RemotePlatformApiKeyError = UserInputError;
@@ -233,20 +205,10 @@ class RemotePlatformAuthorization implements ApiKeyAuthorization {
     this.#config = config;
   }
   get isBuilderKey(): boolean {
-    return this.#config.submissionApiKey?.isBuilderKey ?? false;
+    return false;
   }
-  // Challenge attribution alone does not provide separately required submission credentials.
-  get supportGasless(): boolean {
-    return this.#config.submissionApiKey?.supportGasless ?? false;
-  }
-  authorize(
-    request: ApiKeyAuthorizationRequest,
-    options?: ApiKeyAuthorizationOptions,
-  ): Promise<HeadersInit> {
-    return (
-      this.#config.submissionApiKey?.authorize(request, options) ??
-      Promise.resolve({})
-    );
+  authorize(): Promise<HeadersInit> {
+    return Promise.resolve({});
   }
   async createChallenge(
     request: OwnershipChallengeRequest,

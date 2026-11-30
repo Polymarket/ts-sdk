@@ -62,14 +62,12 @@ describe('Wallet-wide orders', { timeout: 600_000 }, () => {
       environment,
       onTestFinished,
       publicClient,
-      relayerAuthentication,
     }) => {
       const market = await findHighVolumeLowPriceMarket(publicClient, {
         sportsOnly: false,
       });
       const assetId = expectPresent(market.outcomes.yes.tokenId);
       const owner = await createSecureClient({
-        apiKey: relayerAuthentication,
         environment,
         signer: depositWalletSigner,
         wallet: depositWalletAddress,

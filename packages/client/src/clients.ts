@@ -680,12 +680,9 @@ class BaseSecureClient<
     const context = request.path.startsWith('/v1/auth/')
       ? super.context
       : this.context;
-    return this.resolveSecureHeaders(request, async (request) =>
-      resolveGatewayHeaders(
-        context,
-        request,
-        await authorizePredictionsRequest(context, request),
-      ),
+    // The Platform API Key establishes the session; requests on it carry only the session.
+    return this.resolveSecureHeaders(request, (request) =>
+      authorizePredictionsRequest(context, request),
     );
   }
 
@@ -1054,8 +1051,8 @@ export type PublicClientOptions = {
   /**
    * Optional request authorization applied by the client when needed:
    * `platformApiKey` or `remotePlatformApiKey` for application attribution, or
-   * `builderApiKey`, `relayerApiKey` or `remoteBuilderSigning` for builder and
-   * submission authorization.
+   * `builderApiKey` or `remoteBuilderSigning` for builder signing. A Platform
+   * API Key and a builder key cannot be combined.
    */
   apiKey?: ApiKeyAuthorization;
 

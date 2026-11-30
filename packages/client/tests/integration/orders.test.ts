@@ -588,10 +588,15 @@ describe('Orders', { timeout: 60_000 }, () => {
         );
 
         try {
-          const order = await secureClientWithDepositWallet.fetchOrder({
-            orderId,
-          });
-          expect(order).toMatchObject({ id: orderId, assetId: tokenId });
+          // A just-placed order can take a moment to become readable.
+          await vi.waitFor(
+            async () => {
+              await expect(
+                secureClientWithDepositWallet.fetchOrder({ orderId }),
+              ).resolves.toMatchObject({ id: orderId, assetId: tokenId });
+            },
+            { timeout: 10_000, interval: 500 },
+          );
 
           const scoring = await secureClientWithDepositWallet.fetchOrderScoring(
             { orderId },
@@ -629,9 +634,15 @@ describe('Orders', { timeout: 60_000 }, () => {
         try {
           expect(orderId).not.toBe('');
           expect(status).toBe(OrderPostStatus.LIVE);
-          await expect(
-            secureClientWithDepositWallet.fetchOrder({ orderId }),
-          ).resolves.toMatchObject({ id: orderId, assetId: tokenId });
+          // A just-placed order can take a moment to become readable.
+          await vi.waitFor(
+            async () => {
+              await expect(
+                secureClientWithDepositWallet.fetchOrder({ orderId }),
+              ).resolves.toMatchObject({ id: orderId, assetId: tokenId });
+            },
+            { timeout: 10_000, interval: 500 },
+          );
         } finally {
           const result = await secureClientWithDepositWallet.cancelOrder({
             orderId,
@@ -711,11 +722,9 @@ describe('Orders', { timeout: 60_000 }, () => {
       depositWalletAddress,
       depositWalletSigner,
       environment,
-      relayerAuthentication,
     }) => {
       const rateLimitUpdates: RateLimitUpdate[] = [];
       const secureClient = await createSecureClient({
-        apiKey: relayerAuthentication,
         environment,
         onRateLimitUpdate: (update) => {
           rateLimitUpdates.push(update);

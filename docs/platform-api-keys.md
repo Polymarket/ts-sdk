@@ -16,7 +16,7 @@ const client = await createSecureClient({
 });
 ```
 
-The local adapter is server-only. It sends `X-API-Key` to gateway operations, including challenge creation, login and L2 credential migration. Login still requires the signer's ownership signature. Refresh and logout go directly to the gateway using session credentials, without another key exchange. A conflicting login key raises the gateway's `RequestRejectedError`. Perps keeps its own endpoint and authentication.
+The local adapter is server-only. It sends `X-API-Key` only while establishing the session: challenge creation, login, wallet binding and L2 credential migration. Login still requires the signer's ownership signature. The session carries the application attribution from then on, so every other `SecureClient` request, including refresh and logout, sends the session token without the key. A `PublicClient` has no session, so it sends the key on each request. A conflicting login key raises the gateway's `RequestRejectedError`. Perps keeps its own endpoint and authentication.
 
 ## Browser configuration
 
@@ -41,31 +41,20 @@ The proxy receives a JSON body with only `signerAddress` and optional `wallet` a
 
 ## Migrating builder and submission authorization
 
-Use `platformApiKey` for application attribution and `remotePlatformApiKey` for a browser challenge proxy. The `apiKey` slot previously used for builder or submission authorization can now carry a platform adapter. Existing authorization adapters remain supported: `builderApiKey`, `relayerApiKey` and `remoteBuilderSigning` have not been retired or deprecated.
-
-The bearer session authorizes gasless actions on its own. Pass a builder or relayer key through `submissionApiKey` when you want builder attribution or your integration still uses its submission credentials:
+A client uses either a Platform API Key or a Builder API Key, never both. Use `platformApiKey` for application attribution and `remotePlatformApiKey` for a browser challenge proxy. Builder attribution then comes from the session itself, and the platform adapters add no builder headers to any request. The `submissionApiKey` option no longer exists, so remove it and pass the platform adapter alone:
 
 ```ts
-import { builderApiKey, platformApiKey } from '@polymarket/client/node';
+import { platformApiKey } from '@polymarket/client/node';
 
-const apiKey = platformApiKey(process.env.POLYMARKET_PLATFORM_API_KEY!, {
-  submissionApiKey: builderApiKey(await loadBuilderCredentials()),
-});
+const apiKey = platformApiKey(process.env.POLYMARKET_PLATFORM_API_KEY!);
 const client = await createSecureClient({ signer, wallet, apiKey });
 ```
 
-`submissionApiKey` also accepts `relayerApiKey(...)`. The existing API supports one builder/submission authorization adapter at a time. The platform adapter keeps the key on gateway requests and delegates the existing builder/submission headers to the supplied adapter. Direct endpoints do not receive the Platform API Key.
-
-A browser can retain its existing signing endpoint:
-
 ```ts
-const apiKey = remotePlatformApiKey({
-  url: '/api/auth/challenge',
-  submissionApiKey: remoteBuilderSigning({ url: '/api/builder/sign' }),
-});
+const apiKey = remotePlatformApiKey({ url: '/api/auth/challenge' });
 ```
 
-The challenge endpoint never receives signatures or SDK tokens. The existing builder-signing endpoint retains its separate authorization and signing contract. Gasless actions (Deposit Wallet deployment, transfers and other gasless transactions, collateral return, and session-key authorization and revocation) need only the bearer session. A builder or relayer key passed as `submissionApiKey` still adds its headers to them.
+The challenge endpoint never receives signatures or SDK tokens. The bearer session authorizes gasless actions on its own. These include Deposit Wallet deployment, transfers and other gasless transactions, collateral return, and session-key authorization and revocation. `relayerApiKey` is deprecated and sends nothing, so existing configuration keeps working and the key can be removed. Integrations that do not use a Platform API Key can keep `builderApiKey` or `remoteBuilderSigning`, which still sign gasless actions and orders.
 
 For saved bearer credentials, use the same `createSecureClient({ signer, credentials, apiKey })` workflow with the plain `{ accessToken, refreshToken }` pair; refresh preserves the server-bound application identity. Saved L2 credentials are automatically exchanged directly at `/v1/auth/migrate`, including when using `remotePlatformApiKey`. Migration bypasses the challenge proxy, keeps the L2 secret local, and needs no new wallet signature. The remote challenge adapter does not add application attribution to that exchange. When platform attribution is required, migrate on your server with `platformApiKey`, then restore the returned bearer pair in the browser; the gateway determines the resulting attribution.
 
