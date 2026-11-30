@@ -6,6 +6,7 @@ import {
   buildHmacSignature,
   createPublicClient,
   createSecureClient,
+  type Market,
   OrderPostStatus,
   type PublicClient,
   remoteBuilderSigning,
@@ -546,6 +547,42 @@ describe('authorization', () => {
       }
     });
 
+    it('sends the key on every public request, including from the client a session ends into', async ({
+      depositWalletAddress,
+      depositWalletSigner,
+      environment,
+      platformKey,
+    }) => {
+      const apiKey = platformApiKey(platformKey);
+      const publicClient = createPublicClient({ apiKey, environment });
+      const secureClient = await createSecureClient({
+        apiKey,
+        environment,
+        signer: depositWalletSigner,
+        wallet: depositWalletAddress,
+      });
+      const fetchSpy = vi.spyOn(globalThis, 'fetch');
+      try {
+        await publicClient.listTags({ pageSize: 1 }).firstPage();
+        await secureClient.listOpenOrders().firstPage();
+        const ended = await secureClient.endAuthentication();
+        await ended.listTags({ pageSize: 1 }).firstPage();
+      } finally {
+        vi.restoreAllMocks();
+      }
+
+      const requests = sentRequests(fetchSpy);
+      // A PublicClient has no session, so the key attributes each request.
+      expect(headerValues(requests, '/v1/tags', 'x-api-key')).toEqual([
+        platformKey,
+        platformKey,
+      ]);
+      // The session in between carries the attribution itself.
+      expect(headerValues(requests, '/v1/me/orders', 'x-api-key')).toEqual([
+        null,
+      ]);
+    });
+
     it.runIf(runMeteredTests)(
       'places and cancels an order on the bearer session under the key',
       // Side effect: places one post-only BUY at the market's minimum price and
@@ -676,6 +713,94 @@ describe('authorization', () => {
           expect(request.headers.get('authorization')).toMatch(/^Bearer /);
           expect(request.headers.get('x-api-key')).toBeNull();
           expect(submissionHeaders(request)).toEqual([]);
+        }
+      },
+      120_000,
+    );
+  });
+
+  describe('builder-signed orders', () => {
+    // Side effect for each test: places one post-only BUY at the market's
+    // minimum price and size, which rests without filling, then cancels it.
+    it.runIf(runMeteredTests)(
+      'places and cancels an order signed by a Builder API Key on the bearer session',
+      async ({
+        builderAuthentication,
+        builderCredentials,
+        depositWalletAddress,
+        depositWalletSigner,
+        environment,
+        publicClient,
+      }) => {
+        const market = await findHighVolumeLowPriceMarket(publicClient);
+        const secureClient = await createSecureClient({
+          apiKey: builderAuthentication,
+          environment,
+          signer: depositWalletSigner,
+          wallet: depositWalletAddress,
+        });
+
+        try {
+          const orderRequests = await placeAndCancelRestingOrder(
+            secureClient,
+            market,
+          );
+          expect(orderRequests).toHaveLength(2);
+          for (const request of orderRequests) {
+            expect(request.headers.get('authorization')).toMatch(/^Bearer /);
+            expect(request.headers.get('poly_builder_api_key')).toBe(
+              builderCredentials.key,
+            );
+            expect(request.headers.get('poly_builder_signature')).toEqual(
+              expect.any(String),
+            );
+            expect(request.headers.get('x-api-key')).toBeNull();
+          }
+        } finally {
+          await secureClient.endAuthentication();
+        }
+      },
+      120_000,
+    );
+
+    it.runIf(runMeteredTests)(
+      'places and cancels an order with remote builder signing on the bearer session',
+      async ({
+        builderCredentials,
+        depositWalletAddress,
+        depositWalletSigner,
+        environment,
+        publicClient,
+      }) => {
+        const market = await findHighVolumeLowPriceMarket(publicClient);
+        const signed: string[] = [];
+        server.use(remoteBuilderSigner(builderCredentials, signed));
+        const secureClient = await createSecureClient({
+          apiKey: remoteBuilderSigning({ url: signerUrl }),
+          environment,
+          signer: depositWalletSigner,
+          wallet: depositWalletAddress,
+        });
+
+        try {
+          const orderRequests = await placeAndCancelRestingOrder(
+            secureClient,
+            market,
+          );
+          expect(orderRequests).toHaveLength(2);
+          for (const request of orderRequests) {
+            expect(request.headers.get('authorization')).toMatch(/^Bearer /);
+            expect(request.headers.get('poly_builder_api_key')).toBe(
+              builderCredentials.key,
+            );
+            expect(request.headers.get('x-api-key')).toBeNull();
+          }
+          // The builder secret stays with the remote signer.
+          expect(signed).toEqual(
+            expect.arrayContaining(['POST /order', 'DELETE /order']),
+          );
+        } finally {
+          await secureClient.endAuthentication();
         }
       },
       120_000,
@@ -867,6 +992,40 @@ function remoteBuilderSigner(
 function submissionHeaders(request: SentRequest): string[] {
   return [...request.headers.keys()].filter(
     (name) => name.startsWith('poly_builder_') || name.startsWith('relayer_'),
+  );
+}
+
+/** Places a resting post-only BUY, cancels it, and returns the order requests as sent. */
+async function placeAndCancelRestingOrder(
+  secureClient: SecureClient,
+  market: Market,
+): Promise<SentRequest[]> {
+  const fetchSpy = vi.spyOn(globalThis, 'fetch');
+  let restingOrderId: string | undefined;
+  try {
+    const response = await secureClient.placeLimitOrder({
+      postOnly: true,
+      price: expectPresent(market.trading.minimumTickSize),
+      side: OrderSide.BUY,
+      size: expectPresent(market.trading.minimumOrderSize),
+      tokenId: expectPresent(market.outcomes.yes.tokenId),
+    });
+    const { orderId, status } = expectAcceptedOrderResponse(response);
+    restingOrderId = orderId;
+    expect(status).toBe(OrderPostStatus.LIVE);
+
+    const result = await secureClient.cancelOrder({ orderId });
+    expect(result.canceled).toContain(orderId);
+    restingOrderId = undefined;
+  } finally {
+    vi.restoreAllMocks();
+    if (restingOrderId !== undefined)
+      await secureClient
+        .cancelOrder({ orderId: restingOrderId })
+        .catch(() => undefined);
+  }
+  return sentRequests(fetchSpy).filter((request) =>
+    request.url.pathname.endsWith('/v1/orders'),
   );
 }
 
