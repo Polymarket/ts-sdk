@@ -231,6 +231,7 @@ async function transferWith(setup: {
 
 function expectSession(submission: SentRequest) {
   expect(submission.headers.get('authorization')).toMatch(/^Bearer /);
+  expect(submission.headers.get('x-api-key')).toBeNull();
   expect(relayerKeyHeaders(submission)).toEqual([]);
 }
 
