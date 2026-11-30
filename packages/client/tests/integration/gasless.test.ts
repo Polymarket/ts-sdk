@@ -26,20 +26,20 @@ import { builderCodeOf, type SentRequest, sentRequests } from './session';
 const challengeUrl = 'http://localhost:4010/api/auth/challenge';
 const server = setupServer();
 
+beforeAll(() => {
+  server.listen({ onUnhandledRequest: 'bypass' });
+});
+
+afterEach(() => {
+  server.resetHandlers();
+  vi.restoreAllMocks();
+});
+
+afterAll(() => {
+  server.close();
+});
+
 describe('Gasless', () => {
-  beforeAll(() => {
-    server.listen({ onUnhandledRequest: 'bypass' });
-  });
-
-  afterEach(() => {
-    server.resetHandlers();
-    vi.restoreAllMocks();
-  });
-
-  afterAll(() => {
-    server.close();
-  });
-
   describe('legacy wallet execution', () => {
     it('executes a gasless transaction for a Proxy wallet', async ({
       builderAuthentication,
