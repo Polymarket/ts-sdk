@@ -18,6 +18,9 @@ jobs:
 
       - name: Set Up Repository
         uses: ./.github/actions/setup
+        with:
+          chainguard-username: ${{ secrets.CHAINGUARD_JS_USERNAME }}
+          chainguard-password: ${{ secrets.CHAINGUARD_JS_PASSWORD }}
 
       - name: Test
         run: pnpm test

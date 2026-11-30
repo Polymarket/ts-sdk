@@ -25,6 +25,9 @@ jobs:
 
       - name: Set Up Repository
         uses: ./.github/actions/setup
+        with:
+          chainguard-username: ${{ secrets.CHAINGUARD_JS_USERNAME }}
+          chainguard-password: ${{ secrets.CHAINGUARD_JS_PASSWORD }}
 
       - name: Ensure Changeset Added
         run: pnpm changeset status --since=${{ github.base_ref }}
@@ -32,7 +35,9 @@ jobs:
   verify:
     name: Verify
     uses: ./.github/workflows/verify.yml
+    secrets: inherit
 
   test:
     name: Tests
     uses: ./.github/workflows/tests.yml
+    secrets: inherit
