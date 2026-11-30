@@ -30,18 +30,12 @@ describe('ethers-v5', () => {
 
   it.runIf(runMeteredTests)(
     'places and cancels a limit order',
-    async ({
-      depositWalletAddress,
-      depositWalletPrivateKey,
-      publicClient,
-      relayerAuthentication,
-    }) => {
+    async ({ depositWalletAddress, depositWalletPrivateKey, publicClient }) => {
       const market = await findHighVolumeLowPriceMarket(publicClient);
       const yesTokenId = expectPresent(market.outcomes.yes.tokenId);
       const price = expectPresent(market.trading.minimumTickSize);
       const size = expectPresent(market.trading.minimumOrderSize);
       const secureClient = await createSecureClient({
-        apiKey: relayerAuthentication,
         environment,
         wallet: depositWalletAddress,
         signer: signerFrom(

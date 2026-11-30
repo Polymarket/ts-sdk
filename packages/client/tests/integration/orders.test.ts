@@ -711,11 +711,9 @@ describe('Orders', { timeout: 60_000 }, () => {
       depositWalletAddress,
       depositWalletSigner,
       environment,
-      relayerAuthentication,
     }) => {
       const rateLimitUpdates: RateLimitUpdate[] = [];
       const secureClient = await createSecureClient({
-        apiKey: relayerAuthentication,
         environment,
         onRateLimitUpdate: (update) => {
           rateLimitUpdates.push(update);

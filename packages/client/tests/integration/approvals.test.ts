@@ -116,10 +116,8 @@ describe('Approvals', () => {
       depositWalletAddress,
       depositWalletSigner,
       environment,
-      relayerAuthentication,
     }) => {
       const secureClient = await createSecureClient({
-        apiKey: relayerAuthentication,
         environment,
         signer: depositWalletSigner,
         wallet: depositWalletAddress,
@@ -166,10 +164,8 @@ describe('Approvals', () => {
       depositWalletAddress,
       depositWalletSigner,
       environment,
-      relayerAuthentication,
     }) => {
       const secureClient = await createSecureClient({
-        apiKey: relayerAuthentication,
         environment,
         signer: depositWalletSigner,
         wallet: depositWalletAddress,
@@ -191,10 +187,8 @@ describe('Approvals', () => {
       depositWalletAddress,
       depositWalletSigner,
       environment,
-      relayerAuthentication,
     }) => {
       const secureClient = await createSecureClient({
-        apiKey: relayerAuthentication,
         environment,
         signer: depositWalletSigner,
         wallet: depositWalletAddress,

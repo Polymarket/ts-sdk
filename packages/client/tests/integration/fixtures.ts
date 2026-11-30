@@ -86,16 +86,10 @@ export const it: TestAPI<IntegrationFixtures> =
     },
 
     secureClientWithDepositWallet: async (
-      {
-        depositWalletAddress,
-        depositWalletSigner,
-        environment,
-        relayerAuthentication,
-      },
+      { depositWalletAddress, depositWalletSigner, environment },
       use,
     ) => {
       const secureClient = await createSecureClient({
-        apiKey: relayerAuthentication,
         environment,
         signer: depositWalletSigner,
         wallet: depositWalletAddress,
@@ -104,16 +98,12 @@ export const it: TestAPI<IntegrationFixtures> =
       await use(secureClient);
     },
 
-    newDepositWalletClient: async (
-      { environment, relayerAuthentication },
-      use,
-    ) => {
+    newDepositWalletClient: async ({ environment }, use) => {
       // Intended for vnet-backed tests that give a fresh Deposit Wallet a
       // synthetic collateral balance. Do not use against live funds without an
       // explicit cleanup strategy.
       const signer = createTestSigner(generatePrivateKey());
       const secureClient = await createSecureClient({
-        apiKey: relayerAuthentication,
         environment,
         signer,
       });
@@ -141,6 +131,7 @@ export const it: TestAPI<IntegrationFixtures> =
       );
     },
 
+    // Deprecated and sent nowhere; kept only to prove existing configuration keeps working.
     relayerAuthentication: async ({ skip }, use) => {
       const authorization = relayerApiKey({
         key: loadRequiredEnv('POLYMARKET_RELAYER_API_KEY', skip),

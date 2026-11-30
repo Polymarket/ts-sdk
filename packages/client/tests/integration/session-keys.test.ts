@@ -36,7 +36,6 @@ describe('Session keys', { timeout: 600_000 }, () => {
 
   it('authorizes, lists, uses, and revokes a default-scoped session key', async ({
     annotate,
-    relayerAuthentication,
     depositWalletAddress,
     depositWalletSigner,
     environment,
@@ -47,7 +46,6 @@ describe('Session keys', { timeout: 600_000 }, () => {
       sportsOnly: false,
     });
     const secureClientWithDepositWallet = await createSecureClient({
-      apiKey: relayerAuthentication,
       environment,
       signer: depositWalletSigner,
       wallet: depositWalletAddress,
