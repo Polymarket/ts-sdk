@@ -680,12 +680,9 @@ class BaseSecureClient<
     const context = request.path.startsWith('/v1/auth/')
       ? super.context
       : this.context;
-    return this.resolveSecureHeaders(request, async (request) =>
-      resolveGatewayHeaders(
-        context,
-        request,
-        await authorizePredictionsRequest(context, request),
-      ),
+    // The Platform API Key establishes the session; requests on it carry only the session.
+    return this.resolveSecureHeaders(request, (request) =>
+      authorizePredictionsRequest(context, request),
     );
   }
 

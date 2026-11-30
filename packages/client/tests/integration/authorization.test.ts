@@ -195,11 +195,11 @@ describe('authorization', () => {
           ),
         ).toBe(true);
       }
-      // The account read carries the key and the session, and no builder signing.
+      // The account read carries only the session: no key and no builder signing.
       const [orders] = requests.filter((request) =>
         request.url.pathname.endsWith('/v1/me/orders'),
       );
-      expect(orders?.headers.get('x-api-key')).toBe(platformKey);
+      expect(orders?.headers.get('x-api-key')).toBeNull();
       expect(orders?.headers.get('authorization')).toMatch(/^Bearer /);
       expect(orders && submissionHeaders(orders)).toEqual([]);
     });
@@ -349,7 +349,7 @@ describe('authorization', () => {
       const [orders] = requests.filter((request) =>
         request.url.pathname.endsWith('/v1/me/orders'),
       );
-      expect(orders?.headers.get('x-api-key')).toBe(platformKey);
+      expect(orders?.headers.get('x-api-key')).toBeNull();
       expect(orders?.headers.get('authorization')).toMatch(/^Bearer /);
       const [executeParams] = requests.filter((request) =>
         request.url.pathname.endsWith('/execute-params'),
@@ -591,15 +591,15 @@ describe('authorization', () => {
         restingOrderId = undefined;
         vi.restoreAllMocks();
 
-        // Placement and cancellation both ride on the bearer session and carry
-        // the application key, with no builder signing.
+        // Placement and cancellation both ride on the bearer session alone,
+        // with no application key and no builder signing.
         const orderRequests = sentRequests(fetchSpy).filter((request) =>
           request.url.pathname.endsWith('/v1/orders'),
         );
         expect(orderRequests).toHaveLength(2);
         for (const request of orderRequests) {
           expect(request.headers.get('authorization')).toMatch(/^Bearer /);
-          expect(request.headers.get('x-api-key')).toBe(platformKey);
+          expect(request.headers.get('x-api-key')).toBeNull();
           expect(submissionHeaders(request)).toEqual([]);
         }
         expect(clientIdOf(secureClient.credentials.accessToken)).toEqual(
@@ -728,7 +728,7 @@ describe('authorization', () => {
           for (const request of [read, transfer]) {
             expect(request.headers.get('authorization')).toMatch(/^Bearer /);
             expect(submissionHeaders(request)).toEqual([]);
-            expect(request.headers.get('x-api-key')).toBe(platformKey);
+            expect(request.headers.get('x-api-key')).toBeNull();
           }
         } finally {
           await secureClient.endAuthentication();

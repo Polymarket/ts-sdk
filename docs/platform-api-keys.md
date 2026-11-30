@@ -16,7 +16,7 @@ const client = await createSecureClient({
 });
 ```
 
-The local adapter is server-only. It sends `X-API-Key` to gateway operations, including challenge creation, login and L2 credential migration. Login still requires the signer's ownership signature. Refresh and logout go directly to the gateway using session credentials, without another key exchange. A conflicting login key raises the gateway's `RequestRejectedError`. Perps keeps its own endpoint and authentication.
+The local adapter is server-only. It sends `X-API-Key` only while establishing the session: challenge creation, login, wallet binding and L2 credential migration. Login still requires the signer's ownership signature. The session carries the application attribution from then on, so every other `SecureClient` request, including refresh and logout, sends the session token without the key. A `PublicClient` has no session, so it sends the key on each request. A conflicting login key raises the gateway's `RequestRejectedError`. Perps keeps its own endpoint and authentication.
 
 ## Browser configuration
 

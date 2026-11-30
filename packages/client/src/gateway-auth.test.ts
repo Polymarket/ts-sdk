@@ -795,7 +795,7 @@ it('sends predictions PUT requests with the session, application key and body, a
     );
     for (const request of puts) {
       expect(request.method).toBe('PUT');
-      expect(request.headers.get('x-api-key')).toBe(platformKey);
+      expect(request.headers.get('x-api-key')).toBeNull();
       expect(request.headers.get('content-type')).toContain('application/json');
       expect(request.headers.get('polymarket_client')).not.toBeNull();
       await expect(request.json()).resolves.toEqual(body);
