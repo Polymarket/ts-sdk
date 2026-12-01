@@ -75,6 +75,38 @@ const ExpirationToIsoDateTimeStringSchema = z
 
 export type OrderBookLevel = z.infer<typeof OrderBookLevelSchema>;
 
+/**
+ * Position of an order book update in its update stream.
+ *
+ * A book snapshot reports the position it reflects. Each level update after it
+ * advances `value` by one within the same `epoch`. A different `epoch` or a
+ * skipped `value` means updates were missed.
+ */
+export type OrderBookSequence = {
+  /** Identifier of the update stream. */
+  epoch: string;
+  /** Number of level updates in the stream up to and including this one. */
+  value: number;
+};
+
+const OrderBookSequenceFieldsSchema = z.object({
+  publisher_epoch: z.string().nullish(),
+  level_mutation_seq: z.string().regex(/^\d+$/).nullish(),
+});
+
+function toOrderBookSequence({
+  publisher_epoch,
+  level_mutation_seq,
+}: z.infer<typeof OrderBookSequenceFieldsSchema>):
+  | OrderBookSequence
+  | undefined {
+  if (!publisher_epoch || level_mutation_seq == null) {
+    return undefined;
+  }
+
+  return { epoch: publisher_epoch, value: Number(level_mutation_seq) };
+}
+
 export const MarketBookEventSchema = z
   .object({
     event_type: z.literal('book'),
@@ -89,6 +121,7 @@ export const MarketBookEventSchema = z
     neg_risk: z.boolean().nullish(),
     last_trade_price: OptionalDecimalStringSchema,
   })
+  .extend(OrderBookSequenceFieldsSchema.shape)
   .transform(
     ({
       event_type,
@@ -97,6 +130,8 @@ export const MarketBookEventSchema = z
       tick_size,
       neg_risk,
       last_trade_price,
+      publisher_epoch,
+      level_mutation_seq,
       ...rest
     }) => {
       return {
@@ -113,6 +148,10 @@ export const MarketBookEventSchema = z
           tickSize: tick_size,
           negRisk: neg_risk,
           lastTradePrice: last_trade_price,
+          sequence: toOrderBookSequence({
+            publisher_epoch,
+            level_mutation_seq,
+          }),
         },
       };
     },
@@ -130,7 +169,10 @@ export type MarketBookEvent = {
     market: ConditionId;
     bids: OrderBookLevel[];
     asks: OrderBookLevel[];
+    /** Book hash. Empty when not provided; use `sequence` to detect missed updates. */
     hash?: string | null;
+    /** Position of this snapshot in the book's update stream, when provided. */
+    sequence?: OrderBookSequence;
     timestamp?: EpochMilliseconds | null;
     minOrderSize: DecimalString | null | undefined;
     tickSize: DecimalString | null | undefined;
@@ -149,13 +191,24 @@ const PriceChangeSchema = z
     best_bid: OptionalDecimalStringSchema,
     best_ask: OptionalDecimalStringSchema,
   })
-  .transform(({ asset_id, best_bid, best_ask, ...rest }) => ({
-    ...rest,
-    assetId: asset_id,
-    tokenId: asset_id,
-    bestBid: best_bid,
-    bestAsk: best_ask,
-  })) satisfies z.ZodType<PriceChange>;
+  .extend(OrderBookSequenceFieldsSchema.shape)
+  .transform(
+    ({
+      asset_id,
+      best_bid,
+      best_ask,
+      publisher_epoch,
+      level_mutation_seq,
+      ...rest
+    }) => ({
+      ...rest,
+      assetId: asset_id,
+      tokenId: asset_id,
+      bestBid: best_bid,
+      bestAsk: best_ask,
+      sequence: toOrderBookSequence({ publisher_epoch, level_mutation_seq }),
+    }),
+  ) satisfies z.ZodType<PriceChange>;
 
 export type PriceChange = {
   assetId: PositionId | TokenId;
@@ -164,9 +217,12 @@ export type PriceChange = {
   price: DecimalString;
   size: DecimalString;
   side: OrderSide;
+  /** Book hash. Empty when not provided; use `sequence` to detect missed updates. */
   hash?: string | null;
   bestBid: DecimalString | null | undefined;
   bestAsk: DecimalString | null | undefined;
+  /** Position of this level update in the book's update stream, when provided. */
+  sequence?: OrderBookSequence;
 };
 
 export const MarketPriceChangeEventSchema = z

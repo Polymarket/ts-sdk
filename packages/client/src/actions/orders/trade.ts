@@ -16,7 +16,7 @@ import {
 } from '../../errors';
 import { isV2PositionId } from '../../protocol';
 import { completeWith } from '../../workflow';
-import { updateBalanceAllowance } from '../account';
+import { refreshBalanceAllowance } from '../account';
 import { approveErc20, approveErc1155ForAll } from '../approvals';
 import {
   resolveBalanceAllowanceAssetType,
@@ -280,9 +280,9 @@ async function ensureOrderApproval(
 
   await handle.wait();
 
-  await updateBalanceAllowance(client, {
+  await refreshBalanceAllowance(client, {
     assetType: resolveBalanceAllowanceAssetType(order.side, assetId),
-    tokenId: order.side === OrderSide.SELL ? assetId : undefined,
+    assetId: order.side === OrderSide.SELL ? assetId : undefined,
   });
 
   return true;

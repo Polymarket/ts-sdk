@@ -18,7 +18,7 @@ export type OrderBookLevel = {
   size: DecimalString;
 };
 
-/** SHA-1 hash of the serialized order book summary, encoded as bare lowercase hex. */
+/** SHA-1 hash of the serialized order book summary, encoded as bare lowercase hex, or empty when not provided. */
 export type OrderBookHash = string & { readonly __tag: 'OrderBookHash' };
 
 export type OrderBook = {
@@ -50,7 +50,7 @@ export const OrderBookLevelSchema = z.object({
 
 export const OrderBookHashSchema = z
   .string()
-  .regex(/^[a-f0-9]{40}$/)
+  .regex(/^(?:[a-f0-9]{40})?$/)
   .transform((value) => value as OrderBookHash);
 
 const OrderBookTickSizeSchema =

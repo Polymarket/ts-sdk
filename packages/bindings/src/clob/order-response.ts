@@ -39,6 +39,8 @@ export enum OrderPostStatus {
   MATCHED = 'matched',
   /** The market imposes a matching delay; the order is queued. */
   DELAYED = 'delayed',
+  /** The order was canceled at placement. Fills that occurred before the cancellation are reported. */
+  CANCELED = 'canceled',
 }
 
 export const OrderPostStatusSchema = z.nativeEnum(OrderPostStatus);
@@ -67,7 +69,7 @@ export type AcceptedOrderResponse = {
   ok: true;
   /** Unique identifier of the placed order. */
   orderId: OrderId;
-  /** Placement outcome. Fills only exist when the status is `matched`. */
+  /** Placement outcome. Fills only exist when the status is `matched` or `canceled`. */
   status: OrderPostStatus;
   /** Amount of the maker asset committed by fills at placement. `'0'` when the order did not match. */
   makingAmount: DecimalString;
@@ -148,6 +150,8 @@ function parseOrderPostStatus(status: string): OrderPostStatus {
       return OrderPostStatus.MATCHED;
     case OrderPostStatus.DELAYED:
       return OrderPostStatus.DELAYED;
+    case OrderPostStatus.CANCELED:
+      return OrderPostStatus.CANCELED;
     default:
       never(`Unexpected order post status: ${status}`);
   }
@@ -213,6 +217,7 @@ function isOrderPostStatus(status: string): status is OrderPostStatus {
   return (
     status === OrderPostStatus.LIVE ||
     status === OrderPostStatus.MATCHED ||
-    status === OrderPostStatus.DELAYED
+    status === OrderPostStatus.DELAYED ||
+    status === OrderPostStatus.CANCELED
   );
 }

@@ -21,6 +21,10 @@ describe('OrderBookSchema', () => {
     expect(parsed.tickSize).toBe(0.01);
   });
 
+  it('accepts an empty hash', () => {
+    expect(OrderBookSchema.parse({ ...orderBook, hash: '' }).hash).toBe('');
+  });
+
   it('rejects unsupported tick sizes', () => {
     expect(() =>
       OrderBookSchema.parse({ ...orderBook, tick_size: '0.02' }),
