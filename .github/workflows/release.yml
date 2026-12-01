@@ -18,13 +18,17 @@ jobs:
   verify:
     name: Verify
     uses: ./.github/workflows/verify.yml
-    secrets: inherit
+    secrets:
+      CHAINGUARD_JS_USERNAME: ${{ secrets.CHAINGUARD_JS_USERNAME }}
+      CHAINGUARD_JS_PASSWORD: ${{ secrets.CHAINGUARD_JS_PASSWORD }}
 
   test:
     name: Tests
     needs: verify
     uses: ./.github/workflows/tests.yml
-    secrets: inherit
+    secrets:
+      CHAINGUARD_JS_USERNAME: ${{ secrets.CHAINGUARD_JS_USERNAME }}
+      CHAINGUARD_JS_PASSWORD: ${{ secrets.CHAINGUARD_JS_PASSWORD }}
 
   integration-tests:
     name: Integration Tests

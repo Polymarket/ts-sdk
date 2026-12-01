@@ -2,6 +2,11 @@ name: Tests
 
 on:
   workflow_call:
+    secrets:
+      CHAINGUARD_JS_USERNAME:
+        required: true
+      CHAINGUARD_JS_PASSWORD:
+        required: true
   workflow_dispatch:
 
 permissions:
