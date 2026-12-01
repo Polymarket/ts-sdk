@@ -61,7 +61,7 @@ export function checkOrderBookUpdate(
     return OrderBookUpdateAction.Ignore;
   }
 
-  return update.value === current.value + 1
+  return update.value === current.value + 1n
     ? OrderBookUpdateAction.Apply
     : OrderBookUpdateAction.Resync;
 }

@@ -271,10 +271,26 @@ describe('MarketEventSchema', () => {
     });
 
     expect(book).toMatchObject({
-      payload: { sequence: { epoch, value: 7 } },
+      payload: { sequence: { epoch, value: 7n } },
     });
     expect(priceChange).toMatchObject({
-      payload: { priceChanges: [{ sequence: { epoch, value: 8 } }] },
+      payload: { priceChanges: [{ sequence: { epoch, value: 8n } }] },
+    });
+  });
+
+  it('keeps book sequences beyond the safe integer range exact', () => {
+    const book = MarketEventSchema.parse({
+      asks: [],
+      asset_id: '1',
+      bids: [],
+      event_type: 'book',
+      level_mutation_seq: '18446744073709551615',
+      market: CONDITION_ID,
+      publisher_epoch: 'epoch-1',
+    });
+
+    expect(book).toMatchObject({
+      payload: { sequence: { value: 18446744073709551615n } },
     });
   });
 

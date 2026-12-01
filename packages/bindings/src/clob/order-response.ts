@@ -39,7 +39,10 @@ export enum OrderPostStatus {
   MATCHED = 'matched',
   /** The market imposes a matching delay; the order is queued. */
   DELAYED = 'delayed',
-  /** The order was canceled at placement. Fills that occurred before the cancellation are reported. */
+  /**
+   * The order was canceled at placement without filling, for example by
+   * self-trade prevention. It does not rest on the book.
+   */
   CANCELED = 'canceled',
 }
 
@@ -69,7 +72,7 @@ export type AcceptedOrderResponse = {
   ok: true;
   /** Unique identifier of the placed order. */
   orderId: OrderId;
-  /** Placement outcome. Fills only exist when the status is `matched` or `canceled`. */
+  /** Placement outcome. Fills only exist when the status is `matched`. */
   status: OrderPostStatus;
   /** Amount of the maker asset committed by fills at placement. `'0'` when the order did not match. */
   makingAmount: DecimalString;

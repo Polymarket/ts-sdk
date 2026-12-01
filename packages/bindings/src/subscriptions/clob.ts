@@ -86,7 +86,7 @@ export type OrderBookSequence = {
   /** Identifier of the update stream. */
   epoch: string;
   /** Number of level updates in the stream up to and including this one. */
-  value: number;
+  value: bigint;
 };
 
 const OrderBookSequenceFieldsSchema = z.object({
@@ -104,7 +104,7 @@ function toOrderBookSequence({
     return undefined;
   }
 
-  return { epoch: publisher_epoch, value: Number(level_mutation_seq) };
+  return { epoch: publisher_epoch, value: BigInt(level_mutation_seq) };
 }
 
 export const MarketBookEventSchema = z
@@ -169,7 +169,7 @@ export type MarketBookEvent = {
     market: ConditionId;
     bids: OrderBookLevel[];
     asks: OrderBookLevel[];
-    /** Book hash. Empty when not provided; use `sequence` to detect missed updates. */
+    /** Legacy book hash. It can be empty; use `sequence` to detect missed updates. */
     hash?: string | null;
     /** Position of this snapshot in the book's update stream, when provided. */
     sequence?: OrderBookSequence;
@@ -217,7 +217,7 @@ export type PriceChange = {
   price: DecimalString;
   size: DecimalString;
   side: OrderSide;
-  /** Book hash. Empty when not provided; use `sequence` to detect missed updates. */
+  /** Legacy book hash. It can be empty; use `sequence` to detect missed updates. */
   hash?: string | null;
   bestBid: DecimalString | null | undefined;
   bestAsk: DecimalString | null | undefined;

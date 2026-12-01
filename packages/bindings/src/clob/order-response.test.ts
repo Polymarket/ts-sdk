@@ -45,24 +45,24 @@ describe('OrderResponseSchema', () => {
     }
   });
 
-  it('keeps the order id and fills of an order canceled at placement', () => {
+  it('keeps the order id of an order canceled at placement', () => {
     const response = OrderResponseSchema.parse({
       errorMsg: '',
-      makingAmount: '2.5',
+      makingAmount: '0',
       orderID: 'order-3',
       status: 'canceled',
       success: true,
-      takingAmount: '5',
-      tradeIDs: ['trade-1'],
+      takingAmount: '0',
+      tradeIDs: [],
     });
 
     expect(response).toEqual({
       ok: true,
       orderId: 'order-3',
       status: OrderPostStatus.CANCELED,
-      makingAmount: '2.5',
-      takingAmount: '5',
-      tradeIds: ['trade-1'],
+      makingAmount: '0',
+      takingAmount: '0',
+      tradeIds: [],
       transactionsHashes: [],
     });
   });

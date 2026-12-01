@@ -737,8 +737,6 @@ export const UpdateBalanceAllowanceError = makeErrorGuard(
 /**
  * Refreshes balance and allowance for the authenticated account.
  *
- * @deprecated Use {@link fetchBalanceAllowance} instead.
- *
  * @remarks
  * This is a low-level function. Most SDK consumers should prefer the client instance API.
  *

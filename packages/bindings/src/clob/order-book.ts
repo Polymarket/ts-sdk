@@ -40,6 +40,11 @@ export type OrderBook = {
   tickSize: TickSizeValue;
   negRisk: boolean;
   lastTradePrice?: DecimalString | null;
+  /**
+   * Legacy book hash. It can be empty, so do not rely on it to verify the book.
+   * To detect missed updates on the market stream, use the `sequence` of `book`
+   * events and price changes.
+   */
   hash: OrderBookHash;
 };
 
