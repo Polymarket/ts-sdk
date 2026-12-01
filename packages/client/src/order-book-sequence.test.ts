@@ -29,3 +29,19 @@ describe(`Given ${checkOrderBookUpdate.name}`, () => {
     expect(checkOrderBookUpdate(current, update)).toBe(expected);
   });
 });
+
+describe('Given a book that missed an update', () => {
+  it('keeps returning resync until the next book snapshot', () => {
+    const position = at(5n);
+
+    expect(checkOrderBookUpdate(position, at(7n))).toBe(
+      OrderBookUpdateAction.Resync,
+    );
+    expect(checkOrderBookUpdate(position, at(8n))).toBe(
+      OrderBookUpdateAction.Resync,
+    );
+    expect(checkOrderBookUpdate(at(10n), at(11n))).toBe(
+      OrderBookUpdateAction.Apply,
+    );
+  });
+});

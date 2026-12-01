@@ -10,7 +10,10 @@ export enum OrderBookUpdateAction {
   Apply = 'apply',
   /** The local book already reflects the update. */
   Ignore = 'ignore',
-  /** Updates were missed. Rebuild the local book from a new snapshot. */
+  /**
+   * Updates were missed. Stop applying updates and rebuild the local book from
+   * the next `book` event, for example by subscribing to the market again.
+   */
   Resync = 'resync',
 }
 
@@ -20,6 +23,10 @@ export enum OrderBookUpdateAction {
  * Track the position per asset: set it from each `book` event's `sequence`
  * and from each applied price change's `sequence`. When either position is
  * unknown, the update is applied.
+ *
+ * Keep the position unchanged on {@link OrderBookUpdateAction.Resync}. Every
+ * later update for that asset then also returns `Resync`, until the next `book`
+ * event replaces the position.
  *
  * @example
  * ```ts
@@ -38,7 +45,8 @@ export enum OrderBookUpdateAction {
  *       if (action === OrderBookUpdateAction.Apply) {
  *         positions.set(change.assetId, change.sequence);
  *       } else if (action === OrderBookUpdateAction.Resync) {
- *         positions.delete(change.assetId);
+ *         // Keep the position. Wait for the next `book` event,
+ *         // for example by subscribing to the market again.
  *       }
  *     }
  *   }
