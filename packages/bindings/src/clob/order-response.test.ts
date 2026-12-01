@@ -67,6 +67,37 @@ describe('OrderResponseSchema', () => {
     });
   });
 
+  it('keeps the order id of an order canceled after placement', () => {
+    const response = OrderResponseSchema.parse({
+      errorMsg: 'order was canceled while held',
+      makingAmount: '0',
+      orderID: 'order-4',
+      status: 'canceled',
+      success: true,
+      takingAmount: '0',
+    });
+
+    expect(response).toStrictEqual({
+      ok: false,
+      code: OrderResponseErrorCode.UNKNOWN,
+      message: 'order was canceled while held',
+      orderId: 'order-4',
+    });
+  });
+
+  it('omits the order id when the venue did not assign one', () => {
+    const response = OrderResponseSchema.parse({
+      errorMsg: 'invalid nonce',
+      makingAmount: '0',
+      orderID: '',
+      status: '',
+      success: false,
+      takingAmount: '0',
+    });
+
+    expect(response).not.toHaveProperty('orderId');
+  });
+
   it('maps a post-only mode rejection to the post_only_mode code', () => {
     const response = OrderResponseSchema.parse({
       errorMsg: 'post-only mode: only post-only orders and cancels are allowed',

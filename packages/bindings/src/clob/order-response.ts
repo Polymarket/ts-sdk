@@ -102,6 +102,11 @@ export type RejectedOrderResponse = {
   code: OrderResponseErrorCode;
   /** Human-readable rejection message. */
   message: string;
+  /**
+   * Identifier the venue assigned to the order before it ended, when provided.
+   * The order does not rest on the book.
+   */
+  orderId?: OrderId;
 };
 
 /**
@@ -128,6 +133,7 @@ export const RejectedOrderResponseSchema = z.object({
   ok: z.literal(false),
   code: OrderResponseErrorCodeSchema,
   message: z.string().min(1),
+  orderId: OrderIdSchema.optional(),
 });
 
 export const OrderResponseSchema = OrderResponsePayloadSchema.transform(
@@ -177,6 +183,7 @@ function normalizeOrderResponse(response: OrderResponsePayload): OrderResponse {
     code: inferOrderResponseErrorCode(response),
     message: response.errorMsg || 'Unknown order failure',
     ok: false,
+    ...(response.orderID ? { orderId: response.orderID } : {}),
   });
 }
 
