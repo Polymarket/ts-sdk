@@ -612,6 +612,16 @@ describe('Orders', { timeout: 60_000 }, () => {
         }
       },
     );
+
+    it('rejects with status 404 for an order the account does not have', async ({
+      secureClientWithDepositWallet,
+    }) => {
+      await expect(
+        secureClientWithDepositWallet.fetchOrder({
+          orderId: `0x${'ab'.repeat(32)}`,
+        }),
+      ).rejects.toMatchObject({ name: 'RequestRejectedError', status: 404 });
+    });
   });
 
   describe('postOrder', () => {
