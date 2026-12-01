@@ -117,7 +117,7 @@ describe('requestComboQuote', () => {
 
     const result = await requestComboQuote(client, buyRequest);
 
-    expect(gatewayPost).toHaveBeenCalledWith('/v1/builder/rfq/requests', {
+    expect(gatewayPost).toHaveBeenCalledWith('/v1/combos/builder/requests', {
       json: {
         direction: 'BUY',
         leg_position_ids: LEGS,
@@ -145,7 +145,7 @@ describe('requestComboQuote', () => {
       }),
     ).resolves.toEqual({ quote: comboQuote, rfqId: 'rfq-1' });
     expect(gatewayPost).toHaveBeenCalledWith(
-      '/v1/builder/rfq/requests',
+      '/v1/combos/builder/requests',
       expect.objectContaining({
         json: expect.objectContaining({ leg_position_ids: LEGS }),
       }),
@@ -164,7 +164,7 @@ describe('requestComboQuote', () => {
     });
 
     expect(gatewayPost).toHaveBeenCalledWith(
-      '/v1/builder/rfq/requests',
+      '/v1/combos/builder/requests',
       expect.objectContaining({
         json: expect.objectContaining({
           direction: 'SELL',
@@ -290,14 +290,20 @@ describe('requestComboQuote', () => {
     expect(gatewayPost).not.toHaveBeenCalled();
   });
 
-  it('requires builder authorization before transport', async () => {
-    const { client, gatewayPost } = createClient({ hasBuilderApiKey: false });
-
-    await expect(requestComboQuote(client, buyRequest)).rejects.toMatchObject({
-      message: expect.stringContaining('require a Builder API Key'),
-      name: 'UserInputError',
+  it('quotes on the requester route with the zero builder code without a builder key', async () => {
+    const { builder_code: _omitted, ...requesterWire } = quoteReadyWire;
+    const { client, gatewayPost } = createClient({
+      hasBuilderApiKey: false,
+      postResults: [jsonResponse(requesterWire)],
     });
-    expect(gatewayPost).not.toHaveBeenCalled();
+
+    const result = await requestComboQuote(client, buyRequest);
+
+    expect(gatewayPost).toHaveBeenCalledWith(
+      '/v1/combos/requester/requests',
+      expect.anything(),
+    );
+    expect(result.quote?.builderCode).toBe(`0x${'0'.repeat(64)}`);
   });
 
   it('classifies request rejections and preserves their cause', async () => {
@@ -386,7 +392,7 @@ describe('acceptComboQuote', () => {
     });
     expect(signTypedData).toHaveBeenCalledTimes(1);
     expect(gatewayPost).toHaveBeenCalledWith(
-      '/v1/builder/rfq/requests/rfq-1/accept',
+      '/v1/combos/builder/requests/rfq-1/accept',
       expect.objectContaining({
         json: {
           quote_id: 'quote-1',
@@ -424,7 +430,7 @@ describe('acceptComboQuote', () => {
 
     expect(acceptor.signTypedData).toHaveBeenCalledTimes(1);
     expect(acceptor.gatewayPost).toHaveBeenCalledWith(
-      '/v1/builder/rfq/requests/rfq-1/accept',
+      '/v1/combos/builder/requests/rfq-1/accept',
       {
         json: {
           quote_id: 'quote-1',
@@ -570,11 +576,14 @@ describe('acceptComboQuote', () => {
       status: 'executing',
       takerOrderHash: TAKER_ORDER_HASH,
     });
-    expect(gatewayGet).toHaveBeenCalledWith('/v1/builder/rfq/requests/rfq-1', {
-      retries: 2,
-      signal: undefined,
-      schema: expect.anything(),
-    });
+    expect(gatewayGet).toHaveBeenCalledWith(
+      '/v1/combos/builder/requests/rfq-1',
+      {
+        retries: 2,
+        signal: undefined,
+        schema: expect.anything(),
+      },
+    );
   }, 10_000);
 });
 
@@ -662,7 +671,7 @@ function createClient(options: CreateClientOptions = {}) {
       wallet: SIGNER,
       walletType: WalletType.EOA,
     },
-    builderGateway: gatewayService,
+    predictions: gatewayService,
     environment: production,
     hasBuilderApiKey: options.hasBuilderApiKey ?? true,
     signer,

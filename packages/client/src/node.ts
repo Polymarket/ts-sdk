@@ -1,8 +1,9 @@
 import process from 'node:process';
 import { invariant } from '@polymarket/types';
-
-import { SigningError } from './errors';
+import { z } from 'zod';
+import { makeErrorGuard, SigningError, UserInputError } from './errors';
 import { buildHmacSignature } from './hmac';
+import { parseUserInput } from './input';
 import type { ApiKeyAuthorization, ApiKeyAuthorizationRequest } from './types';
 
 invariant(
@@ -37,15 +38,7 @@ class LocalBuilderApiKey implements ApiKeyAuthorization {
     return true;
   }
 
-  get supportGasless(): boolean {
-    return true;
-  }
-
   async authorize(request: ApiKeyAuthorizationRequest): Promise<HeadersInit> {
-    return this.#authorize(request);
-  }
-
-  async #authorize(request: ApiKeyAuthorizationRequest): Promise<HeadersInit> {
     try {
       const timestamp = Math.floor(Date.now() / 1000);
 
@@ -67,5 +60,42 @@ class LocalBuilderApiKey implements ApiKeyAuthorization {
         'Could not sign the builder-authenticated request',
       );
     }
+  }
+}
+
+export type PlatformApiKeyError = UserInputError;
+export const PlatformApiKeyError = makeErrorGuard(UserInputError);
+
+/** Configures a server-held application key. Import only from `@polymarket/client/node`.
+ * @example
+ * ```ts
+ * const apiKey = platformApiKey(process.env.POLYMARKET_PLATFORM_API_KEY!);
+ * ```
+ * @throws {@link PlatformApiKeyError} Thrown for an invalid key.
+ */
+export function platformApiKey(key: string): ApiKeyAuthorization {
+  const secret = parseUserInput(
+    key,
+    z
+      .string()
+      .min(1)
+      .regex(/^[\x21-\x7e]+$/),
+  );
+  return new PlatformAuthorization(secret);
+}
+
+class PlatformAuthorization implements ApiKeyAuthorization {
+  readonly #key: string;
+  constructor(key: string) {
+    this.#key = key;
+  }
+  get isBuilderKey(): boolean {
+    return false;
+  }
+  authorizeGateway(): Promise<Record<string, string>> {
+    return Promise.resolve({ 'X-API-Key': this.#key });
+  }
+  authorize(): Promise<HeadersInit> {
+    return Promise.resolve({});
   }
 }

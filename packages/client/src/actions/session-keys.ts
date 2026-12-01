@@ -98,7 +98,7 @@ export async function fetchSessionKeys(
   const requestOptions = parseRequestOptions(options);
   assertOwnerDepositWallet(client);
 
-  const response = await client.secureClob.get('/v1/user/session-signers', {
+  const response = await client.predictions.get('/v1/me/session-signers', {
     ...requestOptions,
     schema: ActiveSessionSignersResponseSchema,
   });
@@ -215,8 +215,6 @@ export const AuthorizeSessionKeyError = makeErrorGuard(
  * responsible for generating, storing, and protecting the private key.
  * When scopes are omitted, authorization defaults to `ALL`.
  * The authorization expires 180 days after it is created.
- * Requires `apiKey` set to `relayerApiKey(...)`, `builderApiKey(...)`, or
- * `remoteBuilderSigning(...)`. Account credentials alone are not enough.
  *
  * @remarks
  * This is a low-level function. Most SDK consumers should prefer the client instance API.
@@ -239,12 +237,6 @@ export async function authorizeSessionKey(
   request: AuthorizeSessionKeyRequest,
 ): Promise<AuthorizeSessionKeyResult> {
   assertOwnerDepositWallet(client);
-
-  if (!client.supportsGasless) {
-    throw new UserInputError(
-      'Session-key authorization requires apiKey: relayerApiKey(...), builderApiKey(...), or remoteBuilderSigning(...).',
-    );
-  }
 
   const parsedRequest = parseUserInput(
     request,
@@ -270,8 +262,8 @@ export async function authorizeSessionKey(
     validUntil: `${validUntil}`,
     walletAddress: client.account.wallet,
   };
-  const response = await client.relayer.post(
-    '/v1/session-signers/authorizations',
+  const response = await client.predictions.post(
+    '/v1/wallets/session-signers/authorizations',
     {
       headers: {
         'Idempotency-Key':
@@ -365,8 +357,6 @@ export const RevokeSessionKeyError = makeErrorGuard(
  *
  * Returns once the session key is removed from the active-key registry and can
  * no longer be used. The on-chain transaction may still be pending.
- * Requires `apiKey` set to `relayerApiKey(...)`, `builderApiKey(...)`, or
- * `remoteBuilderSigning(...)`. Account credentials alone are not enough.
  *
  * @remarks
  * This is a low-level function. Most SDK consumers should prefer the client instance API.
@@ -387,12 +377,6 @@ export async function revokeSessionKey(
 ): Promise<void> {
   assertOwnerDepositWallet(client);
 
-  if (!client.supportsGasless) {
-    throw new UserInputError(
-      'Session-key revocation requires apiKey: relayerApiKey(...), builderApiKey(...), or remoteBuilderSigning(...).',
-    );
-  }
-
   const parsedRequest = parseUserInput(request, RevokeSessionKeyRequestSchema);
   const signedBatch = await completeWith(client.signer)(
     buildDepositWalletExecuteRequest(client, [
@@ -406,8 +390,8 @@ export async function revokeSessionKey(
     signature: signedBatch.signature,
     walletAddress: client.account.wallet,
   };
-  const response = await client.relayer.post(
-    '/v1/session-signers/revocations',
+  const response = await client.predictions.post(
+    '/v1/wallets/session-signers/revocations',
     {
       headers: {
         'Idempotency-Key':

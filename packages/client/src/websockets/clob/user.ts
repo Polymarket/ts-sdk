@@ -1,12 +1,23 @@
-import type { ApiKeyCreds } from '@polymarket/bindings/clob';
+import {
+  type BearerCredentials,
+  SocketAuthResponseSchema,
+} from '@polymarket/bindings';
 import {
   type UserEvent,
   UserEventSchema,
 } from '@polymarket/bindings/subscriptions';
+import {
+  type EvmAddress,
+  isSameEvmAddress,
+  setNonBlockingTimeout,
+} from '@polymarket/types';
 import type {
   SubscriptionHandle,
   UserSubscription,
 } from '../../actions/subscriptions';
+import { RequestRejectedError, TransportError } from '../../errors';
+import type { AuthSession } from '../../session';
+import { SocketAuthentication } from '../authentication';
 import { createSubscriptionHandle } from '../handle';
 import { ClobWebSocketHeartbeat } from '../heartbeat';
 import {
@@ -29,7 +40,7 @@ import {
 } from './protocol';
 
 export type ClobUserWebSocketManagerOptions = {
-  credentials: ApiKeyCreds;
+  session: AuthSession;
   headers?: Record<string, string>;
   url: string;
 };
@@ -37,9 +48,14 @@ export type ClobUserWebSocketManagerOptions = {
 export class ClobUserWebSocketManager
   implements WebSocketSubscriptionManager<UserSubscription, UserEvent>
 {
-  readonly #credentials: ApiKeyCreds;
+  readonly #authentication: SocketAuthentication;
+  #auth: { resolve: () => void; reject: (error: Error) => void } | undefined;
+  #authUnavailable = 0;
   readonly #headers: Record<string, string> | undefined;
+  readonly #session: AuthSession;
   readonly #url: string;
+  // The wallet that the open subscriptions receive events for.
+  #wallet: EvmAddress | undefined;
   #closing: Promise<void> | undefined;
   readonly #connection = new WebSocketConnection({
     heartbeat: new ClobWebSocketHeartbeat(),
@@ -52,14 +68,33 @@ export class ClobUserWebSocketManager
   >({ deriveServerState: deriveUserServerSubscription });
 
   constructor(options: ClobUserWebSocketManagerOptions) {
-    this.#credentials = options.credentials;
+    this.#authentication = new SocketAuthentication({
+      session: options.session,
+      authenticate: (token) => this.#renew(token),
+      expired: () => {
+        this.#authentication.stop();
+        this.#auth?.reject(new TransportError('User connection expired.'));
+        void this.#connection.close().then(() => this.#scheduleReconnect());
+      },
+      fail: (error) => {
+        this.#subscriptions.endAll(error);
+        void this.close();
+      },
+    });
     this.#headers = options.headers;
+    this.#session = options.session;
     this.#url = options.url;
+    // This listener precedes the socket's renewal listener. Ending the
+    // subscriptions removes that listener before it sends the token of
+    // another wallet.
+    options.session.onChange(() => this.#followWallet());
   }
 
   async subscribe(
     subscription: UserSubscription,
   ): Promise<SubscriptionHandle<UserEvent>> {
+    if (!this.#subscriptions.hasActiveSubscriptions())
+      this.#wallet = this.#session.claims.wallet;
     const { change, entry } = this.#subscriptions.add(subscription, {
       matches: userMatcherFor(subscription),
     });
@@ -68,6 +103,27 @@ export class ClobUserWebSocketManager
     return createSubscriptionHandle(entry.subscriber.queue, () =>
       this.#closeSubscriber(entry),
     );
+  }
+
+  /**
+   * A first bind keeps the open subscriptions, which then follow the bound
+   * wallet. A bind to another wallet ends them, so that the events of the
+   * new wallet do not reach them.
+   */
+  #followWallet(): void {
+    if (!this.#subscriptions.hasActiveSubscriptions()) return;
+    const { wallet } = this.#session.claims;
+    if (this.#wallet === undefined) {
+      this.#wallet = wallet;
+      return;
+    }
+    if (wallet !== undefined && isSameEvmAddress(wallet, this.#wallet)) return;
+    this.#subscriptions.endAll(
+      new TransportError(
+        'The wallet binding changed. Subscribe again to receive the events of the new wallet.',
+      ),
+    );
+    void this.close();
   }
 
   async #registerSubscriber(
@@ -116,6 +172,9 @@ export class ClobUserWebSocketManager
   }
 
   async #shutdown(): Promise<void> {
+    this.#authUnavailable = 0;
+    this.#authentication.stop();
+    this.#auth?.reject(new TransportError('User connection closed.'));
     this.#reconnectScheduler.stop();
     this.#subscriptions.endAll();
 
@@ -124,26 +183,56 @@ export class ClobUserWebSocketManager
 
   #connect(): Promise<WebSocketConnectionResult> {
     return this.#connection.connect({
-      onConnectionLost: () => this.#onConnectionLost(),
+      onConnectionLost: (info) => {
+        this.#authentication.stop();
+        this.#auth?.reject(new TransportError('User connection closed.'));
+        if (
+          (info.code === 1008 && info.reason !== 'authentication expired') ||
+          (info.code === 1013 && ++this.#authUnavailable >= 3)
+        ) {
+          this.#subscriptions.endAll(
+            new RequestRejectedError('User stream authentication failed.', {
+              status: 401,
+            }),
+          );
+          return;
+        }
+        this.#onConnectionLost();
+      },
       onError: () => this.#onConnectionError(),
       onMessage: (message) => this.#onConnectionMessage(message),
       onOpen: (credentials) => this.#onConnectionOpen(credentials),
-      prepare: () => this.#credentials,
+      prepare: () => this.#authentication.prepare(),
       headers: this.#headers,
       url: this.#url,
     });
   }
 
-  #onConnectionOpen(credentials: ApiKeyCreds): void {
+  #onConnectionOpen(credentials: BearerCredentials): void {
     this.#reconnectScheduler.resetBackoff();
-    this.#sendInitialSubscription(credentials);
+    this.#sendInitialSubscription(credentials.accessToken);
+    this.#authentication.accepted(credentials.accessToken);
   }
 
   #onConnectionMessage(message: unknown): void {
+    const auth = SocketAuthResponseSchema.safeParse(message);
+    if (auth.success) {
+      if (auth.data.success) {
+        this.#authUnavailable = 0;
+        this.#auth?.resolve();
+      } else
+        this.#auth?.reject(
+          new RequestRejectedError('User stream renewal rejected.', {
+            status: 401,
+          }),
+        );
+      return;
+    }
     const events = Array.isArray(message) ? message : [message];
     for (const eventData of events) {
       const parsed = UserEventSchema.safeParse(eventData);
       if (!parsed.success) continue;
+      this.#authUnavailable = 0;
       this.#subscriptions.dispatch(parsed.data);
     }
   }
@@ -159,10 +248,30 @@ export class ClobUserWebSocketManager
     // Keep iterators alive here so the close path can reconnect active handles.
   }
 
-  #sendInitialSubscription(credentials: ApiKeyCreds): void {
+  #sendInitialSubscription(accessToken: string): void {
     this.#connection.send(
-      buildUserSubscribeMessage(this.#subscriptions.serverState(), credentials),
+      buildUserSubscribeMessage(this.#subscriptions.serverState(), accessToken),
     );
+  }
+
+  async #renew(accessToken: string): Promise<void> {
+    const { promise, resolve, reject } = Promise.withResolvers<void>();
+    this.#auth = { resolve, reject };
+    const timer = setNonBlockingTimeout(
+      () =>
+        reject(
+          new TransportError('User authentication acknowledgement timed out.'),
+        ),
+      10_000,
+    );
+    try {
+      if (!this.#connection.send({ type: 'auth', auth: { accessToken } }))
+        throw new TransportError('User connection is not open.');
+      await promise;
+    } finally {
+      clearTimeout(timer);
+      this.#auth = undefined;
+    }
   }
 
   #scheduleReconnect(): void {

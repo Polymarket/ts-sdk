@@ -8,10 +8,8 @@ describe('Transfers', () => {
       depositWalletAddress,
       depositWalletSigner,
       environment,
-      relayerAuthentication,
     }) => {
       const secureClient = await createSecureClient({
-        apiKey: relayerAuthentication,
         environment,
         signer: depositWalletSigner,
         wallet: depositWalletAddress,

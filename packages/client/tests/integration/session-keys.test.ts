@@ -2,8 +2,10 @@ import { OrderSide } from '@polymarket/bindings';
 import { RelayerRevokeSessionSignerResponseSchema } from '@polymarket/bindings/relayer';
 import {
   createSecureClient,
+  type EnvironmentConfig,
   OrderPostStatus,
   RequestRejectedError,
+  type SecureClient,
   SessionKeyKnownScope,
   SignerType,
   TransferPerpsCollateralError,
@@ -13,7 +15,7 @@ import { GaslessTransactionHandle } from '@polymarket/client/actions';
 import { privateKey } from '@polymarket/client/viem';
 import { delay, expectPresent } from '@polymarket/types';
 import { http } from 'viem';
-import { generatePrivateKey } from 'viem/accounts';
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { vi } from 'vitest';
 import { describe, expect, it } from './fixtures';
 import { expectAcceptedOrderResponse } from './helpers';
@@ -34,30 +36,8 @@ describe('Session keys', { timeout: 600_000 }, () => {
     ).rejects.toThrow('Session key address must not be the zero address.');
   });
 
-  it('requires gasless API-key authentication for session-key mutations', async ({
-    depositWalletAddress,
-    depositWalletSigner,
-    environment,
-  }) => {
-    const client = await createSecureClient({
-      environment,
-      signer: depositWalletSigner,
-      wallet: depositWalletAddress,
-    });
-    const sessionAddress = await privateKey(generatePrivateKey()).getAddress();
-
-    expect(client.supportsGasless).toBe(false);
-    await expect(
-      client.authorizeSessionKey({ address: sessionAddress }),
-    ).rejects.toThrow('Session-key authorization requires apiKey');
-    await expect(
-      client.revokeSessionKey({ address: sessionAddress }),
-    ).rejects.toThrow('Session-key revocation requires apiKey');
-  });
-
   it('authorizes, lists, uses, and revokes a default-scoped session key', async ({
     annotate,
-    builderAuthentication,
     depositWalletAddress,
     depositWalletSigner,
     environment,
@@ -68,7 +48,6 @@ describe('Session keys', { timeout: 600_000 }, () => {
       sportsOnly: false,
     });
     const secureClientWithDepositWallet = await createSecureClient({
-      apiKey: builderAuthentication,
       environment,
       signer: depositWalletSigner,
       wallet: depositWalletAddress,
@@ -99,71 +78,13 @@ describe('Session keys', { timeout: 600_000 }, () => {
         clearTimeout(cancellationTimeout);
       }
 
-      const originalFetch = globalThis.fetch;
-      const revocationUrl = new URL(
-        '/v1/session-signers/revocations',
-        environment.relayer.rest,
+      cleanupErrors.push(
+        ...(await revokeSessionKeyAndWait(
+          secureClientWithDepositWallet,
+          environment,
+          sessionAddress,
+        )),
       );
-      let revocationTransaction: GaslessTransactionHandle | undefined;
-      const sending = vi
-        .spyOn(globalThis, 'fetch')
-        .mockImplementation(async (input, init) => {
-          const response = await originalFetch(input, init);
-          const requestUrl = new URL(
-            input instanceof Request ? input.url : input,
-          );
-          const method =
-            init?.method ?? (input instanceof Request ? input.method : 'GET');
-          if (
-            response.ok &&
-            method === 'POST' &&
-            requestUrl.origin === revocationUrl.origin &&
-            requestUrl.pathname === revocationUrl.pathname
-          ) {
-            const revocation = RelayerRevokeSessionSignerResponseSchema.parse(
-              await response.clone().json(),
-            );
-            revocationTransaction = new GaslessTransactionHandle(
-              secureClientWithDepositWallet,
-              {
-                transactionHash: null,
-                transactionId: revocation.transactionId,
-              },
-            );
-          }
-          return response;
-        });
-
-      try {
-        await secureClientWithDepositWallet.revokeSessionKey({
-          address: sessionAddress,
-        });
-      } catch (error) {
-        cleanupErrors.push(error);
-      } finally {
-        sending.mockRestore();
-      }
-
-      // Registry removal returns before the relayer releases this shared wallet.
-      // Wait for the captured submission even if subsequent registry polling failed.
-      if (revocationTransaction !== undefined) {
-        try {
-          console.info(
-            `Revocation transaction: ${revocationTransaction.transactionId}`,
-          );
-        } catch (error) {
-          cleanupErrors.push(error);
-        }
-        try {
-          await revocationTransaction.wait();
-        } catch (error) {
-          cleanupErrors.push(error);
-        }
-      } else if (cleanupErrors.length === 0) {
-        cleanupErrors.push(
-          new Error('Revocation transaction was not observed.'),
-        );
-      }
       if (cleanupErrors.length > 0) {
         throw new AggregateError(cleanupErrors, 'Session-key cleanup failed.');
       }
@@ -214,6 +135,8 @@ describe('Session keys', { timeout: 600_000 }, () => {
       wallet: secureClientWithDepositWallet.account.wallet,
     });
     expect(sessionClient.account.signerType).toBe(SignerType.SESSION_KEY);
+    const sessionOrders = await sessionClient.listOpenOrders().firstPage();
+    expect(Array.isArray(sessionOrders.items)).toBe(true);
     await expect(
       sessionClient.requestComboQuote({
         amount: 1,
@@ -302,4 +225,155 @@ describe('Session keys', { timeout: 600_000 }, () => {
     expect(cancellation.canceled).toContain(orderId);
     orderId = undefined;
   });
+
+  it('authorizes and revokes a session key from a restored session without an API key', async ({
+    depositWalletAddress,
+    depositWalletSigner,
+    environment,
+    onTestFinished,
+  }) => {
+    const initialClient = await createSecureClient({
+      environment,
+      signer: depositWalletSigner,
+      wallet: depositWalletAddress,
+    });
+    onTestFinished(async () => {
+      await initialClient.endAuthentication();
+    });
+
+    const signTypedData = vi.spyOn(depositWalletSigner, 'signTypedData');
+    let restoredClient: SecureClient;
+    try {
+      restoredClient = await createSecureClient({
+        environment,
+        signer: depositWalletSigner,
+        wallet: depositWalletAddress,
+        credentials: initialClient.credentials,
+      });
+      // The saved session is reused, so the wallet is not asked to sign in again.
+      expect(signTypedData).not.toHaveBeenCalled();
+    } finally {
+      signTypedData.mockRestore();
+    }
+    expect(restoredClient.hasBuilderApiKey).toBe(false);
+
+    const sessionAddress = privateKeyToAccount(generatePrivateKey()).address;
+    let revocationPending = false;
+    // Register before authorization: it can create the grant before failing.
+    onTestFinished(async () => {
+      try {
+        if (revocationPending) {
+          const errors = await revokeSessionKeyAndWait(
+            restoredClient,
+            environment,
+            sessionAddress,
+          );
+          if (errors.length > 0) {
+            throw new AggregateError(errors, 'Session-key cleanup failed.');
+          }
+        }
+      } finally {
+        await restoredClient.endAuthentication();
+      }
+    }, 600_000);
+
+    revocationPending = true;
+    const authorization = await restoredClient.authorizeSessionKey({
+      address: sessionAddress,
+    });
+    expect(authorization.sessionKey.address).toBe(sessionAddress.toLowerCase());
+    expect(authorization.sessionKey.scopes).toEqual([SessionKeyKnownScope.ALL]);
+    await expect(restoredClient.fetchSessionKeys()).resolves.toContainEqual(
+      authorization.sessionKey,
+    );
+
+    revocationPending = false;
+    expect(
+      await revokeSessionKeyAndWait(
+        restoredClient,
+        environment,
+        sessionAddress,
+      ),
+    ).toEqual([]);
+    const remainingSessionKeys = await restoredClient.fetchSessionKeys();
+    expect(
+      remainingSessionKeys.some(
+        (sessionKey) =>
+          sessionKey.address.toLowerCase() === sessionAddress.toLowerCase(),
+      ),
+    ).toBe(false);
+  });
 });
+
+/**
+ * Revokes `address` and waits for the revocation transaction. Registry
+ * removal returns before the shared wallet is released, and the next wallet
+ * action would be rejected while the transaction is in flight. Returns the
+ * errors seen, so cleanup can report them together.
+ */
+async function revokeSessionKeyAndWait(
+  client: SecureClient,
+  environment: EnvironmentConfig,
+  address: string,
+): Promise<unknown[]> {
+  const errors: unknown[] = [];
+  const originalFetch = globalThis.fetch;
+  const revocationUrl = new URL(
+    '/v1/wallets/session-signers/revocations',
+    environment.predictions.rest,
+  );
+  let revocationTransaction: GaslessTransactionHandle | undefined;
+  const sending = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(async (input, init) => {
+      const response = await originalFetch(input, init);
+      const requestUrl = new URL(input instanceof Request ? input.url : input);
+      const method =
+        init?.method ?? (input instanceof Request ? input.method : 'GET');
+      if (
+        response.ok &&
+        method === 'POST' &&
+        requestUrl.origin === revocationUrl.origin &&
+        requestUrl.pathname === revocationUrl.pathname
+      ) {
+        const revocation = RelayerRevokeSessionSignerResponseSchema.parse(
+          await response.clone().json(),
+        );
+        revocationTransaction = new GaslessTransactionHandle(client, {
+          transactionHash: null,
+          transactionId: revocation.transactionId,
+        });
+      }
+      return response;
+    });
+
+  try {
+    await client.revokeSessionKey({
+      address: address,
+    });
+  } catch (error) {
+    errors.push(error);
+  } finally {
+    sending.mockRestore();
+  }
+
+  // Registry removal returns before the relayer releases this shared wallet.
+  // Wait for the captured submission even if subsequent registry polling failed.
+  if (revocationTransaction !== undefined) {
+    try {
+      console.info(
+        `Revocation transaction: ${revocationTransaction.transactionId}`,
+      );
+    } catch (error) {
+      errors.push(error);
+    }
+    try {
+      await revocationTransaction.wait();
+    } catch (error) {
+      errors.push(error);
+    }
+  } else if (errors.length === 0) {
+    errors.push(new Error('Revocation transaction was not observed.'));
+  }
+  return errors;
+}
