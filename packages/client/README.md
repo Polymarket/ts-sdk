@@ -162,6 +162,41 @@ import { ResultAsync, ok } from "@polymarket/types";
 import { ResultAsync, ok } from "neverthrow";
 ```
 
+## Directional collateral return
+
+Plan directional return or split batches for the authenticated wallet:
+
+```ts
+const plan = await client.planCollateralReturn({ scope: 'directional' });
+console.table(plan.operations);
+
+if (plan.routerCalls.length > 0) {
+  await client.setupTradingApprovals();
+  const transaction = await client.executeCollateralReturnPlan({ plan });
+  await transaction.wait();
+}
+```
+
+Omit the return scope to plan Combo return. To rebuild threshold positions:
+
+```ts
+const plan = await client.planSplit({ maxPusdInput: '25' });
+if (plan.routerCalls.length > 0) {
+  const transaction = await client.executeSplitPlan({ plan });
+  await transaction.wait();
+}
+```
+
+When a directional plan is truncated, wait
+for confirmation before planning again. For splits, pass the remaining pUSD
+budget in each new plan.
+
+Use `mergeDirectional(positionIdA, positionIdB, amount?)` or
+`splitDirectional(positionIdA, positionIdB, amount?)` to act on a known
+threshold pair. Pass ABOVE on a lower line and BELOW on a higher line from the
+same event, in either order. The amount is a bigint in six-decimal base units
+or `'max'` (the default).
+
 ## Neg-risk positions (protocol V2)
 
 An authenticated client can convert a NO position into YES positions for every
