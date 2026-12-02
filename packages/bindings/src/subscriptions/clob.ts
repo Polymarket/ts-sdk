@@ -91,7 +91,10 @@ export type OrderBookSequence = {
 
 const OrderBookSequenceFieldsSchema = z.object({
   publisher_epoch: z.string().nullish(),
-  level_mutation_seq: z.string().regex(/^\d+$/).nullish(),
+  // A quoted or a plain JSON integer, depending on the feed.
+  level_mutation_seq: z
+    .union([z.string().regex(/^\d+$/), z.number().int().nonnegative()])
+    .nullish(),
 });
 
 function toOrderBookSequence({

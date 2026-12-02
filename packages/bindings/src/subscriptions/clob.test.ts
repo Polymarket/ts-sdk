@@ -278,6 +278,53 @@ describe('MarketEventSchema', () => {
     });
   });
 
+  it('reads a book sequence sent as a JSON integer', () => {
+    // Shape of a book frame on the Rust subscriptions feed, captured on preprod 2026-12-02.
+    const book = MarketEventSchema.parse({
+      asks: [],
+      asset_id: '1',
+      bids: [],
+      domain: 80002,
+      event_index: 0,
+      event_type: 'book',
+      item_index: 0,
+      level_mutation_seq: 4,
+      market: CONDITION_ID,
+      publisher_epoch: '369c632d-0c9e-45a4-b01c-75126912b0cd',
+      sequence: 8484659824,
+      timestamp: '1796200210185',
+    });
+
+    expect(book).toMatchObject({
+      payload: {
+        sequence: { epoch: '369c632d-0c9e-45a4-b01c-75126912b0cd', value: 4n },
+      },
+    });
+  });
+
+  it('reads a price change sequence sent as a JSON integer', () => {
+    const priceChange = MarketEventSchema.parse({
+      event_type: 'price_change',
+      market: CONDITION_ID,
+      price_changes: [
+        {
+          asset_id: '1',
+          level_mutation_seq: 5,
+          price: '0.5',
+          publisher_epoch: 'epoch-1',
+          side: 'BUY',
+          size: '10',
+        },
+      ],
+    });
+
+    expect(priceChange).toMatchObject({
+      payload: {
+        priceChanges: [{ sequence: { epoch: 'epoch-1', value: 5n } }],
+      },
+    });
+  });
+
   it('keeps book sequences beyond the safe integer range exact', () => {
     const book = MarketEventSchema.parse({
       asks: [],
