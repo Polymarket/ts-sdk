@@ -168,7 +168,7 @@ Plan directional return or split batches for the authenticated wallet:
 
 ```ts
 const plan = await client.planCollateralReturn({ scope: 'directional' });
-// To split instead, use { scope: 'directional_split', maxPusdInput: '25' }.
+// To rebuild thresholds instead, use client.planSplit({ maxPusdInput: '25' }).
 console.table(plan.operations);
 
 if (plan.routerCalls.length > 0) {

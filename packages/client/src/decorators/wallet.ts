@@ -16,7 +16,9 @@ import {
   type PlanCollateralReturnRequest,
   type PlanCombosCollateralReturnRequest,
   type PlanDirectionalCollateralReturnRequest,
+  type PlanSplitRequest,
   planCollateralReturn,
+  planSplit,
 } from '../actions/collateral-return';
 import {
   type ComposeThresholdWorkflow,
@@ -652,8 +654,8 @@ export type SecureWalletActions = {
    * Plans collateral return or directional splits for the authenticated wallet.
    *
    * Omit the request to plan Combo return. Use scope `directional` for
-   * directional return or `directional_split` with a positive decimal
-   * `maxPusdInput` to spend pUSD rebuilding threshold positions.
+   * directional return. To rebuild threshold positions, use
+   * {@link SecureWalletActions.planSplit | planSplit}.
    *
    * The returned plan is an inspectable artifact: review the collateral it
    * releases, the inputs it consumes, and the residual-position impact, and
@@ -680,6 +682,30 @@ export type SecureWalletActions = {
    * ```
    */
   planCollateralReturn: SecureWalletActionsPlanCollateralReturn;
+  /**
+   * Plans directional splits that spend pUSD and bucket YES holdings to
+   * rebuild threshold positions.
+   *
+   * Scope defaults to `'directional_split'`. Set a positive decimal pUSD
+   * limit with up to six fractional digits.
+   * Optionally pass a protocol event ID to limit the plan to one event.
+   * Review the spend and position changes before executing the plan.
+   *
+   * @throws {@link PlanSplitError} Thrown on failure.
+   *
+   * @example
+   * ```ts
+   * const plan = await client.planSplit({ maxPusdInput: '25' });
+   * if (plan.routerCalls.length > 0) {
+   *   const handle = await client.executeCollateralReturnPlan({ plan });
+   *   await handle.wait();
+   * }
+   * ```
+   */
+  planSplit(
+    request: PlanSplitRequest,
+    options?: RequestOptions,
+  ): Promise<DirectionalCollateralReturnPlanResponse>;
   /**
    * Executes a collateral return plan for the authenticated account.
    *
@@ -765,6 +791,7 @@ export function walletActions(
       null,
       client,
     ) as SecureWalletActionsPlanCollateralReturn,
+    planSplit: planSplit.bind(null, client),
     executeCollateralReturnPlan: executeCollateralReturnPlan.bind(null, client),
   };
 }
@@ -800,11 +827,13 @@ export type {
   PlanCollateralReturnRequest,
   PlanCombosCollateralReturnRequest,
   PlanDirectionalCollateralReturnRequest,
+  PlanSplitRequest,
 } from '../actions/collateral-return';
 export {
   CollateralReturnKnownOperationKind,
   ExecuteCollateralReturnPlanError,
   PlanCollateralReturnError,
+  PlanSplitError,
 } from '../actions/collateral-return';
 export type {
   ComposeThresholdWorkflow,

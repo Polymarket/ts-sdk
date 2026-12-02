@@ -28,11 +28,12 @@ if (plan.routerCalls.length > 0) {
 
 To rebuild threshold positions from eligible bucket YES holdings, plan a split
 with a pUSD spend limit. The limit is a decimal string in pUSD and accepts up to
-six fractional digits. Pass a protocol `eventId` to limit the split to one event.
+six fractional digits. Scope defaults to `'directional_split'`. Pass a protocol
+`eventId` to limit the split to one event.
 
 ```ts
-const plan = await client.planCollateralReturn({
-  scope: 'directional_split',
+const plan = await client.planSplit({
+  scope: 'directional_split', // Optional
   maxPusdInput: '25.000000',
 });
 console.table(plan.operations);

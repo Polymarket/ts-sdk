@@ -74,23 +74,27 @@ const PlanCombosCollateralReturnRequestSchema = z.strictObject({
   scope: z.literal('combos').optional(),
 });
 
+const PlanSplitScopeSchema = z.literal('directional_split');
+
+const PlanSplitRequestSchema = z.strictObject({
+  scope: PlanSplitScopeSchema.default('directional_split'),
+  maxPusdInput: z
+    .string()
+    .max(85)
+    .regex(/^[0-9]+(?:\.[0-9]{1,6})?$/, { abort: true })
+    .refine((value) => {
+      const [whole = '', fraction = ''] = value.split('.');
+      const baseUnits = BigInt(whole + fraction.padEnd(6, '0'));
+      return baseUnits > 0n && baseUnits < 2n ** 256n;
+    }, 'Expected a positive pUSD amount within the uint256 range'),
+  eventId: DirectionalEventIdSchema.optional(),
+});
+
 const PlanDirectionalCollateralReturnRequestSchema = z.discriminatedUnion(
   'scope',
   [
     z.strictObject({ scope: z.literal('directional') }),
-    z.strictObject({
-      scope: z.literal('directional_split'),
-      maxPusdInput: z
-        .string()
-        .max(85)
-        .regex(/^[0-9]+(?:\.[0-9]{1,6})?$/, { abort: true })
-        .refine((value) => {
-          const [whole = '', fraction = ''] = value.split('.');
-          const baseUnits = BigInt(whole + fraction.padEnd(6, '0'));
-          return baseUnits > 0n && baseUnits < 2n ** 256n;
-        }, 'Expected a positive pUSD amount within the uint256 range'),
-      eventId: DirectionalEventIdSchema.optional(),
-    }),
+    PlanSplitRequestSchema.extend({ scope: PlanSplitScopeSchema }),
   ],
 );
 
@@ -194,6 +198,36 @@ export async function planCollateralReturn(
       'Expected a plan matching the requested scope',
     ),
   });
+}
+
+export type PlanSplitRequest = z.input<typeof PlanSplitRequestSchema>;
+
+export type PlanSplitError =
+  | RateLimitError
+  | RequestAbortedError
+  | RequestRejectedError
+  | TransportError
+  | UnexpectedResponseError
+  | UserInputError;
+export const PlanSplitError = PlanCollateralReturnError;
+
+/**
+ * Plans directional splits for the authenticated wallet up to a pUSD budget.
+ *
+ * @remarks
+ * This is a low-level function. Most SDK consumers should prefer the client instance API.
+ * @throws {@link PlanSplitError} Thrown on failure.
+ */
+export async function planSplit(
+  client: BaseSecureClient,
+  request: PlanSplitRequest,
+  options?: RequestOptions,
+): Promise<DirectionalCollateralReturnPlanResponse> {
+  const { scope } = parseUserInput(
+    { scope: request?.scope },
+    PlanSplitRequestSchema.pick({ scope: true }),
+  );
+  return planCollateralReturn(client, { ...request, scope }, options);
 }
 
 const ExecuteCollateralReturnPlanRequestSchema = z.object({

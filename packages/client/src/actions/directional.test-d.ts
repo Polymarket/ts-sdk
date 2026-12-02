@@ -186,13 +186,27 @@ describe('scoped collateral plans', () => {
         }),
       ).toEqualTypeOf<Promise<DirectionalCollateralReturnPlanResponse>>();
 
+      const splitPlan = await client.planSplit(
+        { maxPusdInput: '1', eventId },
+        { retries: 0 },
+      );
+      expectTypeOf(
+        splitPlan,
+      ).toEqualTypeOf<DirectionalCollateralReturnPlanResponse>();
+      expectTypeOf(
+        client.executeCollateralReturnPlan({ plan: splitPlan }),
+      ).toEqualTypeOf<Promise<TransactionHandle>>();
+
+      expectTypeOf(
+        client.planSplit({ scope: 'directional_split', maxPusdInput: '1' }),
+      ).toEqualTypeOf<Promise<DirectionalCollateralReturnPlanResponse>>();
+
+      // @ts-expect-error A return scope cannot select a split plan.
+      client.planSplit({ scope: 'directional', maxPusdInput: '1' });
       // @ts-expect-error A split requires an explicit pUSD spend limit.
-      client.planCollateralReturn({ scope: 'directional_split' });
-      // @ts-expect-error The limit is a decimal string, not a floating-point number.
-      client.planCollateralReturn({
-        scope: 'directional_split',
-        maxPusdInput: 1,
-      });
+      client.planSplit({});
+      // @ts-expect-error The limit is a decimal string.
+      client.planSplit({ maxPusdInput: 1 });
     }
     expectTypeOf(consume).toBeFunction();
   });
