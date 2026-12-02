@@ -1,4 +1,5 @@
 ---
+'@polymarket/bindings': patch
 '@polymarket/client': patch
 ---
 
