@@ -99,7 +99,7 @@ A bind that times out throws `TransportError`, but the server may still have app
 
 ## Cookie credentials
 
-For polymarket.com, select cookie delivery on each factory. Login and migration resolve to `null`. After restoring the session, read `secureClient.identity` for the signer and bound wallet. Bearer clients keep their credential pair.
+Set `authMode: 'cookie'` on both client factories to use a browser-managed session. Login and migration resolve to `null`. After restoring the session, read `secureClient.identity` for the signer and bound wallet. Bearer clients keep their credential pair.
 
 ```ts
 const web = createPublicClient({ authMode: 'cookie' });

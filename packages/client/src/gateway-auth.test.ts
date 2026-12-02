@@ -154,12 +154,12 @@ describe('gateway public authentication boundary', () => {
       if (request.body !== null) {
         const body = await request.json();
         expect(body).not.toHaveProperty('authMode');
-        if (path !== '/internal/auth/visitor')
-          expect(body).not.toHaveProperty('verification_token');
+        if (path === '/v1/auth/challenge')
+          expect(body).toEqual({ signer: address });
       }
       switch (path) {
-        case '/internal/auth/visitor':
-          return new Response(null, { status: 204 });
+        case '/v1/events':
+          return Response.json({ events: [] });
         case '/v1/auth/challenge':
           return Response.json({
             challengeId: '00000000-0000-4000-8000-000000000001',
@@ -183,9 +183,8 @@ describe('gateway public authentication boundary', () => {
     };
     const options = { authMode: 'cookie' as const, environment, fetch };
     const web = createPublicClient(options);
-    await web.predictions.post('/internal/auth/visitor', {
-      json: { verification_token: 'synthetic-verification' },
-      responseType: 'empty',
+    await expect(web.predictions.get('/v1/events')).resolves.toEqual({
+      events: [],
     });
     await expect(web.login({ signer: walletSigner })).resolves.toBeNull();
     await expect(
@@ -214,7 +213,7 @@ describe('gateway public authentication boundary', () => {
     expect(loggedOut.login).toBeTypeOf('function');
     expect(onCredentialsChanged).not.toHaveBeenCalled();
     expect(calls).toEqual([
-      '/internal/auth/visitor',
+      '/v1/events',
       '/v1/auth/challenge',
       '/v1/auth/login',
       '/v1/auth/migrate',
