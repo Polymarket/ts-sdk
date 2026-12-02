@@ -552,13 +552,6 @@ export const BindCredentialsError = makeErrorGuard(
   UserInputError,
 );
 
-/** @deprecated Use `BindCredentialsRequest`. */
-export type UpgradeCredentialsRequest = BindCredentialsRequest;
-/** @deprecated Use `BindCredentialsError`. */
-export type UpgradeCredentialsError = BindCredentialsError;
-/** @deprecated Use `BindCredentialsError`. */
-export const UpgradeCredentialsError = BindCredentialsError;
-
 class BaseSecureClient<
   TPublicActions extends ClientActions = ClientActions,
   TSecureActions extends ClientActions = TPublicActions,
@@ -898,19 +891,6 @@ class BaseSecureClient<
       this.#binding = false;
     }
     return this.credentials;
-  }
-
-  /**
-   * Binds a wallet to this client's session and returns the new credentials.
-   *
-   * @deprecated Use `bindCredentials`.
-   * @throws {@link BindCredentialsError} Thrown if the wallet cannot be bound.
-   * @experimental May change without notice.
-   */
-  async upgradeCredentials(
-    request: BindCredentialsRequest,
-  ): Promise<CredentialsFor<Mode>> {
-    return this.bindCredentials(request);
   }
 
   /** @internal */

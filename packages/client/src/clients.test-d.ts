@@ -90,7 +90,7 @@ it('accepts plain bearer or L2 input and exposes bearer credentials', () => {
   expectTypeOf(secureClient.credentials).not.toHaveProperty('type');
 });
 
-it('preserves cookie return types through factories, aliases and decorators', async () => {
+it('preserves cookie return types through factories and decorators', async () => {
   const web = createPublicClient({ authMode: 'cookie' });
   const request = {
     signerAddress: '0x0000000000000000000000000000000000000001',
@@ -107,9 +107,8 @@ it('preserves cookie return types through factories, aliases and decorators', as
   expectTypeOf(
     bearer.bindCredentials({ wallet: request.signerAddress }),
   ).toEqualTypeOf<Promise<BearerCredentials>>();
-  expectTypeOf(
-    client.upgradeCredentials({ wallet: request.signerAddress }),
-  ).toEqualTypeOf<Promise<null>>();
+  expectTypeOf(client).not.toHaveProperty('upgradeCredentials');
+  expectTypeOf(bearer).not.toHaveProperty('upgradeCredentials');
   expectTypeOf(
     (await client.migrateWallet()).credentials,
   ).toEqualTypeOf<null>();

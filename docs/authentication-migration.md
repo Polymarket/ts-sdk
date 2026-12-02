@@ -95,8 +95,6 @@ A bind to another wallet ends the open user subscriptions with `TransportError`,
 
 A bind that times out throws `TransportError`, but the server may still have applied it. Before the call throws, the session renews and follows the wallet that the server reports. After the error, check `secureClient.account.wallet`. If it names the requested wallet, you do not need to bind again.
 
-`secureClient.upgradeCredentials` is the deprecated name of `bindCredentials`.
-
 ## Cookie credentials
 
 Set `authMode: 'cookie'` on both client factories to use a browser-managed session. Login and migration resolve to `null`. After restoring the session, read `secureClient.identity` for the signer and bound wallet. Bearer clients keep their credential pair.

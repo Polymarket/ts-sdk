@@ -223,7 +223,7 @@ describe('gateway public authentication boundary', () => {
     expect(secure.identity).toEqual(signerOnly.identity);
     await expect(secure.bindCredentials({ wallet })).resolves.toBeNull();
     expect(secure.identity).toEqual(bound.identity);
-    await expect(secure.upgradeCredentials({ wallet })).resolves.toBeNull();
+    await expect(secure.bindCredentials({ wallet })).resolves.toBeNull();
     await expect(secure.refreshCredentials()).resolves.toBeNull();
     await expect(secure.predictions.get('/v1/orders')).resolves.toEqual([]);
     const predictions = secure.predictions;
