@@ -10,8 +10,12 @@ import {
 } from '../actions/approvals';
 import {
   type CollateralReturnPlanResponse,
+  type DirectionalCollateralReturnPlanResponse,
   type ExecuteCollateralReturnPlanRequest,
   executeCollateralReturnPlan,
+  type PlanCollateralReturnRequest,
+  type PlanCombosCollateralReturnRequest,
+  type PlanDirectionalCollateralReturnRequest,
   planCollateralReturn,
 } from '../actions/collateral-return';
 import {
@@ -30,19 +34,6 @@ import {
   type SplitDirectionalWorkflow,
   splitDirectional,
 } from '../actions/directional';
-import {
-  type DirectionalBulkResult,
-  mergeAllUserPositionsDirectional,
-  splitAllUserPositionsDirectional,
-} from '../actions/directional-bulk';
-import {
-  type DirectionalBucketHolding,
-  type DirectionalPair,
-  type FindDirectionalBucketsRequest,
-  type FindDirectionalPairsRequest,
-  findDirectionalBuckets,
-  findDirectionalPairs,
-} from '../actions/directional-pairs';
 import {
   type ConvertPositionWorkflow,
   convertPosition,
@@ -115,46 +106,24 @@ export type PublicWalletActions = {
   ): Promise<TradingApprovalsState>;
 };
 
-export type SecureWalletActions = {
-  /**
-   * Returns collateral from indexed threshold holdings, choosing the largest
-   * return first. Confirms each merge and rediscovers before the next.
-   * Uses existing approvals. Greedy selection does not guarantee a global optimum.
-   * Returns outcomes and errors. Skips failed pairs and retries transient reads.
-   * Uncertain transactions pause submissions; confirmed transactions persist.
-   * Operational failures are reported in the returned errors array.
-   */
-  mergeAllUserPositionsDirectional(): Promise<DirectionalBulkResult>;
-  /**
-   * Spends available collateral and indexed middle-bucket YES holdings to restore
-   * threshold pairs. Chooses the largest feasible amount, widest range on ties,
-   * confirms each split, then rediscovers until inventory or collateral is exhausted.
-   * Uses existing approvals. Does not reconstruct a particular previous merge.
-   * Returns outcomes and errors. Skips failed pairs and retries transient reads.
-   * Uncertain transactions pause submissions; confirmed transactions persist.
-   * Operational failures are reported in the returned errors array.
-   */
-  splitAllUserPositionsDirectional(): Promise<DirectionalBulkResult>;
-  /**
-   * Finds indexed middle-bucket YES holdings with fresh balances and the pUSD
-   * needed to split each full holding into adjacent threshold wings.
-   * Ranks by balance descending. Does not read or filter by wallet pUSD balance.
-   * Only indexed positive splittable bucket YES holdings are returned.
-   * @throws {@link FindDirectionalBucketsError} Thrown on invalid input, read failure or incomplete pagination.
-   */
-  findDirectionalBuckets(
-    request?: FindDirectionalBucketsRequest,
+type SecureWalletActionsPlanCollateralReturn = {
+  (
+    request?: PlanCombosCollateralReturnRequest,
     options?: RequestOptions,
-  ): Promise<DirectionalBucketHolding[]>;
-  /**
-   * Finds collateral-return pairs in this wallet's indexed holdings, with fresh on-chain balances.
-   * Pairs may overlap; their amounts cannot be added into an execution plan.
-   * Unindexed holdings cannot be discovered. No funds are moved.
-   * @throws {@link FindDirectionalPairsError} Thrown on failure or incomplete pagination.
-   */
-  findDirectionalPairs(
-    request?: FindDirectionalPairsRequest,
-  ): Promise<DirectionalPair[]>;
+  ): Promise<CollateralReturnPlanResponse>;
+  (
+    request: PlanDirectionalCollateralReturnRequest,
+    options?: RequestOptions,
+  ): Promise<DirectionalCollateralReturnPlanResponse>;
+  (
+    request: PlanCollateralReturnRequest | undefined,
+    options?: RequestOptions,
+  ): Promise<
+    CollateralReturnPlanResponse | DirectionalCollateralReturnPlanResponse
+  >;
+};
+
+export type SecureWalletActions = {
   /**
    * Prepares the signing steps for {@link SecureWalletActions.composeThreshold | composeThreshold}.
    * Does not submit until the workflow is advanced.
@@ -680,7 +649,11 @@ export type SecureWalletActions = {
     amount?: bigint | 'max',
   ): Promise<TransactionHandle>;
   /**
-   * Plans a collateral return for the authenticated account.
+   * Plans collateral return or directional splits for the authenticated wallet.
+   *
+   * Omit the request to plan Combo return. Use scope `directional` for
+   * directional return or `directional_split` with a positive decimal
+   * `maxPusdInput` to spend pUSD rebuilding threshold positions.
    *
    * The returned plan is an inspectable artifact: review the collateral it
    * releases, the inputs it consumes, and the residual-position impact, and
@@ -706,16 +679,17 @@ export type SecureWalletActions = {
    * } while (plan.truncated);
    * ```
    */
-  planCollateralReturn(): Promise<CollateralReturnPlanResponse>;
+  planCollateralReturn: SecureWalletActionsPlanCollateralReturn;
   /**
    * Executes a collateral return plan for the authenticated account.
    *
-   * Execution signs and submits the exact call carried by the plan; nothing is
-   * recomputed on the client, and no approval transactions are run implicitly.
+   * Execution signs the plan's ordered calls as one wallet transaction. Set up
+   * the required approvals before executing. An empty directional plan has
+   * nothing to sign or submit.
    * Confirmation stays explicit through the returned handle's `wait()`.
    *
-   * If wallet state changed since the plan was created, the service rejects
-   * the submission; request a fresh plan and execute that instead.
+   * If wallet state changed since planning, request a fresh plan after a 409
+   * rejection.
    *
    * @throws {@link ExecuteCollateralReturnPlanError}
    * Thrown on failure.
@@ -785,19 +759,12 @@ export function walletActions(
     convertPosition: convertPosition.bind(null, client),
     composeThreshold: composeThreshold.bind(null, client),
     decomposeThreshold: decomposeThreshold.bind(null, client),
-    findDirectionalBuckets: findDirectionalBuckets.bind(null, client),
-    findDirectionalPairs: findDirectionalPairs.bind(null, client),
-    mergeAllUserPositionsDirectional: mergeAllUserPositionsDirectional.bind(
-      null,
-      client,
-    ),
-    splitAllUserPositionsDirectional: splitAllUserPositionsDirectional.bind(
-      null,
-      client,
-    ),
     splitDirectional: splitDirectional.bind(null, client),
     mergeDirectional: mergeDirectional.bind(null, client),
-    planCollateralReturn: planCollateralReturn.bind(null, client),
+    planCollateralReturn: planCollateralReturn.bind(
+      null,
+      client,
+    ) as SecureWalletActionsPlanCollateralReturn,
     executeCollateralReturnPlan: executeCollateralReturnPlan.bind(null, client),
   };
 }
@@ -826,7 +793,13 @@ export type {
   CollateralReturnPositionAmount,
   CollateralReturnPositionSummary,
   CollateralReturnRouterCall,
+  DirectionalCollateralReturnOperation,
+  DirectionalCollateralReturnPlanResponse,
+  DirectionalCollateralReturnScope,
   ExecuteCollateralReturnPlanRequest,
+  PlanCollateralReturnRequest,
+  PlanCombosCollateralReturnRequest,
+  PlanDirectionalCollateralReturnRequest,
 } from '../actions/collateral-return';
 export {
   CollateralReturnKnownOperationKind,
@@ -851,22 +824,6 @@ export {
   PrepareSplitDirectionalError,
   SplitDirectionalError,
 } from '../actions/directional';
-export {
-  type DirectionalBulkFailure,
-  type DirectionalBulkResult,
-  MergeAllUserPositionsDirectionalError,
-  SplitAllUserPositionsDirectionalError,
-} from '../actions/directional-bulk';
-export type {
-  DirectionalBucketHolding,
-  DirectionalPair,
-  FindDirectionalBucketsRequest,
-  FindDirectionalPairsRequest,
-} from '../actions/directional-pairs';
-export {
-  FindDirectionalBucketsError,
-  FindDirectionalPairsError,
-} from '../actions/directional-pairs';
 export type {
   ConvertPositionWorkflow,
   MergeEventPositionsWorkflow,

@@ -4,7 +4,9 @@ import type {
 } from '@polymarket/client';
 import {
   createSecureClient,
+  production,
   RequestRejectedError,
+  UserInputError,
   WalletType,
 } from '@polymarket/client';
 import { expectHexString } from '@polymarket/types';
@@ -28,6 +30,48 @@ describe('Collateral return', () => {
     expect(plan.wallet.toLowerCase()).toBe(
       secureClient.account.wallet.toLowerCase(),
     );
+  });
+
+  it('plans directional return and a budgeted split for the same wallet', async ({
+    environment,
+    secureClientWithDepositWallet: client,
+    skip,
+  }) => {
+    if (
+      environment.combos.collateralReturn.rest ===
+      production.combos.collateralReturn.rest
+    ) {
+      return skip(
+        'Requires an explicitly configured staging collateral return endpoint',
+      );
+    }
+
+    const plan = await client.planCollateralReturn({ scope: 'directional' });
+    expect(plan.scope).toBe('directional');
+    expect(plan.wallet.toLowerCase()).toBe(client.account.wallet.toLowerCase());
+    expect(plan.routerCalls).toHaveLength(plan.operationCount);
+
+    const split = await client.planCollateralReturn({
+      scope: 'directional_split',
+      maxPusdInput: '1',
+      eventId: process.env.POLYMARKET_DCR_EVENT_ID,
+    });
+    expect(split.scope).toBe('directional_split');
+    expect(split.routerCalls).toHaveLength(split.operationCount);
+    expect(Number(split.requiredPusdInput)).toBeGreaterThanOrEqual(0);
+    expect(Number(split.requiredPusdInput)).toBeLessThanOrEqual(1);
+    expect(Number(split.netPusdOut)).toBe(
+      -Number(split.requiredPusdInput) || 0,
+    );
+    expect(
+      split.operations.every((op) => op.kind === 'split_directional'),
+    ).toBe(true);
+
+    if (split.routerCalls.length === 0) {
+      await expect(
+        client.executeCollateralReturnPlan({ plan: split }),
+      ).rejects.toBeInstanceOf(UserInputError);
+    }
   });
 
   it('plans a collateral return for a Safe Wallet account', async ({

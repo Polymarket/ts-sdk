@@ -1,7 +1,13 @@
 import { expectHexString, type HexString } from '@polymarket/types';
 import { z } from 'zod';
+import {
+  DirectionalConditionIdSchema,
+  type DirectionalEventId,
+  DirectionalEventIdSchema,
+} from '../protocol/ids';
 import type {
   ComboConditionId,
+  ConditionId,
   DecimalString,
   EventId,
   EvmAddress,
@@ -39,6 +45,9 @@ export enum CollateralReturnKnownOperationKind {
   ConvertToYesBasket = 'convert_to_yes_basket',
   MergeFromYesBasket = 'merge_from_yes_basket',
   Compress = 'compress',
+  MergeDirectional = 'merge_directional',
+  HorizontalMerge = 'horizontal_merge',
+  SplitDirectional = 'split_directional',
 }
 
 /**
@@ -145,10 +154,11 @@ export const CollateralReturnPlanSchema = z.looseObject({
   planHash: HexStringSchema,
   chainId: z.number().int(),
   wallet: EvmAddressSchema,
+  scope: z.literal('combos').optional(),
   routerCall: CollateralReturnRouterCallSchema,
 });
 
-export type CollateralReturnPlanResponse = {
+type CollateralReturnPlanFields = {
   planHash: HexString;
   chainId: number;
   wallet: EvmAddress;
@@ -156,7 +166,6 @@ export type CollateralReturnPlanResponse = {
   startingPusd: DecimalString;
   netPusdOut: DecimalString;
   finalPusd: DecimalString;
-  operations: CollateralReturnOperation[];
   operationCount: number;
   truncated: boolean;
   estimatedCost: number;
@@ -164,49 +173,140 @@ export type CollateralReturnPlanResponse = {
   requiredPositions: CollateralReturnPositionAmount[];
   positionSummary: CollateralReturnPositionSummary;
   candidatePositionIds: PositionId[];
+};
+
+export type CollateralReturnPlanResponse = CollateralReturnPlanFields & {
+  scope?: 'combos';
+  operations: CollateralReturnOperation[];
   routerCall: CollateralReturnRouterCall;
 };
 
-export const CollateralReturnPlanResponseSchema = z
-  .object({
-    plan_hash: HexStringSchema,
-    chain_id: z.number().int(),
-    wallet: EvmAddressSchema,
-    block_number: z.string().regex(/^\d+$/).transform(BigInt),
-    starting_pusd: DecimalStringSchema,
-    net_pusd_out: DecimalStringSchema,
-    final_pusd: DecimalStringSchema,
+const CollateralReturnPlanFieldsSchema = z.object({
+  plan_hash: HexStringSchema,
+  chain_id: z.number().int(),
+  wallet: EvmAddressSchema,
+  block_number: z.string().regex(/^\d+$/).transform(BigInt),
+  starting_pusd: DecimalStringSchema,
+  net_pusd_out: DecimalStringSchema,
+  final_pusd: DecimalStringSchema,
+  operation_count: z.number().int(),
+  truncated: z.boolean(),
+  estimated_cost: z.number(),
+  required_pusd_input: DecimalStringSchema,
+  required_positions: z.array(CollateralReturnPositionAmountSchema),
+  // Tolerate older service builds that predate the summary field.
+  position_summary: CollateralReturnPositionSummarySchema.optional(),
+  candidate_position_ids: z.array(PositionIdSchema),
+});
+
+function normalizePlanFields(
+  response: z.output<typeof CollateralReturnPlanFieldsSchema>,
+): CollateralReturnPlanFields {
+  return {
+    blockNumber: response.block_number,
+    candidatePositionIds: response.candidate_position_ids,
+    chainId: response.chain_id,
+    estimatedCost: response.estimated_cost,
+    finalPusd: response.final_pusd,
+    netPusdOut: response.net_pusd_out,
+    operationCount: response.operation_count,
+    planHash: response.plan_hash,
+    positionSummary: response.position_summary ?? { consumed: [], created: [] },
+    requiredPositions: response.required_positions,
+    requiredPusdInput: response.required_pusd_input,
+    startingPusd: response.starting_pusd,
+    truncated: response.truncated,
+    wallet: response.wallet,
+  };
+}
+
+export const CollateralReturnPlanResponseSchema =
+  CollateralReturnPlanFieldsSchema.extend({
+    scope: z.literal('combos').optional(),
     operations: z.array(CollateralReturnOperationSchema),
-    operation_count: z.number().int(),
-    truncated: z.boolean(),
-    estimated_cost: z.number(),
-    required_pusd_input: DecimalStringSchema,
-    required_positions: z.array(CollateralReturnPositionAmountSchema),
-    // Tolerate older service builds that predate the summary field.
-    position_summary: CollateralReturnPositionSummarySchema.optional(),
-    candidate_position_ids: z.array(PositionIdSchema),
     router_call: CollateralReturnRouterCallSchema,
-  })
-  .transform(
+  }).transform(
     (response): CollateralReturnPlanResponse => ({
-      blockNumber: response.block_number,
-      candidatePositionIds: response.candidate_position_ids,
-      chainId: response.chain_id,
-      estimatedCost: response.estimated_cost,
-      finalPusd: response.final_pusd,
-      netPusdOut: response.net_pusd_out,
-      operationCount: response.operation_count,
+      ...normalizePlanFields(response),
+      ...(response.scope === undefined ? {} : { scope: response.scope }),
       operations: response.operations,
-      planHash: response.plan_hash,
-      positionSummary: response.position_summary ?? {
-        consumed: [],
-        created: [],
-      },
-      requiredPositions: response.required_positions,
-      requiredPusdInput: response.required_pusd_input,
       routerCall: response.router_call,
-      startingPusd: response.starting_pusd,
-      truncated: response.truncated,
-      wallet: response.wallet,
     }),
   );
+
+const DirectionalCollateralReturnScopeSchema = z.enum([
+  'directional',
+  'directional_split',
+]);
+
+export type DirectionalCollateralReturnScope = z.infer<
+  typeof DirectionalCollateralReturnScopeSchema
+>;
+
+export type DirectionalCollateralReturnOperation = {
+  kind: CollateralReturnOperationKind;
+  eventId: DirectionalEventId;
+  conditionId?: ConditionId;
+  lowLine?: number;
+  highLine?: number;
+  outcome?: 0 | 1;
+  amount: DecimalString;
+  pusdOut: DecimalString;
+  pusdIn?: DecimalString;
+};
+
+const DirectionalCollateralReturnOperationSchema = z
+  .object({
+    kind: CollateralReturnOperationKindSchema,
+    event_id: DirectionalEventIdSchema,
+    condition_id: DirectionalConditionIdSchema.optional(),
+    low_line: z.number().int().positive().optional(),
+    high_line: z.number().int().positive().optional(),
+    outcome: z.union([z.literal(0), z.literal(1)]).optional(),
+    amount: E6BigIntStringToDecimalStringSchema,
+    pusd_out: E6BigIntStringToDecimalStringSchema,
+    pusd_in: E6BigIntStringToDecimalStringSchema.optional(),
+  })
+  .transform(
+    (operation): DirectionalCollateralReturnOperation => ({
+      kind: operation.kind,
+      eventId: operation.event_id,
+      conditionId: operation.condition_id,
+      lowLine: operation.low_line,
+      highLine: operation.high_line,
+      outcome: operation.outcome,
+      amount: operation.amount,
+      pusdOut: operation.pusd_out,
+      pusdIn: operation.pusd_in,
+    }),
+  );
+
+export type DirectionalCollateralReturnPlanResponse =
+  CollateralReturnPlanFields & {
+    scope: DirectionalCollateralReturnScope;
+    operations: DirectionalCollateralReturnOperation[];
+    routerCalls: CollateralReturnRouterCall[];
+  };
+
+export const DirectionalCollateralReturnPlanResponseSchema =
+  CollateralReturnPlanFieldsSchema.extend({
+    scope: DirectionalCollateralReturnScopeSchema,
+    operations: z.array(DirectionalCollateralReturnOperationSchema),
+    router_calls: z.array(CollateralReturnRouterCallSchema),
+  }).transform(
+    (response): DirectionalCollateralReturnPlanResponse => ({
+      ...normalizePlanFields(response),
+      scope: response.scope,
+      operations: response.operations,
+      routerCalls: response.router_calls,
+    }),
+  );
+
+/** The fields needed to sign and submit a directional plan. */
+export const DirectionalCollateralReturnPlanSchema = z.looseObject({
+  planHash: HexStringSchema,
+  chainId: z.number().int(),
+  wallet: EvmAddressSchema,
+  scope: DirectionalCollateralReturnScopeSchema,
+  routerCalls: z.array(CollateralReturnRouterCallSchema),
+});

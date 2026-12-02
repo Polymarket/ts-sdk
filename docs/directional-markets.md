@@ -11,27 +11,59 @@ Orders take each outcome's `positionId` as their `assetId`. Buy YES on the lower
 line and NO on the higher line, then wait for both fills to settle **on chain**.
 Order acceptance or a matched fill alone does not establish wallet balances.
 
-After settlement, discover pairs from the authenticated wallet and select one:
+## Plan and execute directional batches
+
+Plan a collateral return from the authenticated wallet's directional inventory:
 
 ```ts
-await client.setupTradingApprovals();
-const pairs = await client.findDirectionalPairs();
-console.table(pairs);
+const plan = await client.planCollateralReturn({ scope: 'directional' });
+console.table(plan.operations);
 
-// Choose one candidate after inspecting its amount and expectedPusd.
-const selected = pairs[0];
-if (!selected) throw new Error('No mergeable directional pair found');
-
-const transaction = await client.mergeDirectional(
-  selected.abovePositionId,
-  selected.belowPositionId,
-  selected.amount,
-);
-const outcome = await transaction.wait();
-console.log(outcome.transactionHash);
+if (plan.routerCalls.length > 0) {
+  await client.setupTradingApprovals();
+  const transaction = await client.executeCollateralReturnPlan({ plan });
+  await transaction.wait();
+}
 ```
 
-Both methods take two position IDs and an optional amount:
+To rebuild threshold positions from eligible bucket YES holdings, plan a split
+with a pUSD spend limit. The limit is a decimal string in pUSD and accepts up to
+six fractional digits. Pass a protocol `eventId` to limit the split to one event.
+
+```ts
+const plan = await client.planCollateralReturn({
+  scope: 'directional_split',
+  maxPusdInput: '25.000000',
+});
+console.table(plan.operations);
+console.log('pUSD required', plan.requiredPusdInput);
+
+if (plan.routerCalls.length > 0) {
+  await client.setupTradingApprovals();
+  const transaction = await client.executeCollateralReturnPlan({ plan });
+  await transaction.wait();
+}
+```
+
+Inspect the plan's operations, collateral totals and position changes before
+executing. A directional return plan can merge complementary positions, return
+collateral across thresholds, merge a complete bucket set, and redeem eligible
+positions. Each directional split spends pUSD and middle-bucket YES positions
+to create one ABOVE and one BELOW threshold position.
+
+Execution signs the ordered calls as one wallet batch. When a plan is
+truncated, wait for confirmation before planning again. For splits, use the
+remaining pUSD budget on each new plan. On HTTP 409, fetch a fresh plan. On
+HTTP 422 with `approval_required`, check the Router approvals. If the
+submission outcome is uncertain, reconcile it before executing another plan.
+
+Call `planCollateralReturn()` without a scope to plan Combo return. Planned
+execution supports Deposit Wallet, Safe, and Proxy wallets. Directional splits
+with a Deposit Wallet require the owner signer.
+
+## Merge or split a known pair
+
+The direct methods take two position IDs and an optional amount:
 `mergeDirectional(positionIdA, positionIdB, amount?)` and
 `splitDirectional(positionIdA, positionIdB, amount?)`. The IDs may be passed in
 **either order**. They must identify ABOVE on a lower line and BELOW on a higher
@@ -66,128 +98,16 @@ To reverse a known merge, use its explicit amount so other inventory is untouche
 
 ```ts
 const split = await client.splitDirectional(
-  selected.abovePositionId,
-  selected.belowPositionId,
-  selected.amount,
+  abovePositionId,
+  belowPositionId,
+  amount,
 );
 await split.wait();
 ```
 
-`client.findDirectionalPairs({ eventId })` optionally narrows discovery to one
-protocol event; omit the request to scan this account. It scans indexed holdings
-and refreshes candidate balances on chain. Each result includes the two position
-IDs plus `amount` and `expectedPusd` in base units. Pass the IDs and chosen amount
-as separate arguments to `mergeDirectional`.
-Overlapping pairs share inventory: do not add their amounts or treat the result
-as a batch execution plan. Unindexed positions cannot be discovered this way;
-an explicitly known pair can still be merged using its position IDs and wallet
-balances. Discovery may need a retry while newly settled holdings are indexing.
-
-## Discover buckets to split
-
-`client.findDirectionalBuckets(request?, options?)` discovers this wallet's
-indexed middle-bucket YES holdings and refreshes their balances on chain.
-Pass `{ eventId }` to restrict discovery to one protocol event, or omit the
-request to scan all events. The optional second argument accepts request options.
-
-```ts
-const buckets = await client.findDirectionalBuckets();
-console.table(buckets);
-
-const bucket = buckets[0]; // Inspect its balance and requiredPusd before choosing.
-if (!bucket) throw new Error('No splittable directional bucket found');
-await client.setupTradingApprovals();
-const transaction = await client.splitDirectional(
-  bucket.abovePositionId,
-  bucket.belowPositionId,
-  bucket.balance,
-);
-await transaction.wait();
-```
-
-Each `DirectionalBucketHolding` contains `positionId`, `eventId`,
-`bucketIndex`, `balance`, `requiredPusd`, `abovePositionId` and
-`belowPositionId`. The two threshold IDs describe a split consuming that single
-bucket. Both `balance` and `requiredPusd` are bigint values in six-decimal base
-units; `requiredPusd` equals the full bucket balance. Results rank by descending
-balance with deterministic event/index tie-breaking.
-
-Discovery only returns positive YES balances at middle-bucket indices
-`1..B-2`. Outer buckets, bucket NO and Void cannot be used for this single-bucket
-split and are omitted. It does not read the wallet's pUSD balance or filter by
-affordability: execution checks actual pUSD and bucket balances before signing.
-Unindexed holdings cannot be discovered. Contiguous bucket ranges can share one
-collateral requirement, so summing singleton `requiredPusd` values does not give
-an optimal global split cost. Wallet-wide split execution independently discovers
-ranges and checks collateral as described below.
-
-## Process the wallet's directional inventory
-
-To process the authenticated wallet without selecting individual pairs, set up
-approvals and call either bulk method:
-
-```ts
-await client.setupTradingApprovals();
-
-const merged = await client.mergeAllUserPositionsDirectional();
-console.table(merged.outcomes);
-console.log(merged.errors);
-```
-
-To restore threshold positions from bucket inventory instead:
-
-```ts
-const split = await client.splitAllUserPositionsDirectional();
-console.table(split.outcomes);
-console.log(split.errors);
-```
-
-Both methods take no arguments and return `Promise<DirectionalBulkResult>`:
-`{ outcomes, errors }`. The `outcomes` array contains confirmed transactions;
-`errors` records discovery, preparation, submission, confirmation and limit failures with the
-original error and, for execution failures, the pair and amount being processed.
-Known transaction identifiers are included when available. No additional
-`wait()` is needed. An empty `outcomes` array alone does not prove the wallet
-has no eligible inventory: inspect `errors` for an interrupted run.
-
-`mergeAllUserPositionsDirectional()` discovers pairs from this wallet's indexed
-holdings, refreshes balances on chain, chooses the pair returning the most
-collateral, merges its maximum available amount and waits for confirmation.
-It then discovers pairs again until none remain.
-
-`splitAllUserPositionsDirectional()` independently discovers contiguous ranges
-of indexed middle-bucket YES holdings and refreshes their balances and the
-wallet's pUSD balance. It chooses the largest feasible amount, preferring the
-widest range when amounts tie, then spends pUSD and those buckets to restore a
-threshold pair. It waits and repeats discovery until no eligible range or
-collateral remains. It does not replay a previous merge history or guarantee
-that a bulk merge followed by a bulk split restores the original holdings.
-
-Both flows execute sequentially and are not atomic across transactions. Their
-greedy choices are not guaranteed to find a globally optimal inventory
-allocation. Unindexed holdings cannot be discovered, and indexing lag may leave
-newly settled inventory for a later call. Approvals remain the caller's
-responsibility.
-
-Transient discovery, preparation and confirmation reads receive up to three total attempts
-with backoff. Confirmation retries use the same transaction handle; the method
-never resubmits a transaction to recover from an uncertain confirmation.
-Definite preflight or submission rejections and confirmed transaction failures
-are recorded; the failed pair is excluded and processing continues with other
-candidates, including overlapping pairs. A run stops after 25 failed pairs to
-bound repeated failures.
-
-An ambiguous submission error or unresolved confirmation pauses further
-mutations and returns the partial result. Persistent discovery failures and
-cancelled signing also return the accumulated outcomes and errors. Previously
-confirmed transactions remain in effect. When a run pauses or reaches its
-failure limit, the summary does not claim all eligible inventory was processed.
-Inspect the recorded transaction identifiers and reconcile uncertain execution
-before starting another run.
-
 ## Wallets and approvals
 
-Deposit Wallet, Safe and Proxy use their existing atomic wallet-batch path.
+Direct operations on Deposit Wallet, Safe and Proxy use the existing atomic wallet-batch path.
 EOAs send a direct Router transaction and pay gas. Every operation uses the
 authenticated account wallet as holder and recipient; there is no recipient
 override or wallet migration. `wait()` remains explicit.
@@ -242,8 +162,8 @@ the SDK does not invent residual cost basis or realized PnL.
 
 ## Validation and remaining integration work
 
-This PR includes local codec, Router encoding, balance-limit, activity, pair
-discovery and public-type coverage. The runnable `directional:positions` example
+This PR includes local codec, Router encoding, balance-limit, activity and public-type
+coverage. The runnable `directional:positions` example
 shows the IDs and decoded line contract without any credentials.
 
 The staging integration test covers Deposit Wallet, Safe and EOA. It requires a
@@ -299,10 +219,6 @@ The configured staging `/v2/activity` and `/v2/positions` routes previously retu
 404, so activity and portfolio acceptance also remain unverified. The linked
 trading discussion reports threshold trading after manually enabling its book;
 it does not establish normal book activation or all wallet execution paths.
-
-Directional integration into `planCollateralReturn` / `executeCollateralReturnPlan`
-is P2 and remains deferred, as specified. Pair discovery is read-only and does
-not imply that the existing collateral-return service plans directional pairs.
 
 Sources: [SDK scope](https://app.notion.com/p/408d316c50d581e2bb8fc824d9ec5016),
 [Gamma contract](https://github.com/Polymarket/markets-tooling/blob/main/packages/api/agent-docs/directional-markets.md),
