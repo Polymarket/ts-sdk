@@ -208,7 +208,9 @@ describe('gateway public authentication boundary', () => {
     await expect(secure.upgradeCredentials({ wallet })).resolves.toBeNull();
     await expect(secure.refreshCredentials()).resolves.toBeNull();
     await expect(secure.predictions.get('/v1/orders')).resolves.toEqual([]);
+    const predictions = secure.predictions;
     const loggedOut = await secure.endAuthentication();
+    await expect(predictions.get('/v1/auth/identity')).rejects.toThrow();
     expect(loggedOut.login).toBeTypeOf('function');
     expect(onCredentialsChanged).not.toHaveBeenCalled();
     expect(calls).toEqual([

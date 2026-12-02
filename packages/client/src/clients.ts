@@ -740,12 +740,20 @@ class BaseSecureClient<
     return this.context.predictions;
   }
 
+  #requestContext(request: ServiceRequest): SecureContext {
+    // Bearer logout may need a final refresh through predictions after closing starts.
+    if (
+      super.context.session !== undefined &&
+      request.path.startsWith('/v1/auth/')
+    )
+      return super.context;
+    return this.context;
+  }
+
   protected override async resolveRequestHeaders(
     request: ServiceRequest,
   ): Promise<HeadersInit> {
-    const context = request.path.startsWith('/v1/auth/')
-      ? super.context
-      : this.context;
+    const context = this.#requestContext(request);
     // The Platform API Key establishes the session; requests on it carry only the session.
     return this.resolveSecureHeaders(request, (request) =>
       authorizePredictionsRequest(context, request),
@@ -756,9 +764,7 @@ class BaseSecureClient<
     request: ServiceRequest,
     resolveHeaders?: RequestHeadersResolver,
   ): Promise<HeadersInit> {
-    const context = request.path.startsWith('/v1/auth/')
-      ? super.context
-      : this.context;
+    const context = this.#requestContext(request);
     const session = context.session;
     if (session === undefined)
       return new Headers(await resolveHeaders?.(request));
