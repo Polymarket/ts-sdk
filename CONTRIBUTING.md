@@ -6,14 +6,12 @@ We are not broadly accepting external pull requests yet. Large changes should no
 
 ## HTTP request implementation
 
-`PublicClient.predictions` and `SecureClient.predictions` are experimental
-service getters for polymarket.com UI requests. Production uses
-`https://api.defi.polymarket.com`, and environment forks can override
-`predictions.rest` and `predictions.headers`. Trading credentials are not
-attached automatically. The getter may change in any release, including patch
-releases. Existing service getters, routes, authentication, and high-level
-actions retain their behavior. External consumers should use high-level SDK
-actions.
+Actions send requests through the client's `predictions` service client. It
+targets `predictions.rest` (production: `https://api.defi.polymarket.com`), and
+environments can override `predictions.rest` and `predictions.headers`. On a
+`SecureClient`, it attaches the bearer session to every request. The public
+`predictions` getter is `@experimental` and meant for the polymarket.com UI;
+external consumers should use high-level SDK actions.
 
 Service-client methods return promises that resolve to response data and reject
 with SDK errors. In actions, use the configured service supplied by the client
@@ -29,8 +27,7 @@ const value = await service.get(path, {
 ```
 
 The schema validates and transforms parsed JSON, and its output determines the
-return type. Do not read the body again or compose the request with
-`validateWith`, `ResultAsync`, or `unwrap`. Supply a generic type only when
+return type. Do not read the body again. Supply a generic type only when
 runtime validation is intentionally omitted; a request with neither schema nor
 generic returns `unknown`:
 
@@ -75,8 +72,8 @@ Use direct `await`, `then`, and `catch` for request composition. Pagination
 callbacks return `Promise<Page<T>>`. Pass the complete operation options to
 `ServiceClient`, which shares one `retries` budget across transport failures and
 rate limits for each eligible read request. Do not wrap requests in another
-optional retry loop. Use `retries: 0` when the caller owns retries. Do not add
-mutation retries as part of an async refactor.
+retry loop. Use `retries: 0` when the caller owns retries. Mutations are not
+retried, except the single replay after an `expired_access_token` response.
 
 When an action translates an error, use `try`/`catch`, match the error that the
 action owns, and rethrow other failures unchanged. Preserve the action's public
@@ -91,12 +88,4 @@ through authentication header resolution, transport, retry waits, body
 consumption, and the check before schema validation. Cancellation rejects with
 `RequestAbortedError` and
 preserves `signal.reason` as its cause. Synchronous schema validation cannot be
-interrupted after it starts. High-level HTTP reads retain their trailing
-`{ signal }` option; this refactor does not extend cancellation into order
-submission, wallet workflows, or WebSocket sessions.
-
-`@polymarket/types` no longer exports `neverthrow` APIs or the legacy `unwrap`
-helper. Client code uses promises directly. Consumers that still use
-`neverthrow` must declare their own dependency and import its APIs from
-`neverthrow` instead of `@polymarket/types`. SDK requests need no `unwrap`:
-return or await their promises directly.
+interrupted after it starts.
