@@ -63,7 +63,7 @@ async function migrationClient(
             : {
                 signer: signerAddress,
                 wallet,
-                walletType: wallet === proxyWallet ? 1 : 3,
+                signatureType: wallet === proxyWallet ? 1 : 3,
               },
         tokenType: 'Bearer',
         expiresIn: 900,
@@ -103,7 +103,7 @@ describe('wallet migration methods', () => {
         identity: {
           signer: signerAddress,
           wallet: depositWallet,
-          walletType: 3,
+          signatureType: 3,
         },
         tokenType: 'Bearer',
         expiresIn: 900,

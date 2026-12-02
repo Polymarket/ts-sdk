@@ -30,6 +30,7 @@ import {
   deriveUupsDepositWalletAddress,
   resolveAccountIdentity,
   SignerType,
+  toSignatureType,
 } from './wallet';
 
 const rpcRoot = 'http://localhost:4014';
@@ -639,11 +640,13 @@ function testTokens(wallet: string) {
     identity: {
       signer: signerAddress,
       wallet,
-      walletType: resolveAccountIdentity(
-        environment,
-        signerAddress,
-        expectEvmAddress(wallet),
-      ).walletType,
+      signatureType: toSignatureType(
+        resolveAccountIdentity(
+          environment,
+          signerAddress,
+          expectEvmAddress(wallet),
+        ).walletType,
+      ),
       clobApiKey: credentials.key,
     },
     accessToken: 'opaque-access',

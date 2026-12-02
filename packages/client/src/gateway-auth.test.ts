@@ -2,12 +2,14 @@ import { createHmac } from 'node:crypto';
 import { inspect } from 'node:util';
 import {
   type BearerCredentials,
-  type IssuedIdentity,
   OrderSide,
   OrderType,
   TokenIdSchema,
+  TokenResponseSchema,
 } from '@polymarket/bindings';
+import type { SignatureType } from '@polymarket/bindings/clob';
 import {
+  type EvmAddress,
   expectEvmAddress,
   expectEvmSignature,
   expectHexString,
@@ -72,10 +74,15 @@ const typedData = clobAuthTypedData(address, environment.chainId);
 function tokens(
   sequence = 0,
   seconds = 900,
-  identity: IssuedIdentity = {
+  identity: {
+    signer: EvmAddress;
+    wallet?: EvmAddress;
+    signatureType?: SignatureType;
+    clobApiKey?: string;
+  } = {
     signer: address,
     wallet: address,
-    walletType: 0,
+    signatureType: 0,
     clobApiKey: l2Credentials.key,
   },
 ) {
@@ -161,7 +168,7 @@ describe('gateway public authentication boundary', () => {
       environment.walletDerivation,
     );
     const bound = {
-      identity: { signer: address, wallet, walletType: 3 },
+      identity: { signer: address, wallet, signatureType: 3 },
       expiresIn: 300,
     };
     const fetch: typeof globalThis.fetch = async (input, init) => {
@@ -187,7 +194,7 @@ describe('gateway public authentication boundary', () => {
           });
         case '/v1/auth/migrate':
         case '/v1/auth/login':
-        case '/v1/auth/identity':
+        case '/v1/auth/session':
           return Response.json(signerOnly);
         case '/v1/auth/bind':
         case '/v1/auth/refresh':
@@ -222,13 +229,13 @@ describe('gateway public authentication boundary', () => {
     expect(secure.credentials).toBeNull();
     expect(secure.identity).toEqual(signerOnly.identity);
     await expect(secure.bindCredentials({ wallet })).resolves.toBeNull();
-    expect(secure.identity).toEqual(bound.identity);
+    expect(secure.identity).toEqual({ signer: address, wallet, walletType: 3 });
     await expect(secure.bindCredentials({ wallet })).resolves.toBeNull();
     await expect(secure.refreshCredentials()).resolves.toBeNull();
     await expect(secure.predictions.get('/v1/orders')).resolves.toEqual([]);
     const predictions = secure.predictions;
     const loggedOut = await secure.endAuthentication();
-    await expect(predictions.get('/v1/auth/identity')).rejects.toThrow();
+    await expect(predictions.get('/v1/auth/session')).rejects.toThrow();
     expect(loggedOut.login).toBeTypeOf('function');
     expect(onCredentialsChanged).not.toHaveBeenCalled();
     expect(calls).toEqual([
@@ -236,7 +243,7 @@ describe('gateway public authentication boundary', () => {
       '/v1/auth/challenge',
       '/v1/auth/login',
       '/v1/auth/migrate',
-      '/v1/auth/identity',
+      '/v1/auth/session',
       '/v1/auth/bind',
       '/v1/auth/refresh',
       '/v1/orders',
@@ -251,7 +258,7 @@ describe('gateway public authentication boundary', () => {
     const identity = {
       signer: address,
       wallet: address,
-      walletType: 0,
+      signatureType: 0,
     } as const;
     let clobApiKey: string | undefined;
     const owners: string[] = [];
@@ -262,7 +269,7 @@ describe('gateway public authentication boundary', () => {
         identity: { ...identity, clobApiKey },
         expiresIn: 900,
       };
-      if (path === '/v1/auth/identity' || path === '/v1/auth/refresh')
+      if (path === '/v1/auth/session' || path === '/v1/auth/refresh')
         return Response.json(
           mode === 'cookie' ? metadata : { ...tokens(), ...metadata },
         );
@@ -317,7 +324,11 @@ describe('gateway public authentication boundary', () => {
       );
       clobApiKey = 'key-one';
       await client.refreshCredentials();
-      expect(client.identity).toEqual(identity);
+      expect(client.identity).toEqual({
+        signer: address,
+        wallet: address,
+        walletType: 0,
+      });
       await client.postOrder(order);
       clobApiKey = 'key-two';
       await client.refreshCredentials();
@@ -661,10 +672,10 @@ describe('expired-token HTTP recovery', () => {
   it('uses a newer pair for a stale in-flight 401 without refreshing twice', async () => {
     const first = Promise.withResolvers<Response>();
     const started = Promise.withResolvers<void>();
-    const refresh = vi.fn(async () => tokens(1));
+    const refresh = vi.fn(async () => TokenResponseSchema.parse(tokens(1)));
     const session = new AuthSession({
       credentials: tokens(),
-      identity: tokens().identity,
+      identity: TokenResponseSchema.parse(tokens()).identity,
       expiresIn: 900,
       refresh,
     });
@@ -1506,7 +1517,7 @@ function walletPair(wallet: string, sequence: number, seconds = 900) {
   return tokens(sequence, seconds, {
     signer: address,
     wallet: expectEvmAddress(wallet),
-    walletType: 3,
+    signatureType: 3,
     clobApiKey: l2Credentials.key,
   });
 }

@@ -1,23 +1,37 @@
 import { z } from 'zod';
+import { SignatureType, SignatureTypeSchema } from './clob/signature-type';
 import { BearerCredentialsSchema } from './credentials';
 import { WalletType } from './gamma/wallet';
 import { EvmAddressSchema } from './shared';
+
+const walletTypeBySignatureType = {
+  [SignatureType.EOA]: WalletType.EOA,
+  [SignatureType.POLY_PROXY]: WalletType.POLY_PROXY,
+  [SignatureType.POLY_GNOSIS_SAFE]: WalletType.GNOSIS_SAFE,
+  [SignatureType.POLY_1271]: WalletType.DEPOSIT_WALLET,
+} satisfies Record<SignatureType, WalletType>;
 
 /** Session signer and, once bound, the wallet used for this session. */
 const IssuedIdentitySchema = z
   .object({
     signer: EvmAddressSchema,
     wallet: EvmAddressSchema.optional(),
-    walletType: z.enum(WalletType).optional(),
+    signatureType: SignatureTypeSchema.optional(),
     clobApiKey: z.string().min(1).optional(),
   })
   .refine(
-    ({ wallet, walletType }) =>
-      (wallet === undefined) === (walletType === undefined),
+    ({ wallet, signatureType }) =>
+      (wallet === undefined) === (signatureType === undefined),
     {
-      message: 'A bound wallet requires its address and wallet type.',
+      message: 'A bound wallet requires its address and signature type.',
     },
-  );
+  )
+  .transform(({ signatureType, ...identity }) => ({
+    ...identity,
+    ...(signatureType === undefined
+      ? {}
+      : { walletType: walletTypeBySignatureType[signatureType] }),
+  }));
 export type IssuedIdentity = z.infer<typeof IssuedIdentitySchema>;
 export type SessionIdentity = Pick<
   IssuedIdentity,

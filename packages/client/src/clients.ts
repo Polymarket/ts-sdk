@@ -1371,7 +1371,7 @@ export async function createSecureClient(
       environment: options.environment ?? production,
     };
     const auth = createAuthService(config);
-    const metadata = await auth.get('/v1/auth/identity', {
+    const metadata = await auth.get('/v1/auth/session', {
       schema: CookieSessionResponseSchema,
     });
     if (!isSameEvmAddress(metadata.identity.signer, signerAddress))
