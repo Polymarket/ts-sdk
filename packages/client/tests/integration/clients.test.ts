@@ -1,3 +1,4 @@
+import { randomBytes, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
   createPublicClient,
@@ -344,6 +345,138 @@ describe('clients', () => {
           .filter((request) => request.url.endsWith('/v1/auth/migrate'))
           .map((request) => request.headers.get('x-api-key')),
       ).toEqual([platformKey, null]);
+    });
+
+    it('migrates saved L2 credentials under a Builder API Key and keeps builder-signed reads', async ({
+      builderAuthentication,
+      builderCredentials,
+      depositWalletAddress,
+      depositWalletSigner,
+      environment,
+    }) => {
+      const saved = await obtainL2Credentials(
+        environment,
+        depositWalletSigner,
+        3,
+      );
+      const signTypedData = vi.spyOn(depositWalletSigner, 'signTypedData');
+      const fetchSpy = vi.spyOn(globalThis, 'fetch');
+      const secureClient = await createSecureClient({
+        apiKey: builderAuthentication,
+        credentials: saved,
+        environment,
+        signer: depositWalletSigner,
+        wallet: depositWalletAddress,
+      });
+
+      try {
+        await secureClient.listOpenOrders().firstPage();
+
+        expect(signTypedData).not.toHaveBeenCalled();
+        expect(Object.keys(secureClient.credentials).sort()).toEqual([
+          'accessToken',
+          'refreshToken',
+        ]);
+        const read = sentRequests(fetchSpy).find((request) =>
+          request.url.pathname.endsWith('/v1/me/orders'),
+        );
+        expect(read?.headers.get('authorization')).toMatch(/^Bearer /);
+        expect(read?.headers.get('poly_builder_api_key')).toBe(
+          builderCredentials.key,
+        );
+      } finally {
+        vi.restoreAllMocks();
+        await secureClient.endAuthentication();
+      }
+    });
+
+    it('migrates saved L2 credentials of a Safe wallet account without a new wallet signature', async ({
+      environment,
+      safeWalletAddress,
+      safeWalletSigner,
+    }) => {
+      const saved = await obtainL2Credentials(environment, safeWalletSigner, 3);
+      const signTypedData = vi.spyOn(safeWalletSigner, 'signTypedData');
+
+      const secureClient = await createSecureClient({
+        credentials: saved,
+        environment,
+        signer: safeWalletSigner,
+        wallet: safeWalletAddress,
+      });
+
+      try {
+        expect(signTypedData).not.toHaveBeenCalled();
+        expect(secureClient.account.walletType).toBe(WalletType.GNOSIS_SAFE);
+        expect(walletClaim(secureClient.credentials.accessToken)).toBe(
+          safeWalletAddress.toLowerCase(),
+        );
+        await secureClient.listOpenOrders().firstPage();
+      } finally {
+        vi.restoreAllMocks();
+        await secureClient.endAuthentication();
+      }
+    });
+
+    it('migrates saved L2 credentials of a Proxy wallet account without a new wallet signature', async ({
+      environment,
+      proxyWalletAddress,
+      proxyWalletSigner,
+    }) => {
+      const saved = await obtainL2Credentials(
+        environment,
+        proxyWalletSigner,
+        3,
+      );
+      const signTypedData = vi.spyOn(proxyWalletSigner, 'signTypedData');
+
+      const secureClient = await createSecureClient({
+        credentials: saved,
+        environment,
+        signer: proxyWalletSigner,
+        wallet: proxyWalletAddress,
+      });
+
+      try {
+        expect(signTypedData).not.toHaveBeenCalled();
+        expect(secureClient.account.walletType).toBe(WalletType.POLY_PROXY);
+        expect(walletClaim(secureClient.credentials.accessToken)).toBe(
+          proxyWalletAddress.toLowerCase(),
+        );
+        await secureClient.listOpenOrders().firstPage();
+      } finally {
+        vi.restoreAllMocks();
+        await secureClient.endAuthentication();
+      }
+    });
+
+    it('rejects saved L2 credentials the server does not recognize without asking for a signature', async ({
+      depositWalletAddress,
+      depositWalletSigner,
+      environment,
+    }) => {
+      const signTypedData = vi.spyOn(depositWalletSigner, 'signTypedData');
+      const changed = vi.fn();
+
+      try {
+        await expect(
+          createSecureClient({
+            credentials: {
+              key: randomUUID(),
+              secret: randomBytes(32).toString('base64url'),
+              passphrase: randomBytes(32).toString('hex'),
+            },
+            environment,
+            onCredentialsChanged: changed,
+            signer: depositWalletSigner,
+            wallet: depositWalletAddress,
+          }),
+        ).rejects.toMatchObject({ name: 'RequestRejectedError' });
+        expect(signTypedData).not.toHaveBeenCalled();
+        expect(changed).not.toHaveBeenCalled();
+      } finally {
+        vi.restoreAllMocks();
+      }
     });
 
     it('creates a client from a signer-only login without wallet setup, then binds the wallet later', async ({

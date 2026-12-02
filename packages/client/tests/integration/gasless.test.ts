@@ -86,6 +86,74 @@ describe('Gasless', () => {
         ),
       ).resolves.toBeTruthy();
     });
+
+    it('executes a gasless transaction for a Proxy wallet on the Session alone', async ({
+      environment,
+      proxyWalletAddress,
+      proxyWalletSigner,
+    }) => {
+      const submission = await executeLegacyGaslessWith({
+        environment,
+        signer: proxyWalletSigner,
+        wallet: proxyWalletAddress,
+        walletType: WalletType.POLY_PROXY,
+      });
+
+      expectSession(submission);
+      expect(applicationKeyHeaders(submission)).toEqual([]);
+    });
+
+    it('executes a gasless transaction for a Safe wallet on the Session alone', async ({
+      environment,
+      safeWalletAddress,
+      safeWalletSigner,
+    }) => {
+      const submission = await executeLegacyGaslessWith({
+        environment,
+        signer: safeWalletSigner,
+        wallet: safeWalletAddress,
+        walletType: WalletType.GNOSIS_SAFE,
+      });
+
+      expectSession(submission);
+      expect(applicationKeyHeaders(submission)).toEqual([]);
+    });
+
+    it('executes a gasless transaction for a Proxy wallet with a deprecated Relayer API Key configured', async ({
+      environment,
+      proxyWalletAddress,
+      proxyWalletSigner,
+      relayerAuthentication,
+    }) => {
+      const submission = await executeLegacyGaslessWith({
+        apiKey: relayerAuthentication,
+        environment,
+        signer: proxyWalletSigner,
+        wallet: proxyWalletAddress,
+        walletType: WalletType.POLY_PROXY,
+      });
+
+      expectSession(submission);
+      expect(applicationKeyHeaders(submission)).toEqual([]);
+    });
+
+    it('executes a gasless transaction for a Safe wallet with a deprecated Relayer API Key configured', async ({
+      environment,
+      relayerAuthentication,
+      safeWalletAddress,
+      safeWalletSigner,
+    }) => {
+      const submission = await executeLegacyGaslessWith({
+        apiKey: relayerAuthentication,
+        environment,
+        signer: safeWalletSigner,
+        wallet: safeWalletAddress,
+        walletType: WalletType.GNOSIS_SAFE,
+      });
+
+      expectSession(submission);
+      expect(applicationKeyHeaders(submission)).toEqual([]);
+    });
   });
 });
 
@@ -223,6 +291,37 @@ async function transferWith(setup: {
     if (submission === undefined)
       throw new Error('Expected a gasless submission.');
     return { accessToken: secureClient.credentials.accessToken, submission };
+  } finally {
+    fetchSpy.mockRestore();
+    await secureClient.endAuthentication();
+  }
+}
+
+/** Approves collateral from a legacy wallet and returns the gasless submission as sent. */
+async function executeLegacyGaslessWith(setup: {
+  apiKey?: ApiKeyAuthorization;
+  environment: EnvironmentConfig;
+  signer: Signer;
+  wallet: EvmAddress;
+  walletType: WalletType;
+}): Promise<SentRequest> {
+  const { walletType, ...config } = setup;
+  const secureClient = await createSecureClient(config);
+  const fetchSpy = vi.spyOn(globalThis, 'fetch');
+  try {
+    expect(secureClient.account.walletType).toBe(walletType);
+    await expect(
+      executeRepresentativeGaslessTransaction(
+        secureClient,
+        'Test legacy wallet gasless execution without a Builder API Key',
+      ),
+    ).resolves.toBeTruthy();
+    const submission = sentRequests(fetchSpy).find((request) =>
+      request.url.pathname.endsWith('/v1/wallets/transactions'),
+    );
+    if (submission === undefined)
+      throw new Error('Expected a gasless submission.');
+    return submission;
   } finally {
     fetchSpy.mockRestore();
     await secureClient.endAuthentication();
