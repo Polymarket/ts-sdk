@@ -65,5 +65,3 @@ discipline matter more here than in an internal service.
 - [AGENTS.md](../AGENTS.md) — the canonical repo guidelines: package
   boundaries, workflow, API-design guardrails, pagination/naming rules.
   Read when the diff touches any `packages/*` public surface.
-- [docs/sdk-direction.md](../docs/sdk-direction.md) — primary design doc.
-  Read when the diff adds or reshapes public API.
