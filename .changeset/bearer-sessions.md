@@ -3,7 +3,7 @@
 '@polymarket/bindings': major
 ---
 
-**Breaking:** secure clients authenticate with bearer sessions from the unified API. `secureClient.credentials`, `publicClient.login`, `publicClient.migrateCredentials` and `onCredentialsChanged` use `{ accessToken, refreshToken }` pairs. Code that reads `.key`, `.secret` or `.passphrase` from `secureClient.credentials` must change. Save `secureClient.credentials` after creation and save renewals from `onCredentialsChanged`. See `docs/authentication-migration.md` before upgrading.
+**Breaking:** secure clients authenticate with bearer sessions from the unified API. `secureClient.credentials`, `publicClient.migrateCredentials` and `onCredentialsChanged` use `{ accessToken, refreshToken }` pairs. Code that reads `.key`, `.secret` or `.passphrase` from `secureClient.credentials` must change. Save `secureClient.credentials` after creation and save renewals from `onCredentialsChanged`. See `docs/authentication-migration.md` before upgrading.
 
 - Saved L2 credentials are exchanged for a bearer session during client creation, without a new wallet signature. `publicClient.migrateCredentials` does the same on its own and takes the owner as `signerAddress`.
 - Saved credentials that no longer work reject `createSecureClient` with `RequestRejectedError` instead of falling back to a new signature. A saved bearer session ends after logout or when its refresh token expires (seven days without a renewal in production).

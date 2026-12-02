@@ -1,6 +1,34 @@
 import { z } from 'zod';
 import { BearerCredentialsSchema } from './credentials';
+import { WalletType } from './gamma/wallet';
 import { EvmAddressSchema } from './shared';
+
+/** Session signer and, once bound, the wallet used for this session. */
+const SessionIdentitySchema = z
+  .object({
+    signer: EvmAddressSchema,
+    wallet: EvmAddressSchema.optional(),
+    walletType: z.enum(WalletType).optional(),
+  })
+  .refine(
+    ({ wallet, walletType }) =>
+      (wallet === undefined) === (walletType === undefined),
+    {
+      message: 'A bound wallet requires its address and wallet type.',
+    },
+  );
+export type SessionIdentity = z.infer<typeof SessionIdentitySchema>;
+
+/** A browser session response contains metadata only. Reject bearer delivery in cookie mode. */
+export const CookieSessionResponseSchema = z
+  .object({
+    identity: SessionIdentitySchema,
+    expiresIn: z.number().int().nonnegative(),
+    accessToken: z.never().optional(),
+    refreshToken: z.never().optional(),
+  })
+  .transform(({ identity, expiresIn }) => ({ identity, expiresIn }));
+export type CookieSessionResponse = z.infer<typeof CookieSessionResponseSchema>;
 
 /**
  * A login, migration or refresh response. `expiresIn` is the access token's
@@ -44,7 +72,6 @@ export type OwnershipChallengeRequest = {
   signer: string;
   wallet?: string;
   nonce?: number;
-  verification_token?: string;
 };
 
 /**

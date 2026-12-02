@@ -27,6 +27,7 @@ import { expectPresent } from '@polymarket/types';
 import { HttpResponse, http } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, vi } from 'vitest';
+import { login } from '../../src/actions/identity';
 import { describe, expect, it, runMeteredTests } from './fixtures';
 import { expectAcceptedOrderResponse } from './helpers';
 import { findHighVolumeLowPriceMarket } from './markets';
@@ -273,8 +274,8 @@ describe('authorization', () => {
       const signerAddress = await randomEoaSigner.getAddress();
       const apiKey = platformApiKey(platformKey);
       const backend = createPublicClient({ apiKey, environment });
-      const attributed = await backend.login({ signer: randomEoaSigner });
-      const unattributed = await publicClient.login({
+      const attributed = await login(backend, { signer: randomEoaSigner });
+      const unattributed = await login(publicClient, {
         signer: randomEoaSigner,
         nonce: 1,
       });
@@ -367,7 +368,7 @@ describe('authorization', () => {
     }) => {
       const apiKey = platformApiKey(platformKey);
       const backend = createPublicClient({ apiKey, environment });
-      const credentials = await backend.login({ signer: depositWalletSigner });
+      const credentials = await login(backend, { signer: depositWalletSigner });
       const signTypedData = vi.spyOn(depositWalletSigner, 'signTypedData');
       const fetchSpy = vi.spyOn(globalThis, 'fetch');
       const onboardingClient = await createSecureClient({
@@ -433,10 +434,13 @@ describe('authorization', () => {
       );
       const apiKey = remotePlatformApiKey({ url: challengeUrl });
       const fetchSpy = vi.spyOn(globalThis, 'fetch');
-      const credentials = await createPublicClient({
-        apiKey,
-        environment,
-      }).login({ signer: depositWalletSigner });
+      const credentials = await login(
+        createPublicClient({
+          apiKey,
+          environment,
+        }),
+        { signer: depositWalletSigner },
+      );
       const onboardingClient = await createSecureClient({
         apiKey,
         credentials,

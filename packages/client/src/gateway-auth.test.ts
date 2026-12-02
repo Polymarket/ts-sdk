@@ -4,7 +4,7 @@ import type { BearerCredentials } from '@polymarket/bindings';
 import { expectEvmAddress, expectEvmSignature } from '@polymarket/types';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AuthenticatedServiceClient } from './AuthenticatedServiceClient';
-import { login, migrateCredentials } from './actions';
+import { login, migrateCredentials } from './actions/identity';
 import {
   BasePublicClient,
   BaseSecureClient,
@@ -88,7 +88,7 @@ afterEach(() => {
 });
 
 describe('gateway public authentication boundary', () => {
-  it('signs the served challenge, sends wallet/verification on challenge only and logs in directly', async () => {
+  it('signs the served challenge, sends wallet on challenge only and logs in directly', async () => {
     const walletSigner = signer();
     const loginTokens = tokens();
     const requests: Request[] = [];
@@ -109,7 +109,6 @@ describe('gateway public authentication boundary', () => {
     const pair = await login(createPublicClient({ environment, fetch }), {
       signer: walletSigner,
       wallet: address,
-      verificationToken: 'synthetic-verification',
     });
     expect(pair).toEqual({
       accessToken: loginTokens.accessToken,
@@ -121,7 +120,6 @@ describe('gateway public authentication boundary', () => {
     expect(await requests[0]?.json()).toEqual({
       signer: address,
       wallet: address,
-      verification_token: 'synthetic-verification',
     });
     expect(await requests[1]?.json()).toEqual({
       ownership: {
@@ -135,6 +133,128 @@ describe('gateway public authentication boundary', () => {
     ]);
   });
 
+  it('delivers cookie login, migration and wallet binding without exposing a credential pair', async () => {
+    const walletSigner = signer();
+    const calls: string[] = [];
+    const signerOnly = { identity: { signer: address }, expiresIn: 300 };
+    const bound = {
+      identity: { signer: address, wallet: address, walletType: 0 },
+      expiresIn: 300,
+    };
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      expect(request.credentials).toBe('include');
+      expect(request.headers.has('authorization')).toBe(false);
+      const path = new URL(request.url).pathname;
+      calls.push(path);
+      if (request.body !== null) {
+        const body = await request.json();
+        expect(body).not.toHaveProperty('authMode');
+        if (path !== '/internal/auth/visitor')
+          expect(body).not.toHaveProperty('verification_token');
+      }
+      switch (path) {
+        case '/internal/auth/visitor':
+          return new Response(null, { status: 204 });
+        case '/v1/auth/challenge':
+          return Response.json({
+            challengeId: '00000000-0000-4000-8000-000000000001',
+            typedData,
+            expiresAt: new Date(Date.now() + 90000).toISOString(),
+          });
+        case '/v1/auth/migrate':
+        case '/v1/auth/login':
+        case '/v1/auth/identity':
+          return Response.json(signerOnly);
+        case '/v1/auth/bind':
+        case '/v1/auth/refresh':
+          return Response.json(bound);
+        case '/v1/orders':
+          return Response.json([]);
+        case '/v1/auth/logout':
+          return new Response(null, { status: 204 });
+        default:
+          throw new Error(`Unexpected route ${path}`);
+      }
+    };
+    const options = { authMode: 'cookie' as const, environment, fetch };
+    const web = createPublicClient(options);
+    await web.predictions.post('/internal/auth/visitor', {
+      json: { verification_token: 'synthetic-verification' },
+      responseType: 'empty',
+    });
+    await expect(web.login({ signer: walletSigner })).resolves.toBeNull();
+    await expect(
+      web.migrateCredentials({
+        signerAddress: address,
+        credentials: l2Credentials,
+      }),
+    ).resolves.toBeNull();
+    const onCredentialsChanged = vi.fn();
+    const secure = await createSecureClient({
+      ...options,
+      onCredentialsChanged,
+      signer: walletSigner,
+      walletSetup: false,
+    });
+    expect(secure.credentials).toBeNull();
+    expect(secure.identity).toEqual(signerOnly.identity);
+    await expect(
+      secure.bindCredentials({ wallet: address }),
+    ).resolves.toBeNull();
+    expect(secure.identity).toEqual(bound.identity);
+    await expect(
+      secure.upgradeCredentials({ wallet: address }),
+    ).resolves.toBeNull();
+    await expect(secure.refreshCredentials()).resolves.toBeNull();
+    await expect(secure.predictions.get('/v1/orders')).resolves.toEqual([]);
+    const loggedOut = await secure.endAuthentication();
+    expect(loggedOut.login).toBeTypeOf('function');
+    expect(onCredentialsChanged).not.toHaveBeenCalled();
+    expect(calls).toEqual([
+      '/internal/auth/visitor',
+      '/v1/auth/challenge',
+      '/v1/auth/login',
+      '/v1/auth/migrate',
+      '/v1/auth/identity',
+      '/v1/auth/bind',
+      '/v1/auth/refresh',
+      '/v1/orders',
+      '/v1/auth/logout',
+    ]);
+  });
+
+  it('rejects bearer delivery or an incomplete wallet identity in cookie mode', async () => {
+    for (const response of [
+      tokens(),
+      { ...tokens(), identity: { signer: address } },
+      { identity: { signer: address, wallet: address }, expiresIn: 300 },
+    ]) {
+      const web = createPublicClient({
+        environment,
+        authMode: 'cookie',
+        fetch: async () => Response.json(response),
+      });
+      await expect(
+        web.migrateCredentials({
+          signerAddress: address,
+          credentials: l2Credentials,
+        }),
+      ).rejects.toMatchObject({ name: 'UnexpectedResponseError' });
+    }
+    const bearer = createPublicClient({
+      environment,
+      fetch: async () =>
+        Response.json({ identity: { signer: address }, expiresIn: 300 }),
+    });
+    await expect(
+      bearer.migrateCredentials({
+        signerAddress: address,
+        credentials: l2Credentials,
+      }),
+    ).rejects.toMatchObject({ name: 'UnexpectedResponseError' });
+  });
+
   it('migrates with canonical seconds/HMAC proof without transmitting the secret or asking for a signature', async () => {
     vi.useFakeTimers({ now: new Date('2026-10-19T12:00:00Z') });
     const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
@@ -144,7 +264,6 @@ describe('gateway public authentication boundary', () => {
       expect(body).toEqual({
         signer: address,
         wallet: address,
-        verification_token: 'synthetic-verification',
         timestamp: '1792411200',
         clob_api_key: l2Credentials.key,
         clob_passphrase: l2Credentials.passphrase,
@@ -166,7 +285,6 @@ describe('gateway public authentication boundary', () => {
         signerAddress: address,
         wallet: address,
         credentials: l2Credentials,
-        verificationToken: 'synthetic-verification',
       }),
     ).resolves.toHaveProperty('refreshToken');
   });
@@ -362,7 +480,7 @@ describe('gateway public authentication boundary', () => {
       );
       const client = createPublicClient({ environment, fetch });
       await expect(
-        client.login({ signer: walletSigner, wallet: address }),
+        login(client, { signer: walletSigner, wallet: address }),
       ).rejects.toMatchObject({ name: 'UnexpectedResponseError' });
       expect(walletSigner.signTypedData).not.toHaveBeenCalled();
       expect(fetch).toHaveBeenCalledOnce();

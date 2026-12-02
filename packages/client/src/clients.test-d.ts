@@ -54,14 +54,18 @@ it('accepts plain bearer or L2 input and exposes bearer credentials', () => {
     signer,
     credentials: { key: 'k', secret: 's', passphrase: 'p' },
   });
+  // @ts-expect-error Misspelled credential fields are rejected at compile time.
   createSecureClient({
     signer,
-    // @ts-expect-error Misspelled credential fields are rejected at compile time.
     credentials: { accesToken: 'a', refreshToken: 'r' },
   });
-  expectTypeOf(publicClient.login({ signer })).toEqualTypeOf<
-    Promise<BearerCredentials>
-  >();
+  // @ts-expect-error The default public client has no standalone login.
+  createPublicClient().login({ signer });
+  // @ts-expect-error Explicit bearer mode also signs in through createSecureClient.
+  createPublicClient({ authMode: 'bearer' }).login({ signer });
+  expectTypeOf(
+    createPublicClient({ authMode: 'cookie' }).login({ signer }),
+  ).toEqualTypeOf<Promise<null>>();
   expectTypeOf(
     publicClient.migrateCredentials({
       signerAddress: '0x0000000000000000000000000000000000000001',
@@ -84,6 +88,32 @@ it('accepts plain bearer or L2 input and exposes bearer credentials', () => {
   expectTypeOf(secureClient.credentials.accessToken).toEqualTypeOf<string>();
   expectTypeOf(secureClient.credentials.refreshToken).toEqualTypeOf<string>();
   expectTypeOf(secureClient.credentials).not.toHaveProperty('type');
+});
+
+it('preserves cookie return types through factories, aliases and decorators', async () => {
+  const web = createPublicClient({ authMode: 'cookie' });
+  const request = {
+    signerAddress: '0x0000000000000000000000000000000000000001',
+    credentials: { key: 'k', secret: 's', passphrase: 'p' },
+  };
+  expectTypeOf(web.migrateCredentials(request)).toEqualTypeOf<Promise<null>>();
+  const client = await createSecureClient({ authMode: 'cookie', signer });
+  expectTypeOf(client.credentials).toEqualTypeOf<null>();
+  expectTypeOf(
+    client.bindCredentials({ wallet: request.signerAddress }),
+  ).toEqualTypeOf<Promise<null>>();
+  expectTypeOf(
+    client.upgradeCredentials({ wallet: request.signerAddress }),
+  ).toEqualTypeOf<Promise<null>>();
+  expectTypeOf(
+    (await client.migrateWallet()).credentials,
+  ).toEqualTypeOf<null>();
+  expectTypeOf(
+    (await secureClient.migrateWallet()).credentials,
+  ).toEqualTypeOf<BearerCredentials>();
+  expectTypeOf(
+    (await client.endAuthentication()).login({ signer }),
+  ).toEqualTypeOf<Promise<null>>();
 });
 
 describe('predictions service types', () => {

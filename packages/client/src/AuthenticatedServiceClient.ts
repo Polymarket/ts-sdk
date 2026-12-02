@@ -26,6 +26,7 @@ import {
 
 /** Callback-owned authentication; this transport never stores credentials. @internal */
 export type AuthenticatedServiceClientConfig = {
+  credentials?: RequestCredentials;
   fetch?: Fetch;
   root?: string;
   headers?: HeadersInit;
@@ -242,6 +243,7 @@ export class AuthenticatedServiceClient extends ServiceClient {
       parsePostRetries((options as ServiceClientPostOptions).retries);
     const client = new ServiceClient({
       root: this.#config.root,
+      credentials: this.#config.credentials,
       headers: this.#config.headers,
       onRateLimitUpdate: this.#config.onRateLimitUpdate,
       fetch: authenticatedFetch(this.#config, options.timeout),
@@ -335,6 +337,7 @@ async function sendAttempt(
   const url = new URL(request.url);
   const client = new ServiceClient({
     root: url.origin,
+    credentials: request.credentials,
     // The body is already serialized and signed. Do not parse or encode it again.
     fetch: (input, init) => fetch(new Request(input, { ...init, body })),
   });

@@ -27,3 +27,6 @@ jobs:
 
       - name: Build
         run: pnpm build
+
+      - name: Check published authentication types
+        run: pnpm exec tsc --ignoreConfig --strict --skipLibCheck --noEmit --target esnext --module nodenext packages/client/tests/declarations/auth-mode.mts
