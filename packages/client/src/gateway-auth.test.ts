@@ -137,8 +137,12 @@ describe('gateway public authentication boundary', () => {
     const walletSigner = signer();
     const calls: string[] = [];
     const signerOnly = { identity: { signer: address }, expiresIn: 300 };
+    const wallet = deriveBeaconDepositWalletAddress(
+      address,
+      environment.walletDerivation,
+    );
     const bound = {
-      identity: { signer: address, wallet: address, walletType: 0 },
+      identity: { signer: address, wallet, walletType: 3 },
       expiresIn: 300,
     };
     const fetch: typeof globalThis.fetch = async (input, init) => {
@@ -199,13 +203,9 @@ describe('gateway public authentication boundary', () => {
     });
     expect(secure.credentials).toBeNull();
     expect(secure.identity).toEqual(signerOnly.identity);
-    await expect(
-      secure.bindCredentials({ wallet: address }),
-    ).resolves.toBeNull();
+    await expect(secure.bindCredentials({ wallet })).resolves.toBeNull();
     expect(secure.identity).toEqual(bound.identity);
-    await expect(
-      secure.upgradeCredentials({ wallet: address }),
-    ).resolves.toBeNull();
+    await expect(secure.upgradeCredentials({ wallet })).resolves.toBeNull();
     await expect(secure.refreshCredentials()).resolves.toBeNull();
     await expect(secure.predictions.get('/v1/orders')).resolves.toEqual([]);
     const loggedOut = await secure.endAuthentication();
