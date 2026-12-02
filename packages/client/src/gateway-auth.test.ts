@@ -63,7 +63,6 @@ function tokens(sequence = 0, seconds = 900) {
   return {
     accessToken: `test.${btoa(JSON.stringify({ sub: address, wallet: address, signature_type: 0, client_id: 'synthetic-client', clob_api_key: l2Credentials.key, exp: Math.floor(Date.now() / 1000) + seconds, jti: sequence }))}.test`,
     refreshToken: `synthetic-refresh-${sequence}`,
-    tokenType: 'Bearer',
     expiresIn: seconds,
     refreshExpiresIn: 3600,
   };
@@ -362,7 +361,6 @@ describe('gateway public authentication boundary', () => {
         expect(await request.json()).toEqual({ wallet: address });
         return Response.json({
           accessToken: bound.accessToken,
-          tokenType: 'Bearer',
           expiresIn: 900,
         });
       }

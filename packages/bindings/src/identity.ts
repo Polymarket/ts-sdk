@@ -36,7 +36,6 @@ export type CookieSessionResponse = z.infer<typeof CookieSessionResponseSchema>;
  * renewal without trusting their own clock against the token's `exp` claim.
  */
 export const TokenResponseSchema = BearerCredentialsSchema.extend({
-  tokenType: z.literal('Bearer'),
   expiresIn: z.number().int().positive(),
   refreshExpiresIn: z.number().int().nonnegative(),
 }).transform(({ accessToken, refreshToken, expiresIn }) => ({
@@ -53,7 +52,6 @@ export type TokenResponse = z.infer<typeof TokenResponseSchema>;
 export const AccessTokenResponseSchema = z
   .object({
     accessToken: z.string().min(1),
-    tokenType: z.literal('Bearer'),
     expiresIn: z.number().int().positive(),
   })
   .transform(({ accessToken, expiresIn }) => ({ accessToken, expiresIn }));
