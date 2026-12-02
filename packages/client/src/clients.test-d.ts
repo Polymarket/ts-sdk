@@ -102,6 +102,10 @@ it('preserves cookie return types through factories, aliases and decorators', as
   expectTypeOf(
     client.bindCredentials({ wallet: request.signerAddress }),
   ).toEqualTypeOf<Promise<null>>();
+  const bearer = await createSecureClient({ signer });
+  expectTypeOf(
+    bearer.bindCredentials({ wallet: request.signerAddress }),
+  ).toEqualTypeOf<Promise<BearerCredentials>>();
   expectTypeOf(
     client.upgradeCredentials({ wallet: request.signerAddress }),
   ).toEqualTypeOf<Promise<null>>();
