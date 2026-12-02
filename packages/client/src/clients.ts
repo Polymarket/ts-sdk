@@ -1,10 +1,9 @@
 import {
-  type AccessTokenClaims,
   AccessTokenResponseSchema,
   type BearerCredentials,
-  type CookieSessionResponse,
   CookieSessionResponseSchema,
   EvmAddressSchema,
+  type IssuedIdentity,
   type SessionIdentity,
   type TokenResponse,
   TokenResponseSchema,
@@ -67,7 +66,7 @@ import type { Fetch } from './request-options';
 import { JsonRpcClient } from './rpc';
 import type { RequestHeadersResolver, ServiceRequest } from './ServiceClient';
 import { ServiceClient } from './ServiceClient';
-import { AuthSession, accessTokenClaims } from './session';
+import { AuthSession } from './session';
 import type { ApiKeyAuthorization, Signer } from './types';
 import type { AccountIdentity } from './wallet';
 import {
@@ -472,7 +471,7 @@ class BasePublicClient<
   /** Constructs a client after its authentication workflow has resolved. @internal */
   createAuthenticatedClient(
     credentials: BearerCredentials,
-    expiresIn: number | undefined,
+    metadata: { identity: IssuedIdentity; expiresIn: number },
     account: AccountIdentity,
     signer: Signer,
     onCredentialsChanged?: CredentialsChanged,
@@ -486,7 +485,7 @@ class BasePublicClient<
       account: account,
       apiKey: this.context.apiKey,
       credentials,
-      expiresIn,
+      metadata,
       environment: this.environment,
       onRateLimitUpdate: this.context.onRateLimitUpdate,
       fetch: this.context.fetch,
@@ -598,7 +597,8 @@ class BaseSecureClient<
         ? undefined
         : new AuthSession({
             credentials: config.credentials,
-            expiresIn: config.expiresIn,
+            identity: config.metadata.identity,
+            expiresIn: config.metadata.expiresIn,
             onCredentialsChanged: config.onCredentialsChanged,
             refresh: (credentials, signal) =>
               predictions.post('/v1/auth/refresh', {
@@ -611,7 +611,7 @@ class BaseSecureClient<
     // Another client sharing this refresh session can bind a wallet. Follow
     // the wallet the server issued so the account matches the session.
     session?.onChange(() => {
-      const { wallet } = session.claims;
+      const { wallet } = session.identity;
       if (wallet !== undefined && !isSameEvmAddress(wallet, account.wallet))
         account = resolveAccountIdentity(
           config.environment,
@@ -672,7 +672,7 @@ class BaseSecureClient<
       return privateSockets;
     }
     const cookieSession =
-      config.metadata === undefined
+      config.credentials !== null
         ? undefined
         : new CookieSession(auth, config.metadata);
     super({
@@ -935,12 +935,13 @@ class BaseSecureClient<
 
   /** The signer and, when bound to this session, its wallet and wallet type. */
   get identity(): SessionIdentity {
-    const { cookieSession } = this.context;
-    if (cookieSession !== undefined) return cookieSession.identity;
-    const { sub: signer, wallet } = this.session.claims;
-    return wallet === undefined
-      ? { signer }
-      : { signer, wallet, walletType: this.account.walletType };
+    const { signer, wallet, walletType } = this.issuedIdentity;
+    return wallet === undefined ? { signer } : { signer, wallet, walletType };
+  }
+
+  /** @internal Session metadata used to construct authenticated requests. */
+  get issuedIdentity(): IssuedIdentity {
+    return this.context.cookieSession?.identity ?? this.session.identity;
   }
 
   /** @internal */
@@ -1123,14 +1124,11 @@ type SecureContext = PublicContext & {
 
 type SecureClientConfig = PublicClientConfig & {
   account: AccountIdentity;
-  /** Access-token lifetime in seconds for sessions issued by this client creation. */
-  expiresIn?: number;
+  metadata: { identity: IssuedIdentity; expiresIn: number };
   onCredentialsChanged?: CredentialsChanged;
   signer: Signer;
-} & (
-    | { credentials: BearerCredentials; metadata?: never }
-    | { credentials: null; metadata: CookieSessionResponse }
-  );
+  credentials: BearerCredentials | null;
+};
 
 export type PublicClient<
   TPublicActions extends ClientActions = PublicActions,
@@ -1461,34 +1459,13 @@ export async function createSecureClient(
   let account: AccountIdentity;
   // Set for sessions issued by this call; restored sessions have no known lifetime.
   let issued: TokenResponse | undefined;
-  let bindWallet = false;
   const walletSetup = params.walletSetup ?? true;
   const restored =
     params.credentials !== undefined && 'accessToken' in params.credentials;
   if (params.credentials !== undefined && 'accessToken' in params.credentials) {
     credentials = params.credentials;
-    const claims = accessTokenClaims(credentials.accessToken);
-    if (!isSameEvmAddress(claims.sub, signerAddress))
-      throw new UserInputError(
-        'The saved credentials belong to a different signer.',
-      );
-    if (claims.wallet === undefined) {
-      if (walletSetup) {
-        wallet = await resolveRequestedWallet(client, options, signerAddress);
-        bindWallet = true;
-      } else {
-        wallet = params.wallet ?? defaultDepositWallet(client, signerAddress);
-      }
-    } else {
-      if (
-        params.wallet !== undefined &&
-        !isSameEvmAddress(params.wallet, claims.wallet)
-      )
-        throw new UserInputError(
-          `The saved credentials are bound to wallet ${claims.wallet}. Omit wallet or pass that wallet.`,
-        );
-      wallet = claims.wallet;
-    }
+    // The existing refresh on restoration supplies the authoritative identity and lifetime.
+    wallet = params.wallet ?? defaultDepositWallet(client, signerAddress);
     account = resolveAccountIdentity(client.environment, signerAddress, wallet);
   } else {
     // Without wallet setup, a new session carries only a wallet the caller names.
@@ -1524,7 +1501,7 @@ export async function createSecureClient(
     };
     // A session issued without a requested wallet may still carry one.
     const issuedWallet =
-      requested === undefined ? issuedWalletClaim(issued) : undefined;
+      requested === undefined ? issued.identity.wallet : undefined;
     if (issuedWallet !== undefined) {
       wallet = issuedWallet;
       account = resolveAccountIdentity(
@@ -1570,7 +1547,7 @@ export async function createSecureClient(
 
     secureClient = client.createAuthenticatedClient(
       credentials,
-      issued?.expiresIn,
+      issued ?? { identity: { signer: signerAddress }, expiresIn: 0 },
       account,
       options.signer,
       notifyCredentialsChanged,
@@ -1579,26 +1556,31 @@ export async function createSecureClient(
     else await secureClient.session.ready();
     // Another client may have bound or rebound the saved session since it was
     // stored.
-    const boundWallet = secureClient.session.claims.wallet;
+    const boundWallet = secureClient.session.identity.wallet;
     assertRequestedWallet(boundWallet);
-    if (bindWallet && boundWallet === undefined)
-      await secureClient.session.bindWallet(wallet, (accessToken, signal) =>
-        client.auth.post('/v1/auth/bind', {
-          headers: { Authorization: `Bearer ${accessToken}` },
-          json: { wallet },
-          schema: AccessTokenResponseSchema,
-          signal,
-        }),
-      );
+    if (restored && walletSetup && boundWallet === undefined) {
+      wallet = await resolveRequestedWallet(client, options, signerAddress);
+      const currentWallet = secureClient.session.identity.wallet;
+      assertRequestedWallet(currentWallet);
+      if (currentWallet === undefined)
+        await secureClient.session.bindWallet(wallet, (accessToken, signal) =>
+          client.auth.post('/v1/auth/bind', {
+            headers: { Authorization: `Bearer ${accessToken}` },
+            json: { wallet },
+            schema: AccessTokenResponseSchema,
+            signal,
+          }),
+        );
+    }
     secureClient.session.start();
     // The session's wallet decides the account, including a wallet bound elsewhere.
     if (walletSetup) {
       const session = secureClient.session;
       await ensureAccountWallet(secureClient, () =>
-        assertRequestedWallet(session.claims.wallet),
+        assertRequestedWallet(session.identity.wallet),
       );
     }
-    assertRequestedWallet(secureClient.session.claims.wallet);
+    assertRequestedWallet(secureClient.session.identity.wallet);
     const initialRotation = pendingCredentials;
     pendingCredentials = undefined;
     publishCredentialChanges = true;
@@ -1642,15 +1624,13 @@ function issuedFor(
   signer: EvmAddress,
   wallet: EvmAddress | undefined,
 ): boolean {
-  let claims: AccessTokenClaims;
-  try {
-    claims = accessTokenClaims(issued.accessToken);
-  } catch {
-    return false;
-  }
-  if (!isSameEvmAddress(claims.sub, signer)) return false;
-  if (wallet === undefined) return true;
-  return claims.wallet !== undefined && isSameEvmAddress(claims.wallet, wallet);
+  const identity = issued.identity;
+  return (
+    isSameEvmAddress(identity.signer, signer) &&
+    (wallet === undefined ||
+      (identity.wallet !== undefined &&
+        isSameEvmAddress(identity.wallet, wallet)))
+  );
 }
 
 async function ensureAccountWallet(
@@ -1672,16 +1652,6 @@ async function ensureAccountWallet(
     throw new UserInputError(
       `Wallet ${account.wallet} does not exist. Provide an existing wallet address, or omit wallet to use the default Deposit Wallet flow.`,
     );
-}
-
-/** Reads the wallet an issued session is bound to, if any. */
-function issuedWalletClaim(issued: TokenResponse): EvmAddress | undefined {
-  try {
-    return accessTokenClaims(issued.accessToken).wallet;
-  } catch {
-    // An unreadable token fails the identity check after construction.
-    return undefined;
-  }
 }
 
 /** Derives the signer's current Deposit Wallet address without network access. */

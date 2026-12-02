@@ -1,3 +1,4 @@
+import { expectEvmAddress } from '@polymarket/types';
 import type { WebSocketLink } from 'msw';
 import type { SetupServerApi } from 'msw/node';
 import { expect, vi } from 'vitest';
@@ -121,15 +122,14 @@ export async function expectDropsUnknownFrame<TEvent>(
   }
 }
 
-/** A bearer session whose access token carries only the claims sockets read. */
+/** A bearer session for socket tests. */
 export function testSession(): AuthSession {
-  const claims = {
-    sub: '0x0000000000000000000000000000000000000001',
-    exp: Math.floor(Date.now() / 1000) + 900,
-  };
   return new AuthSession({
+    identity: {
+      signer: expectEvmAddress('0x0000000000000000000000000000000000000001'),
+    },
     credentials: {
-      accessToken: `test.${btoa(JSON.stringify(claims))}.test`,
+      accessToken: 'test-access',
       refreshToken: 'test-refresh',
     },
     expiresIn: 900,

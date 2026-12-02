@@ -1,7 +1,7 @@
 import {
   type CookieSessionResponse,
   CookieSessionResponseSchema,
-  type SessionIdentity,
+  type IssuedIdentity,
 } from '@polymarket/bindings';
 import { type EvmAddress, isSameEvmAddress } from '@polymarket/types';
 import { TransportError, UnexpectedResponseError } from './errors';
@@ -19,7 +19,7 @@ export class CookieSession {
     this.#metadata = metadata;
   }
 
-  get identity(): SessionIdentity {
+  get identity(): IssuedIdentity {
     return { ...this.#metadata.identity };
   }
 

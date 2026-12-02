@@ -98,6 +98,7 @@ it('preserves cookie return types through factories, aliases and decorators', as
   };
   expectTypeOf(web.migrateCredentials(request)).toEqualTypeOf<Promise<null>>();
   const client = await createSecureClient({ authMode: 'cookie', signer });
+  expectTypeOf(client.identity).not.toHaveProperty('clobApiKey');
   expectTypeOf(client.credentials).toEqualTypeOf<null>();
   expectTypeOf(
     client.bindCredentials({ wallet: request.signerAddress }),

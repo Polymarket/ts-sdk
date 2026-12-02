@@ -94,7 +94,7 @@ export class ClobUserWebSocketManager
     subscription: UserSubscription,
   ): Promise<SubscriptionHandle<UserEvent>> {
     if (!this.#subscriptions.hasActiveSubscriptions())
-      this.#wallet = this.#session.claims.wallet;
+      this.#wallet = this.#session.identity.wallet;
     const { change, entry } = this.#subscriptions.add(subscription, {
       matches: userMatcherFor(subscription),
     });
@@ -112,7 +112,7 @@ export class ClobUserWebSocketManager
    */
   #followWallet(): void {
     if (!this.#subscriptions.hasActiveSubscriptions()) return;
-    const { wallet } = this.#session.claims;
+    const { wallet } = this.#session.identity;
     if (this.#wallet === undefined) {
       this.#wallet = wallet;
       return;
