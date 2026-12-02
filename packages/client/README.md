@@ -197,10 +197,6 @@ threshold pair. Pass ABOVE on a lower line and BELOW on a higher line from the
 same event, in either order. The amount is a bigint in six-decimal base units
 or `'max'` (the default).
 
-See [Directional collateral return](../../docs/directional-markets.md) for
-approvals, wallet support, and the difference between planning and direct
-operations.
-
 ## Neg-risk positions (protocol V2)
 
 An authenticated client can convert a NO position into YES positions for every
