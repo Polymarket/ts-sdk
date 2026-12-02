@@ -69,7 +69,7 @@ describe('Collateral return', () => {
 
     if (split.routerCalls.length === 0) {
       await expect(
-        client.executeCollateralReturnPlan({ plan: split }),
+        client.executeSplitPlan({ plan: split }),
       ).rejects.toBeInstanceOf(UserInputError);
     }
   });

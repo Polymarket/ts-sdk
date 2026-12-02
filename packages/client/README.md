@@ -168,7 +168,6 @@ Plan directional return or split batches for the authenticated wallet:
 
 ```ts
 const plan = await client.planCollateralReturn({ scope: 'directional' });
-// To rebuild thresholds instead, use client.planSplit({ maxPusdInput: '25' }).
 console.table(plan.operations);
 
 if (plan.routerCalls.length > 0) {
@@ -178,7 +177,17 @@ if (plan.routerCalls.length > 0) {
 }
 ```
 
-Omit the scope to plan Combo return. When a directional plan is truncated, wait
+Omit the return scope to plan Combo return. To rebuild threshold positions:
+
+```ts
+const plan = await client.planSplit({ maxPusdInput: '25' });
+if (plan.routerCalls.length > 0) {
+  const transaction = await client.executeSplitPlan({ plan });
+  await transaction.wait();
+}
+```
+
+When a directional plan is truncated, wait
 for confirmation before planning again. For splits, pass the remaining pUSD
 budget in each new plan.
 

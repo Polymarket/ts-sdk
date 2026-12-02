@@ -41,7 +41,7 @@ console.log('pUSD required', plan.requiredPusdInput);
 
 if (plan.routerCalls.length > 0) {
   await client.setupTradingApprovals();
-  const transaction = await client.executeCollateralReturnPlan({ plan });
+  const transaction = await client.executeSplitPlan({ plan });
   await transaction.wait();
 }
 ```

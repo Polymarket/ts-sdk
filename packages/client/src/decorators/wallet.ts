@@ -11,8 +11,11 @@ import {
 import {
   type CollateralReturnPlanResponse,
   type DirectionalCollateralReturnPlanResponse,
+  type DirectionalSplitPlanResponse,
   type ExecuteCollateralReturnPlanRequest,
+  type ExecuteSplitPlanRequest,
   executeCollateralReturnPlan,
+  executeSplitPlan,
   type PlanCollateralReturnRequest,
   type PlanCombosCollateralReturnRequest,
   type PlanDirectionalCollateralReturnRequest,
@@ -697,7 +700,7 @@ export type SecureWalletActions = {
    * ```ts
    * const plan = await client.planSplit({ maxPusdInput: '25' });
    * if (plan.routerCalls.length > 0) {
-   *   const handle = await client.executeCollateralReturnPlan({ plan });
+   *   const handle = await client.executeSplitPlan({ plan });
    *   await handle.wait();
    * }
    * ```
@@ -705,7 +708,16 @@ export type SecureWalletActions = {
   planSplit(
     request: PlanSplitRequest,
     options?: RequestOptions,
-  ): Promise<DirectionalCollateralReturnPlanResponse>;
+  ): Promise<DirectionalSplitPlanResponse>;
+  /**
+   * Signs and executes the ordered calls from a split plan as one wallet
+   * transaction. Call `wait()` on the returned handle to confirm execution.
+   *
+   * @throws {@link ExecuteSplitPlanError} Thrown on failure.
+   */
+  executeSplitPlan(
+    request: ExecuteSplitPlanRequest,
+  ): Promise<TransactionHandle>;
   /**
    * Executes a collateral return plan for the authenticated account.
    *
@@ -792,6 +804,7 @@ export function walletActions(
       client,
     ) as SecureWalletActionsPlanCollateralReturn,
     planSplit: planSplit.bind(null, client),
+    executeSplitPlan: executeSplitPlan.bind(null, client),
     executeCollateralReturnPlan: executeCollateralReturnPlan.bind(null, client),
   };
 }
@@ -823,7 +836,9 @@ export type {
   DirectionalCollateralReturnOperation,
   DirectionalCollateralReturnPlanResponse,
   DirectionalCollateralReturnScope,
+  DirectionalSplitPlanResponse,
   ExecuteCollateralReturnPlanRequest,
+  ExecuteSplitPlanRequest,
   PlanCollateralReturnRequest,
   PlanCombosCollateralReturnRequest,
   PlanDirectionalCollateralReturnRequest,
@@ -832,6 +847,7 @@ export type {
 export {
   CollateralReturnKnownOperationKind,
   ExecuteCollateralReturnPlanError,
+  ExecuteSplitPlanError,
   PlanCollateralReturnError,
   PlanSplitError,
 } from '../actions/collateral-return';

@@ -202,6 +202,11 @@ export async function planCollateralReturn(
 
 export type PlanSplitRequest = z.input<typeof PlanSplitRequestSchema>;
 
+export type DirectionalSplitPlanResponse =
+  DirectionalCollateralReturnPlanResponse & {
+    scope: z.output<typeof PlanSplitScopeSchema>;
+  };
+
 export type PlanSplitError =
   | RateLimitError
   | RequestAbortedError
@@ -222,12 +227,17 @@ export async function planSplit(
   client: BaseSecureClient,
   request: PlanSplitRequest,
   options?: RequestOptions,
-): Promise<DirectionalCollateralReturnPlanResponse> {
+): Promise<DirectionalSplitPlanResponse> {
   const { scope } = parseUserInput(
     { scope: request?.scope },
     PlanSplitRequestSchema.pick({ scope: true }),
   );
-  return planCollateralReturn(client, { ...request, scope }, options);
+  const plan = await planCollateralReturn(
+    client,
+    { ...request, scope },
+    options,
+  );
+  return { ...plan, scope };
 }
 
 const ExecuteCollateralReturnPlanRequestSchema = z.object({
@@ -439,6 +449,43 @@ export function executeCollateralReturnPlan(
 ): Promise<TransactionHandle> {
   return prepareCollateralReturnExecution(client, request).then(
     completeWith(client.signer),
+  );
+}
+
+const ExecuteSplitPlanRequestSchema = z.object({
+  plan: DirectionalCollateralReturnPlanSchema.extend({
+    scope: PlanSplitScopeSchema,
+  }),
+});
+
+export type ExecuteSplitPlanRequest = z.output<
+  typeof ExecuteSplitPlanRequestSchema
+>;
+
+export type ExecuteSplitPlanError =
+  | RateLimitError
+  | RequestRejectedError
+  | TransportError
+  | UnexpectedResponseError
+  | UserInputError
+  | CancelledSigningError
+  | SigningError;
+export const ExecuteSplitPlanError = ExecuteCollateralReturnPlanError;
+
+/**
+ * Executes a directional split plan for the authenticated wallet.
+ *
+ * @remarks
+ * This is a low-level function. Most SDK consumers should prefer the client instance API.
+ * @throws {@link ExecuteSplitPlanError} Thrown on failure.
+ */
+export async function executeSplitPlan(
+  client: BaseSecureClient,
+  request: ExecuteSplitPlanRequest,
+): Promise<TransactionHandle> {
+  return executeCollateralReturnPlan(
+    client,
+    parseUserInput(request, ExecuteSplitPlanRequestSchema),
   );
 }
 

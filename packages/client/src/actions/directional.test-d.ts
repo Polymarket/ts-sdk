@@ -2,6 +2,7 @@ import { describe, expectTypeOf, it } from 'vitest';
 import {
   type CollateralReturnPlanResponse,
   type DirectionalCollateralReturnPlanResponse,
+  type DirectionalSplitPlanResponse,
   type MergeDirectionalWorkflow,
   type PrepareComposeThresholdRequest,
   type PrepareConvertPositionRequest,
@@ -190,17 +191,17 @@ describe('scoped collateral plans', () => {
         { maxPusdInput: '1', eventId },
         { retries: 0 },
       );
-      expectTypeOf(
-        splitPlan,
-      ).toEqualTypeOf<DirectionalCollateralReturnPlanResponse>();
-      expectTypeOf(
-        client.executeCollateralReturnPlan({ plan: splitPlan }),
-      ).toEqualTypeOf<Promise<TransactionHandle>>();
+      expectTypeOf(splitPlan).toEqualTypeOf<DirectionalSplitPlanResponse>();
+      expectTypeOf(client.executeSplitPlan({ plan: splitPlan })).toEqualTypeOf<
+        Promise<TransactionHandle>
+      >();
 
       expectTypeOf(
         client.planSplit({ scope: 'directional_split', maxPusdInput: '1' }),
-      ).toEqualTypeOf<Promise<DirectionalCollateralReturnPlanResponse>>();
+      ).toEqualTypeOf<Promise<DirectionalSplitPlanResponse>>();
 
+      // @ts-expect-error Directional return plans cannot execute as splits.
+      client.executeSplitPlan({ plan });
       // @ts-expect-error A return scope cannot select a split plan.
       client.planSplit({ scope: 'directional', maxPusdInput: '1' });
       // @ts-expect-error A split requires an explicit pUSD spend limit.
