@@ -53,8 +53,12 @@ export default defineConfig({
           exclude: [...configDefaults.exclude],
           environment: 'node',
           fileParallelism: false,
-          setupFiles: ['packages/client/tests/integration/sign-in-gate.ts'],
-          testTimeout: 60_000,
+          setupFiles: [
+            'packages/client/tests/integration/sign-in-gate.ts',
+            'packages/client/tests/integration/rate-limit-gate.ts',
+          ],
+          // Leaves room for the rate-limit gate to wait out one limit window.
+          testTimeout: 150_000,
         },
       },
     ],
