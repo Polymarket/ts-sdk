@@ -39,11 +39,6 @@ export enum OrderPostStatus {
   MATCHED = 'matched',
   /** The market imposes a matching delay; the order is queued. */
   DELAYED = 'delayed',
-  /**
-   * The order was canceled at placement without filling, for example by
-   * self-trade prevention. It does not rest on the book.
-   */
-  CANCELED = 'canceled',
 }
 
 export const OrderPostStatusSchema = z.nativeEnum(OrderPostStatus);
@@ -58,6 +53,11 @@ export enum OrderResponseErrorCode {
   POST_ONLY_MODE = 'post_only_mode',
   FOK_NOT_FILLED = 'fok_not_filled',
   FAK_NOT_FILLED = 'fak_not_filled',
+  /**
+   * The venue canceled the order at placement without filling it, for example
+   * by self-trade prevention. Nothing rests on the book.
+   */
+  CANCELED = 'canceled',
   UNKNOWN = 'unknown',
 }
 
@@ -102,11 +102,6 @@ export type RejectedOrderResponse = {
   code: OrderResponseErrorCode;
   /** Human-readable rejection message. */
   message: string;
-  /**
-   * Identifier the venue assigned to the order before it ended, when provided.
-   * The order does not rest on the book.
-   */
-  orderId?: OrderId;
 };
 
 /**
@@ -133,7 +128,6 @@ export const RejectedOrderResponseSchema = z.object({
   ok: z.literal(false),
   code: OrderResponseErrorCodeSchema,
   message: z.string().min(1),
-  orderId: OrderIdSchema.optional(),
 });
 
 export const OrderResponseSchema = OrderResponsePayloadSchema.transform(
@@ -159,8 +153,6 @@ function parseOrderPostStatus(status: string): OrderPostStatus {
       return OrderPostStatus.MATCHED;
     case OrderPostStatus.DELAYED:
       return OrderPostStatus.DELAYED;
-    case OrderPostStatus.CANCELED:
-      return OrderPostStatus.CANCELED;
     default:
       never(`Unexpected order post status: ${status}`);
   }
@@ -181,10 +173,15 @@ function normalizeOrderResponse(response: OrderResponsePayload): OrderResponse {
 
   return RejectedOrderResponseSchema.parse({
     code: inferOrderResponseErrorCode(response),
-    message: response.errorMsg || 'Unknown order failure',
+    message: response.errorMsg || defaultRejectionMessage(response),
     ok: false,
-    ...(response.orderID ? { orderId: response.orderID } : {}),
   });
+}
+
+function defaultRejectionMessage(response: OrderResponsePayload): string {
+  return response.status === 'canceled'
+    ? 'Order canceled at placement'
+    : 'Unknown order failure';
 }
 
 function inferOrderResponseErrorCode(
@@ -220,6 +217,10 @@ function inferOrderResponseErrorCode(
     return OrderResponseErrorCode.INSUFFICIENT_BALANCE_OR_ALLOWANCE;
   }
 
+  if (response.status === 'canceled') {
+    return OrderResponseErrorCode.CANCELED;
+  }
+
   return OrderResponseErrorCode.UNKNOWN;
 }
 
@@ -227,7 +228,6 @@ function isOrderPostStatus(status: string): status is OrderPostStatus {
   return (
     status === OrderPostStatus.LIVE ||
     status === OrderPostStatus.MATCHED ||
-    status === OrderPostStatus.DELAYED ||
-    status === OrderPostStatus.CANCELED
+    status === OrderPostStatus.DELAYED
   );
 }

@@ -45,7 +45,7 @@ describe('OrderResponseSchema', () => {
     }
   });
 
-  it('keeps the order id of an order canceled at placement', () => {
+  it('maps an order canceled at placement to the canceled code', () => {
     const response = OrderResponseSchema.parse({
       errorMsg: '',
       makingAmount: '0',
@@ -56,18 +56,14 @@ describe('OrderResponseSchema', () => {
       tradeIDs: [],
     });
 
-    expect(response).toEqual({
-      ok: true,
-      orderId: 'order-3',
-      status: OrderPostStatus.CANCELED,
-      makingAmount: '0',
-      takingAmount: '0',
-      tradeIds: [],
-      transactionsHashes: [],
+    expect(response).toStrictEqual({
+      ok: false,
+      code: OrderResponseErrorCode.CANCELED,
+      message: 'Order canceled at placement',
     });
   });
 
-  it('keeps the order id of an order canceled after placement', () => {
+  it('keeps the venue message of an order canceled after a hold', () => {
     const response = OrderResponseSchema.parse({
       errorMsg: 'order was canceled while held',
       makingAmount: '0',
@@ -79,23 +75,26 @@ describe('OrderResponseSchema', () => {
 
     expect(response).toStrictEqual({
       ok: false,
-      code: OrderResponseErrorCode.UNKNOWN,
+      code: OrderResponseErrorCode.CANCELED,
       message: 'order was canceled while held',
-      orderId: 'order-4',
     });
   });
 
-  it('omits the order id when the venue did not assign one', () => {
+  it('prefers a specific code over canceled when the message names it', () => {
     const response = OrderResponseSchema.parse({
-      errorMsg: 'invalid nonce',
+      errorMsg:
+        "order couldn't be fully filled. FOK orders are fully filled or killed.",
       makingAmount: '0',
-      orderID: '',
-      status: '',
-      success: false,
+      orderID: 'order-5',
+      status: 'canceled',
+      success: true,
       takingAmount: '0',
     });
 
-    expect(response).not.toHaveProperty('orderId');
+    expect(response).toMatchObject({
+      ok: false,
+      code: OrderResponseErrorCode.FOK_NOT_FILLED,
+    });
   });
 
   it('maps a post-only mode rejection to the post_only_mode code', () => {
