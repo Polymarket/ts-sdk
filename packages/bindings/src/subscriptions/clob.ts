@@ -1,5 +1,10 @@
 import { z } from 'zod';
 import {
+  OptionalOrderBookHashSchema,
+  type OrderBookHash,
+  withOrderBookHash,
+} from '../clob/order-book';
+import {
   ClobAssetIdSchema,
   type ConditionId,
   ConditionIdSchema,
@@ -117,7 +122,7 @@ export const MarketBookEventSchema = z
     asset_id: ClobAssetIdSchema,
     bids: z.array(OrderBookLevelSchema),
     asks: z.array(OrderBookLevelSchema),
-    hash: z.string().nullish(),
+    hash: OptionalOrderBookHashSchema,
     timestamp: EpochMillisecondsStringSchema.nullish(),
     min_order_size: OptionalDecimalStringSchema,
     tick_size: OptionalDecimalStringSchema,
@@ -135,6 +140,7 @@ export const MarketBookEventSchema = z
       last_trade_price,
       publisher_epoch,
       level_mutation_seq,
+      hash,
       ...rest
     }) => {
       return {
@@ -143,6 +149,7 @@ export const MarketBookEventSchema = z
         type: event_type,
         payload: {
           ...rest,
+          ...withOrderBookHash(hash),
           conditionId: rest.market,
           market: rest.market,
           assetId: asset_id,
@@ -172,8 +179,8 @@ export type MarketBookEvent = {
     market: ConditionId;
     bids: OrderBookLevel[];
     asks: OrderBookLevel[];
-    /** Legacy book hash. It can be empty; use `sequence` to detect missed updates. */
-    hash?: string | null;
+    /** Legacy book hash, omitted when not provided; use `sequence` to detect missed updates. */
+    hash?: OrderBookHash;
     /** Position of this snapshot in the book's update stream, when provided. */
     sequence?: OrderBookSequence;
     timestamp?: EpochMilliseconds | null;
@@ -190,7 +197,7 @@ const PriceChangeSchema = z
     price: DecimalStringSchema,
     size: DecimalStringSchema,
     side: NormalizedOrderSideSchema,
-    hash: z.string().nullish(),
+    hash: OptionalOrderBookHashSchema,
     best_bid: OptionalDecimalStringSchema,
     best_ask: OptionalDecimalStringSchema,
   })
@@ -202,9 +209,11 @@ const PriceChangeSchema = z
       best_ask,
       publisher_epoch,
       level_mutation_seq,
+      hash,
       ...rest
     }) => ({
       ...rest,
+      ...withOrderBookHash(hash),
       assetId: asset_id,
       tokenId: asset_id,
       bestBid: best_bid,
@@ -220,8 +229,8 @@ export type PriceChange = {
   price: DecimalString;
   size: DecimalString;
   side: OrderSide;
-  /** Legacy book hash. It can be empty; use `sequence` to detect missed updates. */
-  hash?: string | null;
+  /** Legacy book hash, omitted when not provided; use `sequence` to detect missed updates. */
+  hash?: OrderBookHash;
   bestBid: DecimalString | null | undefined;
   bestAsk: DecimalString | null | undefined;
   /** Position of this level update in the book's update stream, when provided. */

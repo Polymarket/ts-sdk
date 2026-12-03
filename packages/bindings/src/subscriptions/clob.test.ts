@@ -215,7 +215,7 @@ describe('MarketEventSchema', () => {
           asset_id: '1',
           best_ask: '',
           best_bid: '',
-          hash: 'hash-1',
+          hash: 'b'.repeat(40),
           price: '0.5',
           side: 'BUY',
           size: '10',
@@ -276,6 +276,32 @@ describe('MarketEventSchema', () => {
     expect(priceChange).toMatchObject({
       payload: { priceChanges: [{ sequence: { epoch, value: 8n } }] },
     });
+  });
+
+  it('keeps a book hash on book and price change events and omits an empty one', () => {
+    const hash = 'c'.repeat(40);
+    const book = MarketEventSchema.parse({
+      asks: [],
+      asset_id: '1',
+      bids: [],
+      event_type: 'book',
+      hash,
+      market: CONDITION_ID,
+    });
+    const priceChange = MarketEventSchema.parse({
+      event_type: 'price_change',
+      market: CONDITION_ID,
+      price_changes: [
+        { asset_id: '1', hash, price: '0.5', side: 'BUY', size: '10' },
+        { asset_id: '1', hash: null, price: '0.5', side: 'BUY', size: '10' },
+      ],
+    });
+
+    expect(book).toMatchObject({ payload: { hash } });
+    if (priceChange.type !== 'price_change')
+      throw new Error('expected price_change');
+    expect(priceChange.payload.priceChanges[0]).toMatchObject({ hash });
+    expect(priceChange.payload.priceChanges[1]).not.toHaveProperty('hash');
   });
 
   it('reads a book sequence sent as a JSON integer', () => {
