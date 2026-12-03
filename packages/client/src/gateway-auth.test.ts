@@ -18,7 +18,7 @@ import { RequestRejectedError, TransportError } from './errors';
 // biome-ignore lint/style/noRestrictedImports: This test sends requests through the server-only platform key adapter.
 import { platformApiKey } from './node';
 import { protectRequestErrors } from './request-errors';
-import { AuthSession } from './session';
+import { AuthSession, accessTokenIdentity } from './session';
 import type { Signer } from './types';
 import { deriveBeaconDepositWalletAddress } from './wallet';
 
@@ -440,6 +440,7 @@ describe('expired-token HTTP recovery', () => {
     const refresh = vi.fn(async () => tokens(1));
     const session = new AuthSession({
       credentials: tokens(),
+      identity: accessTokenIdentity(tokens().accessToken),
       expiresIn: 900,
       refresh,
     });

@@ -278,9 +278,7 @@ export async function issueMigratedSession(
 }
 
 /** Proves ownership of saved L2 credentials and returns the migration body. */
-async function migrationProof(
-  request: MigrateCredentialsRequest,
-): Promise<Record<string, string | undefined>> {
+async function migrationProof(request: MigrateCredentialsRequest) {
   const params = parseUserInput(request, MigrateCredentialsRequestSchema);
   const timestamp = Math.floor(Date.now() / 1000);
   let signature: string;

@@ -1,30 +1,14 @@
 import { z } from 'zod';
-import { SignatureType, SignatureTypeSchema } from './clob/signature-type';
 import { BearerCredentialsSchema } from './credentials';
-import { WalletType } from './gamma/wallet';
 import { type EvmAddress, EvmAddressSchema } from './shared';
-
-function walletTypeOf(signatureType: SignatureType): WalletType {
-  switch (signatureType) {
-    case SignatureType.EOA:
-      return WalletType.EOA;
-    case SignatureType.POLY_PROXY:
-      return WalletType.POLY_PROXY;
-    case SignatureType.POLY_GNOSIS_SAFE:
-      return WalletType.GNOSIS_SAFE;
-    case SignatureType.POLY_1271:
-      return WalletType.DEPOSIT_WALLET;
-  }
-}
 
 /**
  * The account a session belongs to: the signer, the wallet bound to the
- * session and its type, and the trading key that owns its orders.
+ * session, and the trading key that owns its orders.
  */
 export type AuthIdentity = {
   signer: EvmAddress;
   wallet?: EvmAddress;
-  walletType?: WalletType;
   clobApiKey?: string;
 };
 
@@ -32,17 +16,12 @@ export const AuthIdentitySchema = z
   .object({
     signer: EvmAddressSchema,
     wallet: EvmAddressSchema.nullish(),
-    signatureType: SignatureTypeSchema.nullish(),
     clobApiKey: z.string().min(1).nullish(),
   })
   .transform(
-    ({ signer, wallet, signatureType, clobApiKey }): AuthIdentity => ({
+    ({ signer, wallet, clobApiKey }): AuthIdentity => ({
       signer,
       wallet: wallet ?? undefined,
-      walletType:
-        signatureType === undefined || signatureType === null
-          ? undefined
-          : walletTypeOf(signatureType),
       clobApiKey: clobApiKey ?? undefined,
     }),
   );
@@ -171,33 +150,25 @@ export const OwnershipChallengeSchema = z.object({
 
 export type OwnershipChallenge = z.infer<typeof OwnershipChallengeSchema>;
 
-// Claims are decoded for lifecycle scheduling and identity continuity only.
-// Authentication and signature verification remain the server's responsibility.
-export const AccessTokenClaimsSchema = z.object({
-  exp: z.number().int().positive(),
-  sub: EvmAddressSchema,
-  client_id: z.string().optional(),
-  wallet: EvmAddressSchema.optional(),
-  signature_type: SignatureTypeSchema.optional(),
-  clob_api_key: z.string().optional(),
-});
-export type AccessTokenClaims = z.infer<typeof AccessTokenClaimsSchema>;
-
 /**
- * The account an access token names, for servers that do not return
- * `identity` beside the token.
+ * The account an access token's claims name, for servers that do not return
+ * `identity` beside the token. Claims are decoded for identity continuity
+ * only. Authentication and signature verification remain the server's
+ * responsibility.
  */
-export const AccessTokenIdentitySchema = AccessTokenClaimsSchema.transform(
-  (claims): AuthIdentity => ({
-    signer: claims.sub,
-    wallet: claims.wallet,
-    walletType:
-      claims.signature_type === undefined
-        ? undefined
-        : walletTypeOf(claims.signature_type),
-    clobApiKey: claims.clob_api_key,
-  }),
-);
+export const AccessTokenIdentitySchema = z
+  .object({
+    sub: EvmAddressSchema,
+    wallet: EvmAddressSchema.optional(),
+    clob_api_key: z.string().optional(),
+  })
+  .transform(
+    (claims): AuthIdentity => ({
+      signer: claims.sub,
+      wallet: claims.wallet,
+      clobApiKey: claims.clob_api_key,
+    }),
+  );
 export const SocketAuthResponseSchema = z.object({
   type: z.literal('auth'),
   success: z.boolean(),

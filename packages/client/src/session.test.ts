@@ -4,7 +4,6 @@ import type {
   BearerCredentials,
   TokenResponse,
 } from '@polymarket/bindings';
-import { WalletType } from '@polymarket/bindings/gamma';
 import { expectEvmAddress } from '@polymarket/types';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -13,7 +12,7 @@ import {
   TransportError,
   UnexpectedResponseError,
 } from './errors';
-import { AuthSession } from './session';
+import { AuthSession, accessTokenIdentity } from './session';
 
 const sub = '0x0000000000000000000000000000000000000001';
 const wallet = expectEvmAddress('0x0000000000000000000000000000000000000002');
@@ -43,6 +42,7 @@ describe('shared session policy', () => {
     });
     const session = new AuthSession({
       credentials: original,
+      identity: accessTokenIdentity(original.accessToken),
       expiresIn: 900,
       refresh,
       onCredentialsChanged: changed,
@@ -71,6 +71,7 @@ describe('shared session policy', () => {
     const updated = tokens(1);
     const session = new AuthSession({
       credentials: tokens(),
+      identity: accessTokenIdentity(tokens().accessToken),
       refresh: async () => issue(updated),
       onCredentialsChanged: () => {
         if (kind === 'sync') throw new Error('storage unavailable');
@@ -98,6 +99,7 @@ describe('shared session policy', () => {
       .mockResolvedValueOnce(issue(updated));
     const session = new AuthSession({
       credentials: original,
+      identity: accessTokenIdentity(original.accessToken),
       expiresIn: 900,
       refresh,
       onCredentialsChanged: changed,
@@ -135,6 +137,7 @@ describe('shared session policy', () => {
     const failed = vi.fn();
     const session = new AuthSession({
       credentials: tokens(),
+      identity: accessTokenIdentity(tokens().accessToken),
       expiresIn: 900,
       refresh,
       onRefreshFailed: failed,
@@ -167,6 +170,7 @@ describe('shared session policy', () => {
     const failed = vi.fn();
     const session = new AuthSession({
       credentials: tokens(),
+      identity: accessTokenIdentity(tokens().accessToken),
       expiresIn: 900,
       refresh,
       onRefreshFailed: failed,
@@ -188,6 +192,7 @@ describe('shared session policy', () => {
     });
     const session = new AuthSession({
       credentials: tokens(),
+      identity: accessTokenIdentity(tokens().accessToken),
       expiresIn: 900,
       refresh: async () => {
         throw rejection;
@@ -204,11 +209,11 @@ describe('shared session policy', () => {
     const identity = {
       signer: expectEvmAddress(sub),
       wallet,
-      walletType: WalletType.DEPOSIT_WALLET,
       clobApiKey: 'synthetic-key',
     };
     const session = new AuthSession({
       credentials: tokens(),
+      identity: accessTokenIdentity(tokens().accessToken),
       expiresIn: 900,
       refresh: async () => ({ ...issue(tokens(1)), identity }),
     });
@@ -267,6 +272,7 @@ describe('shared session policy', () => {
     const failed = vi.fn();
     const session = new AuthSession({
       credentials: original,
+      identity: accessTokenIdentity(original.accessToken),
       expiresIn: 900,
       refresh,
     });
@@ -291,6 +297,7 @@ describe('shared session policy', () => {
     const refresh = vi.fn(async () => issue(updated));
     const session = new AuthSession({
       credentials: original,
+      identity: accessTokenIdentity(original.accessToken),
       expiresIn: 900,
       refresh,
     });
@@ -320,6 +327,7 @@ describe('shared session policy', () => {
           );
     const session = new AuthSession({
       credentials: original,
+      identity: accessTokenIdentity(original.accessToken),
       refresh: async () => bad,
       onCredentialsChanged: changed,
     });
@@ -338,6 +346,7 @@ describe('shared session policy', () => {
     const changed = vi.fn();
     const session = new AuthSession({
       credentials: original,
+      identity: accessTokenIdentity(original.accessToken),
       expiresIn: 900,
       refresh: vi.fn(),
       onCredentialsChanged: changed,
@@ -381,6 +390,7 @@ describe('shared session policy', () => {
     }));
     const session = new AuthSession({
       credentials: original,
+      identity: accessTokenIdentity(original.accessToken),
       expiresIn: 10,
       refresh,
     });
@@ -409,6 +419,7 @@ describe('shared session policy', () => {
     const refresh = vi.fn(async () => issue(renewed));
     const session = new AuthSession({
       credentials: original,
+      identity: accessTokenIdentity(original.accessToken),
       expiresIn: 900,
       refresh,
     });
@@ -441,6 +452,7 @@ describe('shared session policy', () => {
     const refresh = vi.fn(() => renewal.promise);
     const session = new AuthSession({
       credentials: original,
+      identity: accessTokenIdentity(original.accessToken),
       expiresIn: 900,
       refresh,
     });
@@ -480,6 +492,7 @@ describe('shared session policy', () => {
     const changed = vi.fn();
     const session = new AuthSession({
       credentials: tokens(),
+      identity: accessTokenIdentity(tokens().accessToken),
       refresh: async () => issue(boundElsewhere),
     });
     session.onChange(changed);
@@ -494,6 +507,7 @@ describe('shared session policy', () => {
   it('ends the session when a renewal belongs to a different signer', async () => {
     const session = new AuthSession({
       credentials: tokens(),
+      identity: accessTokenIdentity(tokens().accessToken),
       refresh: async () =>
         issue(
           tokens(1, 900, { sub: '0x0000000000000000000000000000000000000003' }),
@@ -514,6 +528,7 @@ describe('shared session policy', () => {
     const started = Promise.withResolvers<void>();
     const session = new AuthSession({
       credentials: original,
+      identity: accessTokenIdentity(original.accessToken),
       refresh: () => {
         started.resolve();
         return pending.promise;
@@ -534,6 +549,7 @@ describe('shared session policy', () => {
     const original = tokens();
     const session = new AuthSession({
       credentials: original,
+      identity: accessTokenIdentity(original.accessToken),
       refresh: () => pending.promise,
     });
     const abort = new AbortController();
@@ -562,6 +578,7 @@ it.each([
   const refresh = vi.fn(async () => issue(tokens(1)));
   const session = new AuthSession({
     credentials: tokens(),
+    identity: accessTokenIdentity(tokens().accessToken),
     expiresIn: 900,
     refresh,
   });
@@ -584,6 +601,7 @@ it('does not adopt an ordinary refresh that completes while revocation is pendin
   const started = Promise.withResolvers<void>();
   const session = new AuthSession({
     credentials: original,
+    identity: accessTokenIdentity(original.accessToken),
     expiresIn: 900,
     onCredentialsChanged: changed,
     refresh: async (_credentials, signal) => {
@@ -614,7 +632,11 @@ it('waits for an explicit refresh even while the current bearer is fresh', async
     started.resolve();
     return pending.promise;
   });
-  const session = new AuthSession({ credentials: original, refresh });
+  const session = new AuthSession({
+    credentials: original,
+    identity: accessTokenIdentity(original.accessToken),
+    refresh,
+  });
   const operation = session.refresh();
   expect(session.refresh()).toBe(operation);
   await started.promise;
@@ -643,7 +665,11 @@ it('installs the lock before a refresh callback can synchronously reenter', asyn
     reentrant = session.refresh();
     return issue(updated);
   });
-  const session = new AuthSession({ credentials: tokens(), refresh });
+  const session = new AuthSession({
+    credentials: tokens(),
+    identity: accessTokenIdentity(tokens().accessToken),
+    refresh,
+  });
   const operation = session.refresh();
   await expect(operation).resolves.toEqual(updated);
   expect(reentrant).toBe(operation);
@@ -656,6 +682,7 @@ it('closing before a queued refresh starts skips its callback and never persists
   const changed = vi.fn();
   const session = new AuthSession({
     credentials: tokens(),
+    identity: accessTokenIdentity(tokens().accessToken),
     refresh,
     onCredentialsChanged: changed,
   });
@@ -677,6 +704,7 @@ it('renews an expired bearer once for revocation after a rate-limited renewal', 
   const changed = vi.fn();
   const session = new AuthSession({
     credentials: original,
+    identity: accessTokenIdentity(original.accessToken),
     refresh,
     onCredentialsChanged: changed,
   });

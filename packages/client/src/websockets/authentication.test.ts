@@ -6,7 +6,7 @@ import type {
 import { expectEvmAddress } from '@polymarket/types';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RequestRejectedError } from '../errors';
-import { AuthSession } from '../session';
+import { AuthSession, accessTokenIdentity } from '../session';
 import { SocketAuthentication } from './authentication';
 
 function pair(sequence = 0, seconds = 900): BearerCredentials {
@@ -24,6 +24,7 @@ describe('acknowledged socket lifecycle', () => {
     const replacement = pair(1);
     const session = new AuthSession({
       credentials: original,
+      identity: accessTokenIdentity(original.accessToken),
       refresh: async () => ({ ...replacement, expiresIn: 900 }),
     });
     const pending = Promise.withResolvers<void>();
@@ -58,6 +59,7 @@ describe('acknowledged socket lifecycle', () => {
     let sequence = 0;
     const session = new AuthSession({
       credentials: original,
+      identity: accessTokenIdentity(original.accessToken),
       refresh: async () => ({ ...pair(++sequence), expiresIn: 900 }),
     });
     const first = Promise.withResolvers<void>();
@@ -89,6 +91,7 @@ describe('acknowledged socket lifecycle', () => {
     let sequence = 0;
     const session = new AuthSession({
       credentials: original,
+      identity: accessTokenIdentity(original.accessToken),
       refresh: async () => ({ ...pair(++sequence), expiresIn: 900 }),
     });
     const first = Promise.withResolvers<void>();
@@ -122,6 +125,7 @@ describe('acknowledged socket lifecycle', () => {
     const original = pair(0, 60);
     const session = new AuthSession({
       credentials: original,
+      identity: accessTokenIdentity(original.accessToken),
       refresh: async () => ({ ...pair(1), expiresIn: 900 }),
     });
     const authenticate = vi.fn(async () => {
@@ -192,6 +196,7 @@ describe('acknowledged socket lifecycle', () => {
     const refresh = vi.fn(() => deferred.promise);
     const session = new AuthSession({
       credentials: original,
+      identity: accessTokenIdentity(original.accessToken),
       expiresIn: 1,
       refresh,
     });

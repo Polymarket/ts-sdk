@@ -8,7 +8,6 @@ import {
 } from '@polymarket/bindings';
 import {
   type EvmAddress,
-  invariant,
   isSameEvmAddress,
   setNonBlockingTimeout,
 } from '@polymarket/types';
@@ -29,7 +28,7 @@ export type CredentialsChanged = (
  * A renewal result: a token pair, or the metadata of a session whose tokens
  * the runtime holds. @internal
  */
-export type SessionGrant = TokenResponse | AuthMetadata;
+type SessionGrant = TokenResponse | AuthMetadata;
 
 /** A wallet binding result: a new access token, or session metadata. @internal */
 export type BindGrant = AccessTokenResponse | AuthMetadata;
@@ -37,8 +36,8 @@ export type BindGrant = AccessTokenResponse | AuthMetadata;
 type SessionOptions = {
   /** Bearer tokens. Absent when the runtime holds the tokens, such as browser cookies. */
   credentials?: BearerCredentials;
-  /** The session's account. Without it, the account the access token names. */
-  identity?: AuthIdentity;
+  /** The session's account. */
+  identity: AuthIdentity;
   /** Access lifetime in seconds when the session was issued. Unknown for restored credentials. */
   expiresIn?: number;
   refresh: (
@@ -114,20 +113,11 @@ export class AuthSession {
 
   constructor(options: SessionOptions) {
     this.#options = options;
-    const identity =
-      options.identity ??
-      (options.credentials === undefined
-        ? undefined
-        : accessTokenIdentity(options.credentials.accessToken));
-    invariant(
-      identity !== undefined,
-      'A session needs an identity or bearer tokens.',
-    );
     this.#credentials =
       options.credentials === undefined
         ? undefined
         : { ...options.credentials };
-    this.#identity = identity;
+    this.#identity = options.identity;
     this.#expiresAt =
       options.expiresIn === undefined
         ? 0

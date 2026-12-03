@@ -2,7 +2,7 @@ import type { WebSocketLink } from 'msw';
 import type { SetupServerApi } from 'msw/node';
 import { expect, vi } from 'vitest';
 import { TransportError } from '../errors';
-import { AuthSession } from '../session';
+import { AuthSession, accessTokenIdentity } from '../session';
 
 export type CapturedConnection = {
   close(): Promise<void>;
@@ -127,11 +127,10 @@ export function testSession(): AuthSession {
     sub: '0x0000000000000000000000000000000000000001',
     exp: Math.floor(Date.now() / 1000) + 900,
   };
+  const accessToken = `test.${btoa(JSON.stringify(claims))}.test`;
   return new AuthSession({
-    credentials: {
-      accessToken: `test.${btoa(JSON.stringify(claims))}.test`,
-      refreshToken: 'test-refresh',
-    },
+    credentials: { accessToken, refreshToken: 'test-refresh' },
+    identity: accessTokenIdentity(accessToken),
     expiresIn: 900,
     refresh: () =>
       Promise.reject(new TransportError('Renewal is not used in this test.')),
