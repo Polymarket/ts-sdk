@@ -215,7 +215,7 @@ describe('MarketEventSchema', () => {
           asset_id: '1',
           best_ask: '',
           best_bid: '',
-          hash: 'hash-1',
+          hash: 'b'.repeat(40),
           price: '0.5',
           side: 'BUY',
           size: '10',
@@ -238,6 +238,147 @@ describe('MarketEventSchema', () => {
         ],
       },
     });
+  });
+
+  it('exposes the book sequence on book and price change events', () => {
+    const epoch = '6f9619ff-8b86-4d01-b42d-00c04fc964ff';
+    const book = MarketEventSchema.parse({
+      asks: [],
+      asset_id: '1',
+      bids: [],
+      event_type: 'book',
+      hash: '',
+      level_mutation_seq: '7',
+      market: CONDITION_ID,
+      publisher_epoch: epoch,
+    });
+    const priceChange = MarketEventSchema.parse({
+      event_type: 'price_change',
+      market: CONDITION_ID,
+      price_changes: [
+        {
+          asset_id: '1',
+          best_ask: '0.6',
+          best_bid: '0.4',
+          hash: '',
+          level_mutation_seq: '8',
+          price: '0.5',
+          publisher_epoch: epoch,
+          side: 'BUY',
+          size: '10',
+        },
+      ],
+    });
+
+    expect(book).toMatchObject({
+      payload: { sequence: { epoch, value: 7n } },
+    });
+    expect(priceChange).toMatchObject({
+      payload: { priceChanges: [{ sequence: { epoch, value: 8n } }] },
+    });
+  });
+
+  it('keeps a book hash on book and price change events and omits an empty one', () => {
+    const hash = 'c'.repeat(40);
+    const book = MarketEventSchema.parse({
+      asks: [],
+      asset_id: '1',
+      bids: [],
+      event_type: 'book',
+      hash,
+      market: CONDITION_ID,
+    });
+    const priceChange = MarketEventSchema.parse({
+      event_type: 'price_change',
+      market: CONDITION_ID,
+      price_changes: [
+        { asset_id: '1', hash, price: '0.5', side: 'BUY', size: '10' },
+        { asset_id: '1', hash: null, price: '0.5', side: 'BUY', size: '10' },
+      ],
+    });
+
+    expect(book).toMatchObject({ payload: { hash } });
+    if (priceChange.type !== 'price_change')
+      throw new Error('expected price_change');
+    expect(priceChange.payload.priceChanges[0]).toMatchObject({ hash });
+    expect(priceChange.payload.priceChanges[1]).not.toHaveProperty('hash');
+  });
+
+  it('reads a book sequence sent as a JSON integer', () => {
+    // Shape of a book frame on the Rust subscriptions feed, captured on preprod 2026-12-02.
+    const book = MarketEventSchema.parse({
+      asks: [],
+      asset_id: '1',
+      bids: [],
+      domain: 80002,
+      event_index: 0,
+      event_type: 'book',
+      item_index: 0,
+      level_mutation_seq: 4,
+      market: CONDITION_ID,
+      publisher_epoch: '369c632d-0c9e-45a4-b01c-75126912b0cd',
+      sequence: 8484659824,
+      timestamp: '1796200210185',
+    });
+
+    expect(book).toMatchObject({
+      payload: {
+        sequence: { epoch: '369c632d-0c9e-45a4-b01c-75126912b0cd', value: 4n },
+      },
+    });
+  });
+
+  it('reads a price change sequence sent as a JSON integer', () => {
+    const priceChange = MarketEventSchema.parse({
+      event_type: 'price_change',
+      market: CONDITION_ID,
+      price_changes: [
+        {
+          asset_id: '1',
+          level_mutation_seq: 5,
+          price: '0.5',
+          publisher_epoch: 'epoch-1',
+          side: 'BUY',
+          size: '10',
+        },
+      ],
+    });
+
+    expect(priceChange).toMatchObject({
+      payload: {
+        priceChanges: [{ sequence: { epoch: 'epoch-1', value: 5n } }],
+      },
+    });
+  });
+
+  it('keeps book sequences beyond the safe integer range exact', () => {
+    const book = MarketEventSchema.parse({
+      asks: [],
+      asset_id: '1',
+      bids: [],
+      event_type: 'book',
+      level_mutation_seq: '18446744073709551615',
+      market: CONDITION_ID,
+      publisher_epoch: 'epoch-1',
+    });
+
+    expect(book).toMatchObject({
+      payload: { sequence: { value: 18446744073709551615n } },
+    });
+  });
+
+  it('omits the book sequence when the epoch is empty', () => {
+    const book = MarketEventSchema.parse({
+      asks: [],
+      asset_id: '1',
+      bids: [],
+      event_type: 'book',
+      level_mutation_seq: '0',
+      market: CONDITION_ID,
+      publisher_epoch: '',
+    });
+
+    expect(book.payload).toHaveProperty('sequence', undefined);
   });
 
   it('keeps populated best_bid_ask decimals intact', () => {
