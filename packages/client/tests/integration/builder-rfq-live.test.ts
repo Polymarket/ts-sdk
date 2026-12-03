@@ -22,9 +22,10 @@ function loadComboLegPositionIds(): string[] | undefined {
 
 // Combo-enabled markets churn as games resolve, so a fixed leg pair goes
 // stale within days. Discover legs from the live catalog instead: YES
-// positions of two unrelated markets (no shared slug prefix, so never the
-// same event) cannot be contradictory, and mid-priced markets with volume
-// are the likeliest to attract a maker quote.
+// positions of two unrelated markets cannot be contradictory, and mid-priced
+// markets with volume are the likeliest to attract a maker quote. Different
+// slugs are not enough: two candidates for the same office have unrelated
+// slugs but cannot both win, so the legs must also share no tag.
 async function discoverComboLegPositionIds(
   client: PublicClient,
 ): Promise<string[] | undefined> {
@@ -37,13 +38,7 @@ async function discoverComboLegPositionIds(
     if (market.pending || price < 0.05 || price > 0.95 || market.volume <= 0) {
       continue;
     }
-    if (
-      picked.some(
-        (other) =>
-          market.slug.startsWith(other.slug) ||
-          other.slug.startsWith(market.slug),
-      )
-    ) {
+    if (picked.some((other) => related(market, other))) {
       continue;
     }
 
@@ -55,6 +50,14 @@ async function discoverComboLegPositionIds(
   }
 
   return undefined;
+}
+
+function related(market: ComboMarket, other: ComboMarket): boolean {
+  return (
+    market.slug.startsWith(other.slug) ||
+    other.slug.startsWith(market.slug) ||
+    market.tags.some((tag) => other.tags.includes(tag))
+  );
 }
 
 // With a builder key the RFQ goes to the builder routes; with only the bearer
