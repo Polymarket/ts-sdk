@@ -182,7 +182,6 @@ type RfqWebSocketSessionConfig = {
 class RfqWebSocketSession implements RfqSession, RfqEventController {
   readonly #account: () => AccountIdentity;
   readonly #chainId: number;
-  readonly #sessionAuth: AuthSession;
   readonly #exchange: EvmAddress;
   readonly #headers: Record<string, string> | undefined;
   readonly #onClose: () => void;
@@ -204,7 +203,6 @@ class RfqWebSocketSession implements RfqSession, RfqEventController {
   constructor(options: RfqWebSocketSessionConfig) {
     this.#account = options.account;
     this.#chainId = options.chainId;
-    this.#sessionAuth = options.session;
     this.#exchange = options.exchange;
     this.#headers = options.headers;
     this.#onClose = options.onClose;
@@ -327,7 +325,7 @@ class RfqWebSocketSession implements RfqSession, RfqEventController {
   }
 
   #sendAuthMessage(): void {
-    this.#authToken = this.#sessionAuth.credentials.accessToken;
+    this.#authToken = this.#authentication.handshakeCredentials().accessToken;
     this.#connection.send({
       type: 'auth',
       auth: { accessToken: this.#authToken },

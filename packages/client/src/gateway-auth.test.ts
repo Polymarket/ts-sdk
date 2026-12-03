@@ -1,10 +1,22 @@
 import { createHmac } from 'node:crypto';
 import { inspect } from 'node:util';
-import type { BearerCredentials } from '@polymarket/bindings';
-import { expectEvmAddress, expectEvmSignature } from '@polymarket/types';
+import {
+  type BearerCredentials,
+  OrderSide,
+  OrderType,
+  TokenIdSchema,
+  TokenResponseSchema,
+} from '@polymarket/bindings';
+import type { SignatureType } from '@polymarket/bindings/clob';
+import {
+  type EvmAddress,
+  expectEvmAddress,
+  expectEvmSignature,
+  expectHexString,
+} from '@polymarket/types';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AuthenticatedServiceClient } from './AuthenticatedServiceClient';
-import { login, migrateCredentials } from './actions';
+import { login, migrateCredentials } from './actions/identity';
 import {
   BasePublicClient,
   BaseSecureClient,
@@ -59,9 +71,24 @@ function clobAuthTypedData(signerAddress: string, chainId: number) {
   };
 }
 const typedData = clobAuthTypedData(address, environment.chainId);
-function tokens(sequence = 0, seconds = 900) {
+function tokens(
+  sequence = 0,
+  seconds = 900,
+  identity: {
+    signer: EvmAddress;
+    wallet?: EvmAddress;
+    signatureType?: SignatureType;
+    clobApiKey?: string;
+  } = {
+    signer: address,
+    wallet: address,
+    signatureType: 0,
+    clobApiKey: l2Credentials.key,
+  },
+) {
   return {
-    accessToken: `test.${btoa(JSON.stringify({ sub: address, wallet: address, signature_type: 0, client_id: 'synthetic-client', clob_api_key: l2Credentials.key, exp: Math.floor(Date.now() / 1000) + seconds, jti: sequence }))}.test`,
+    identity,
+    accessToken: `access-${sequence}`,
     refreshToken: `synthetic-refresh-${sequence}`,
     expiresIn: seconds,
     refreshExpiresIn: 3600,
@@ -87,7 +114,7 @@ afterEach(() => {
 });
 
 describe('gateway public authentication boundary', () => {
-  it('signs the served challenge, sends wallet/verification on challenge only and logs in directly', async () => {
+  it('signs the served challenge, sends wallet on challenge only and logs in directly', async () => {
     const walletSigner = signer();
     const loginTokens = tokens();
     const requests: Request[] = [];
@@ -108,7 +135,6 @@ describe('gateway public authentication boundary', () => {
     const pair = await login(createPublicClient({ environment, fetch }), {
       signer: walletSigner,
       wallet: address,
-      verificationToken: 'synthetic-verification',
     });
     expect(pair).toEqual({
       accessToken: loginTokens.accessToken,
@@ -120,7 +146,6 @@ describe('gateway public authentication boundary', () => {
     expect(await requests[0]?.json()).toEqual({
       signer: address,
       wallet: address,
-      verification_token: 'synthetic-verification',
     });
     expect(await requests[1]?.json()).toEqual({
       ownership: {
@@ -134,6 +159,218 @@ describe('gateway public authentication boundary', () => {
     ]);
   });
 
+  it('delivers cookie login, migration and wallet binding without exposing a credential pair', async () => {
+    const walletSigner = signer();
+    const calls: string[] = [];
+    const signerOnly = { identity: { signer: address }, expiresIn: 300 };
+    const wallet = deriveBeaconDepositWalletAddress(
+      address,
+      environment.walletDerivation,
+    );
+    const bound = {
+      identity: { signer: address, wallet, signatureType: 3 },
+      expiresIn: 300,
+    };
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      expect(request.credentials).toBe('include');
+      expect(request.headers.has('authorization')).toBe(false);
+      const path = new URL(request.url).pathname;
+      calls.push(path);
+      if (request.body !== null) {
+        const body = await request.json();
+        expect(body).not.toHaveProperty('authMode');
+        if (path === '/v1/auth/challenge')
+          expect(body).toEqual({ signer: address });
+      }
+      switch (path) {
+        case '/v1/events':
+          return Response.json({ events: [] });
+        case '/v1/auth/challenge':
+          return Response.json({
+            challengeId: '00000000-0000-4000-8000-000000000001',
+            typedData,
+            expiresAt: new Date(Date.now() + 90000).toISOString(),
+          });
+        case '/v1/auth/migrate':
+        case '/v1/auth/login':
+        case '/v1/auth/session':
+          return Response.json(signerOnly);
+        case '/v1/auth/bind':
+        case '/v1/auth/refresh':
+          return Response.json(bound);
+        case '/v1/orders':
+          return Response.json([]);
+        case '/v1/auth/logout':
+          return new Response(null, { status: 204 });
+        default:
+          throw new Error(`Unexpected route ${path}`);
+      }
+    };
+    const options = { authMode: 'cookie' as const, environment, fetch };
+    const web = createPublicClient(options);
+    await expect(web.predictions.get('/v1/events')).resolves.toEqual({
+      events: [],
+    });
+    await expect(web.login({ signer: walletSigner })).resolves.toBeNull();
+    await expect(
+      web.migrateCredentials({
+        signerAddress: address,
+        credentials: l2Credentials,
+      }),
+    ).resolves.toBeNull();
+    const onCredentialsChanged = vi.fn();
+    const secure = await createSecureClient({
+      ...options,
+      onCredentialsChanged,
+      signer: walletSigner,
+      walletSetup: false,
+    });
+    expect(secure.credentials).toBeNull();
+    expect(secure.identity).toEqual(signerOnly.identity);
+    await expect(secure.bindCredentials({ wallet })).resolves.toBeNull();
+    expect(secure.identity).toEqual({ signer: address, wallet, walletType: 3 });
+    await expect(secure.bindCredentials({ wallet })).resolves.toBeNull();
+    await expect(secure.refreshCredentials()).resolves.toBeNull();
+    await expect(secure.predictions.get('/v1/orders')).resolves.toEqual([]);
+    const predictions = secure.predictions;
+    const loggedOut = await secure.endAuthentication();
+    await expect(predictions.get('/v1/auth/session')).rejects.toThrow();
+    expect(loggedOut.login).toBeTypeOf('function');
+    expect(onCredentialsChanged).not.toHaveBeenCalled();
+    expect(calls).toEqual([
+      '/v1/events',
+      '/v1/auth/challenge',
+      '/v1/auth/login',
+      '/v1/auth/migrate',
+      '/v1/auth/session',
+      '/v1/auth/bind',
+      '/v1/auth/refresh',
+      '/v1/orders',
+      '/v1/auth/logout',
+    ]);
+  });
+
+  it.each([
+    'cookie',
+    'bearer',
+  ] as const)('uses the %s session’s current CLOB key ID for single and batch orders', async (mode) => {
+    const identity = {
+      signer: address,
+      wallet: address,
+      signatureType: 0,
+    } as const;
+    let clobApiKey: string | undefined;
+    const owners: string[] = [];
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const path = new URL(request.url).pathname;
+      const metadata = {
+        identity: { ...identity, clobApiKey },
+        expiresIn: 900,
+      };
+      if (path === '/v1/auth/session' || path === '/v1/auth/refresh')
+        return Response.json(
+          mode === 'cookie' ? metadata : { ...tokens(), ...metadata },
+        );
+      if (path === '/v1/orders' || path === '/v1/orders/batch') {
+        const payload = await request.json();
+        for (const order of Array.isArray(payload) ? payload : [payload])
+          owners.push(order.owner);
+        const result = {
+          success: true,
+          orderID: 'order-1',
+          errorMsg: '',
+          status: 'live',
+          makingAmount: '',
+          takingAmount: '',
+        };
+        return Response.json(Array.isArray(payload) ? [result] : result);
+      }
+      throw new Error(`Unexpected route: ${path}`);
+    };
+    const options = {
+      signer: signer(),
+      walletSetup: false,
+      environment,
+      fetch,
+    };
+    const client =
+      mode === 'cookie'
+        ? await createSecureClient({ ...options, authMode: 'cookie' })
+        : await createSecureClient({
+            ...options,
+            credentials: saved(tokens()),
+          });
+    const order = {
+      builder: expectHexString('0x00'),
+      expiration: 0,
+      maker: address,
+      makerAmount: '1',
+      metadata: expectHexString('0x00'),
+      orderType: OrderType.GTC,
+      salt: '1',
+      side: OrderSide.BUY,
+      signature,
+      signatureType: 0 as const,
+      signer: address,
+      takerAmount: '2',
+      timestamp: '1',
+      tokenId: TokenIdSchema.parse('1'),
+    };
+    try {
+      await expect(client.postOrder(order)).rejects.toThrow(
+        'no trading identity',
+      );
+      clobApiKey = 'key-one';
+      await client.refreshCredentials();
+      expect(client.identity).toEqual({
+        signer: address,
+        wallet: address,
+        walletType: 0,
+      });
+      await client.postOrder(order);
+      clobApiKey = 'key-two';
+      await client.refreshCredentials();
+      await client.postOrders([order]);
+      expect(owners).toEqual(['key-one', 'key-two']);
+    } finally {
+      client.closeAuthenticationSession();
+      await client.closeSubscriptions();
+    }
+  });
+
+  it('rejects bearer delivery or an incomplete wallet identity in cookie mode', async () => {
+    for (const response of [
+      tokens(),
+      { ...tokens(), identity: { signer: address } },
+      { identity: { signer: address, wallet: address }, expiresIn: 300 },
+    ]) {
+      const web = createPublicClient({
+        environment,
+        authMode: 'cookie',
+        fetch: async () => Response.json(response),
+      });
+      await expect(
+        web.migrateCredentials({
+          signerAddress: address,
+          credentials: l2Credentials,
+        }),
+      ).rejects.toMatchObject({ name: 'UnexpectedResponseError' });
+    }
+    const bearer = createPublicClient({
+      environment,
+      fetch: async () =>
+        Response.json({ identity: { signer: address }, expiresIn: 300 }),
+    });
+    await expect(
+      bearer.migrateCredentials({
+        signerAddress: address,
+        credentials: l2Credentials,
+      }),
+    ).rejects.toMatchObject({ name: 'UnexpectedResponseError' });
+  });
+
   it('migrates with canonical seconds/HMAC proof without transmitting the secret or asking for a signature', async () => {
     vi.useFakeTimers({ now: new Date('2026-10-19T12:00:00Z') });
     const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
@@ -143,7 +380,6 @@ describe('gateway public authentication boundary', () => {
       expect(body).toEqual({
         signer: address,
         wallet: address,
-        verification_token: 'synthetic-verification',
         timestamp: '1792411200',
         clob_api_key: l2Credentials.key,
         clob_passphrase: l2Credentials.passphrase,
@@ -165,7 +401,6 @@ describe('gateway public authentication boundary', () => {
         signerAddress: address,
         wallet: address,
         credentials: l2Credentials,
-        verificationToken: 'synthetic-verification',
       }),
     ).resolves.toHaveProperty('refreshToken');
   });
@@ -221,11 +456,7 @@ describe('gateway public authentication boundary', () => {
   });
 
   it('binds saved credentials without a wallet to the requested wallet without signing again', async () => {
-    const pair = tokens();
-    const payload = JSON.parse(atob(pair.accessToken.split('.')[1] ?? ''));
-    delete payload.wallet;
-    delete payload.signature_type;
-    pair.accessToken = `test.${btoa(JSON.stringify(payload))}.test`;
+    const pair = tokens(0, 900, { signer: address });
     const bound = tokens(1);
     const paths: string[] = [];
     const changed = vi.fn();
@@ -242,6 +473,7 @@ describe('gateway public authentication boundary', () => {
         expect(await request.json()).toEqual({ wallet: address });
         return Response.json({
           accessToken: bound.accessToken,
+          identity: bound.identity,
           expiresIn: 900,
         });
       }
@@ -360,7 +592,7 @@ describe('gateway public authentication boundary', () => {
       );
       const client = createPublicClient({ environment, fetch });
       await expect(
-        client.login({ signer: walletSigner, wallet: address }),
+        login(client, { signer: walletSigner, wallet: address }),
       ).rejects.toMatchObject({ name: 'UnexpectedResponseError' });
       expect(walletSigner.signTypedData).not.toHaveBeenCalled();
       expect(fetch).toHaveBeenCalledOnce();
@@ -440,8 +672,13 @@ describe('expired-token HTTP recovery', () => {
   it('uses a newer pair for a stale in-flight 401 without refreshing twice', async () => {
     const first = Promise.withResolvers<Response>();
     const started = Promise.withResolvers<void>();
-    const refresh = vi.fn(async () => tokens(1));
-    const session = new AuthSession({ credentials: tokens(), refresh });
+    const refresh = vi.fn(async () => TokenResponseSchema.parse(tokens(1)));
+    const session = new AuthSession({
+      credentials: tokens(),
+      identity: TokenResponseSchema.parse(tokens()).identity,
+      expiresIn: 900,
+      refresh,
+    });
     const fetch = vi.fn<typeof globalThis.fetch>(async () => {
       if (fetch.mock.calls.length === 1) {
         started.resolve();
@@ -916,9 +1153,9 @@ describe('failed secure-client creation owns newly issued sessions', () => {
     'migrated',
   ])('revokes a %s session rejected before client construction and preserves the identity error if logout fails', async (mode) => {
     const pair = tokens();
-    const payload = JSON.parse(atob(pair.accessToken.split('.')[1] ?? ''));
-    payload.sub = '0x0000000000000000000000000000000000000002';
-    pair.accessToken = `test.${btoa(JSON.stringify(payload))}.test`;
+    pair.identity.signer = expectEvmAddress(
+      '0x0000000000000000000000000000000000000002',
+    );
     const paths: string[] = [];
     const changed = vi.fn();
     const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
@@ -1277,12 +1514,12 @@ describe('failed secure-client creation owns newly issued sessions', () => {
 });
 
 function walletPair(wallet: string, sequence: number, seconds = 900) {
-  const pair = tokens(sequence, seconds);
-  const claims = JSON.parse(atob(pair.accessToken.split('.')[1] ?? ''));
-  claims.wallet = wallet;
-  claims.signature_type = 3;
-  pair.accessToken = `test.${btoa(JSON.stringify(claims))}.test`;
-  return pair;
+  return tokens(sequence, seconds, {
+    signer: address,
+    wallet: expectEvmAddress(wallet),
+    signatureType: 3,
+    clobApiKey: l2Credentials.key,
+  });
 }
 
 it('observes failed local cleanup immediately while remote logout is pending', async () => {

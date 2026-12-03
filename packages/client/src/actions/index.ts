@@ -13,7 +13,6 @@ export {
   createOwnershipChallenge,
   LoginError,
   type LoginRequest,
-  login,
   MigrateCredentialsError,
   type MigrateCredentialsRequest,
   migrateCredentials,

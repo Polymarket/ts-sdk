@@ -15,6 +15,7 @@ import {
 import { platformApiKey } from '@polymarket/client/node';
 import { expectPresent, InvariantError, ZERO_ADDRESS } from '@polymarket/types';
 import { afterEach, vi } from 'vitest';
+import { login } from '../../src/actions/identity';
 import { describe, expect, it, runMeteredTests } from './fixtures';
 import { findHighVolumeLowPriceMarket } from './markets';
 import {
@@ -153,7 +154,7 @@ describe('clients', () => {
         }
         // The API's rejection stays available as the cause.
         await expect(
-          publicClient.login({
+          login(publicClient, {
             signer: depositWalletSigner,
             wallet: ZERO_ADDRESS,
           }),
@@ -260,7 +261,7 @@ describe('clients', () => {
     }) => {
       const signerAddress = await randomEoaSigner.getAddress();
       // Two tabs hold the same saved signer-only session.
-      const saved = await publicClient.login({ signer: randomEoaSigner });
+      const saved = await login(publicClient, { signer: randomEoaSigner });
       const firstTab = await createSecureClient({
         credentials: saved,
         environment,
@@ -485,7 +486,9 @@ describe('clients', () => {
       randomEoaSigner,
     }) => {
       const signerAddress = await randomEoaSigner.getAddress();
-      const credentials = await publicClient.login({ signer: randomEoaSigner });
+      const credentials = await login(publicClient, {
+        signer: randomEoaSigner,
+      });
       const signTypedData = vi.spyOn(randomEoaSigner, 'signTypedData');
       const changed = vi.fn();
 
@@ -753,7 +756,7 @@ describe('clients', () => {
     }) => {
       const signerAddress = await randomEoaSigner.getAddress();
       // Two tabs restore the same signer-only session.
-      const saved = await publicClient.login({ signer: randomEoaSigner });
+      const saved = await login(publicClient, { signer: randomEoaSigner });
       const firstTab = await createSecureClient({
         credentials: saved,
         environment,
@@ -847,10 +850,13 @@ describe('clients', () => {
       // through a gasless transaction.
       async ({ environment, platformKey, randomEoaSigner }) => {
         const apiKey = platformApiKey(platformKey);
-        const credentials = await createPublicClient({
-          apiKey,
-          environment,
-        }).login({ signer: randomEoaSigner });
+        const credentials = await login(
+          createPublicClient({
+            apiKey,
+            environment,
+          }),
+          { signer: randomEoaSigner },
+        );
         const applicationId = clientIdOf(credentials.accessToken);
         const secureClient = await createSecureClient({
           apiKey,

@@ -56,9 +56,11 @@ import {
   type WalletMigrationOptions,
 } from '../actions/wallet-migration';
 import type {
+  AuthMode,
   BaseClient,
   BasePublicClient,
   BaseSecureClient,
+  ClientActions,
 } from '../clients';
 import type { RequestOptions } from '../request-options';
 import type { TransactionHandle } from '../types';
@@ -87,7 +89,7 @@ export type PublicWalletActions = {
   ): Promise<TradingApprovalsState>;
 };
 
-export type SecureWalletActions = {
+export type SecureWalletActions<Mode extends AuthMode = 'bearer'> = {
   /**
    * Converts NO into YES for all other conditions.
    * Derives the event and NO condition index from the market's condition ID.
@@ -482,7 +484,9 @@ export type SecureWalletActions = {
    * Thrown on failure.
    * @experimental May change without notice.
    */
-  migrateWallet(options?: WalletMigrationOptions): Promise<MigrateWalletResult>;
+  migrateWallet(
+    options?: WalletMigrationOptions,
+  ): Promise<MigrateWalletResult<Mode>>;
   /**
    * Cancels the wallet migration of the authenticated account before funds
    * move. The account keeps its current wallet and can migrate later. A
@@ -553,10 +557,12 @@ function publicWalletActions(client: BaseClient): PublicWalletActions {
 }
 
 export function walletActions(client: BasePublicClient): PublicWalletActions;
-export function walletActions(client: BaseSecureClient): SecureWalletActions;
+export function walletActions<Mode extends AuthMode>(
+  client: BaseSecureClient<ClientActions, ClientActions, Mode>,
+): SecureWalletActions<Mode>;
 export function walletActions(
   client: BaseClient,
-): PublicWalletActions | SecureWalletActions {
+): PublicWalletActions | SecureWalletActions<AuthMode> {
   const actions = publicWalletActions(client);
 
   if (client.isPublicClient()) {

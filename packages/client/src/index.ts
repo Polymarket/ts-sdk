@@ -73,7 +73,6 @@ export {
   createSecureClient,
   EndAuthenticationError,
   RefreshCredentialsError,
-  UpgradeCredentialsError,
 } from './clients';
 export type { ClientCredentials } from './credentials';
 export * from './decorators';

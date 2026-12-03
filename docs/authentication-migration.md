@@ -61,28 +61,25 @@ If login or migration succeeds but a later setup step fails, client creation log
 
 ## Signing in and restoring sessions
 
-A new login signs the server's ownership challenge. The SDK checks that the challenge is the expected `ClobAuth` attestation for the signer and the configured chain before asking the wallet to sign, and rejects any other payload with `UnexpectedResponseError`. `publicClient.login({ signer, wallet })` returns a bearer pair without creating a secure client.
+A new login signs the server's ownership challenge. The SDK checks that the challenge is the expected `ClobAuth` attestation for the signer and the configured chain before asking the wallet to sign, and rejects any other payload with `UnexpectedResponseError`. For a bearer session, call `createSecureClient({ signer, wallet })` and read `secureClient.credentials`.
 
 Without `wallet`, `createSecureClient` uses the signer's Deposit Wallet. It first checks the earlier Deposit Wallet address, otherwise derives the current one, and deploys it if needed. Passing the signer address selects an EOA. Existing Proxy and Safe wallets stay bound to their account.
 
 Restoring saved bearer credentials does not hand the existing session to the factory. If restoration or wallet setup fails, the client closes its local resources without logging out. Renewals that succeed during a failed restoration still reach the persistence callback, so the latest pair can be saved.
 
-Saved credentials bound to a wallet keep that wallet. Passing a different `wallet` rejects with `UserInputError`. Saved credentials without a wallet, such as the pair from `publicClient.login({ signer })`, are bound to the requested wallet (or the default Deposit Wallet) through `/v1/auth/bind` before the client is returned. Binding needs no new signature and keeps the refresh token, and the new access token reaches `onCredentialsChanged`. A secure client always has an account wallet.
+Saved credentials bound to a wallet keep that wallet. Passing a different `wallet` rejects with `UserInputError`. Saved credentials without a wallet, such as credentials saved from a client created with `walletSetup: false`, are bound to the requested wallet (or the default Deposit Wallet) through `/v1/auth/bind` before the client is returned. Binding needs no new signature and keeps the refresh token, and the new access token reaches `onCredentialsChanged`. A secure client always has an account wallet.
 
 ### Skipping wallet setup
 
 Applications that run their own onboarding can pass `walletSetup: false`. Client creation then skips wallet discovery, wallet binding and Deposit Wallet deployment, and uses the session as it is. The option defaults to `true`, because saved credentials do not prove that wallet setup is complete.
 
 ```ts
-const credentials = await publicClient.login({ signer });
-await saveCredentials(credentials);
-
 const secureClient = await createSecureClient({
   signer,
-  credentials,
   walletSetup: false,
   onCredentialsChanged: saveCredentials,
 });
+await saveCredentials(secureClient.credentials);
 ```
 
 Credentials from `publicClient.migrateCredentials` work the same way. Without `credentials`, the client signs in with `wallet` only when you pass one. For a session without a wallet, `secureClient.account.wallet` is the `wallet` you pass, or the signer's current Deposit Wallet address, which may not be deployed yet. When onboarding is complete, bind the wallet with `secureClient.bindCredentials`. It needs no new signature and keeps the refresh token. It updates the same client and returns the new credentials: `secureClient.account` moves to the wallet, and the new access token also reaches `onCredentialsChanged`. After a first bind, open subscriptions stay open. Before the bind, the session renews a token close to expiry. After a transient renewal failure, it binds with the current token while that token is valid. If the bind request fails, the client keeps its current session. If the server refuses the renewal, the session ends.
@@ -98,7 +95,16 @@ A bind to another wallet ends the open user subscriptions with `TransportError`,
 
 A bind that times out throws `TransportError`, but the server may still have applied it. Before the call throws, the session renews and follows the wallet that the server reports. After the error, check `secureClient.account.wallet`. If it names the requested wallet, you do not need to bind again.
 
-`secureClient.upgradeCredentials` is the deprecated name of `bindCredentials`.
+## Cookie credentials
+
+Set `authMode: 'cookie'` on both client factories to use a browser-managed session. Login and migration resolve to `null`. After restoring the session, read `secureClient.identity` for the signer and bound wallet. Bearer clients keep their credential pair.
+
+```ts
+const web = createPublicClient({ authMode: 'cookie' });
+await web.login({ signer });
+const secureClient = await createSecureClient({ authMode: 'cookie', signer, walletSetup: false });
+const { signer: address, wallet, walletType } = secureClient.identity;
+```
 
 ## Renewal
 

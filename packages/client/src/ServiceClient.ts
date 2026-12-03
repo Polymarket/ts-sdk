@@ -48,6 +48,7 @@ export type RequestHeadersResolver = (
 ) => Promise<HeadersInit>;
 
 export type ServiceClientConfig = {
+  credentials?: RequestCredentials;
   fetch?: Fetch;
   /** Omit the endpoint root to create an empty client whose requests reject with UserInputError. */
   root?: string;
@@ -327,6 +328,7 @@ export class ServiceClient {
     if (root !== undefined) {
       this.#client = ky.create({
         prefixUrl: root,
+        credentials: config.credentials,
         timeout: DEFAULT_REQUEST_TIMEOUT_MS,
         throwHttpErrors: false,
         retry: 0,

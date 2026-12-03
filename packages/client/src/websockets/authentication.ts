@@ -21,7 +21,8 @@ export class SocketAuthentication {
   #cancelRetry: (() => void) | undefined;
   #unlisten: (() => void) | undefined;
   #unfail: (() => void) | undefined;
-  #pending: string | undefined;
+  #handshakeExpiresAt: number | undefined;
+  #pending: { accessToken: string; expiresAt: number } | undefined;
   #renewing = false;
 
   constructor(options: SocketAuthenticationOptions) {
@@ -35,7 +36,8 @@ export class SocketAuthentication {
    */
   async prepare(): Promise<BearerCredentials> {
     try {
-      return await this.#options.session.ready();
+      await this.#options.session.ready();
+      return this.handshakeCredentials();
     } catch (error) {
       const failure = this.#options.session.failure;
       if (failure !== undefined) this.#options.fail(failure);
@@ -43,11 +45,23 @@ export class SocketAuthentication {
     }
   }
 
-  accepted(token: string): void {
+  /** Keep the deadline of the token sent, even if it rotates before acknowledgement. */
+  handshakeCredentials(): BearerCredentials {
+    this.#handshakeExpiresAt = this.#options.session.expiresAt;
+    return this.#options.session.credentials;
+  }
+
+  accepted(
+    token: string,
+    expiresAt = this.#handshakeExpiresAt ?? this.#options.session.expiresAt,
+  ): void {
     this.#active = true;
     if (this.#unlisten === undefined) {
       this.#unlisten = this.#options.session.onChange(({ accessToken }) => {
-        this.#pending = accessToken;
+        this.#pending = {
+          accessToken,
+          expiresAt: this.#options.session.expiresAt,
+        };
         void this.#renew();
       });
       this.#unfail = this.#options.session.onFailure((error) =>
@@ -55,7 +69,7 @@ export class SocketAuthentication {
       );
     }
     clearTimeout(this.#deadline);
-    const delay = this.#options.session.expiresAt(token) + 30_000 - Date.now();
+    const delay = expiresAt + 30_000 - Date.now();
     this.#deadline = setNonBlockingTimeout(
       () => this.#options.expired(),
       Math.min(2_147_483_647, Math.max(0, delay)),
@@ -63,7 +77,10 @@ export class SocketAuthentication {
     // A refresh can complete while an initial/renewal acknowledgement is pending.
     const current = this.#options.session.credentials.accessToken;
     if (current !== token) {
-      this.#pending = current;
+      this.#pending = {
+        accessToken: current,
+        expiresAt: this.#options.session.expiresAt,
+      };
       void this.#renew();
     }
   }
@@ -78,14 +95,14 @@ export class SocketAuthentication {
         this.#active &&
         generation === this.#generation
       ) {
-        const token = this.#pending;
+        const { accessToken: token, expiresAt } = this.#pending;
         this.#pending = undefined;
         for (let attempt = 0; attempt < 3; attempt++) {
           if (!this.#active || generation !== this.#generation) return;
           try {
             await this.#options.authenticate(token);
             if (generation === this.#generation && this.#active)
-              this.accepted(token);
+              this.accepted(token, expiresAt);
             break;
           } catch (error) {
             if (generation !== this.#generation || !this.#active) return;
@@ -107,6 +124,7 @@ export class SocketAuthentication {
   }
 
   stop(): void {
+    this.#handshakeExpiresAt = undefined;
     this.#active = false;
     this.#generation++;
     this.#pending = undefined;

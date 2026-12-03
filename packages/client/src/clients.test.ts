@@ -28,7 +28,9 @@ import {
   deriveProxyWalletAddress,
   deriveSafeWalletAddress,
   deriveUupsDepositWalletAddress,
+  resolveAccountIdentity,
   SignerType,
+  toSignatureType,
 } from './wallet';
 
 const rpcRoot = 'http://localhost:4014';
@@ -635,7 +637,19 @@ describe('secure client gasless wallet setup', () => {
 
 function testTokens(wallet: string) {
   return {
-    accessToken: `test.${btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 900, sub: signerAddress, wallet, clob_api_key: credentials.key }))}.test`,
+    identity: {
+      signer: signerAddress,
+      wallet,
+      signatureType: toSignatureType(
+        resolveAccountIdentity(
+          environment,
+          signerAddress,
+          expectEvmAddress(wallet),
+        ).walletType,
+      ),
+      clobApiKey: credentials.key,
+    },
+    accessToken: 'opaque-access',
     refreshToken: 'synthetic-refresh',
     tokenType: 'Bearer',
     expiresIn: 900,

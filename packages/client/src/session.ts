@@ -1,9 +1,8 @@
-import {
-  type AccessTokenClaims,
-  AccessTokenClaimsSchema,
-  type AccessTokenResponse,
-  type BearerCredentials,
-  type TokenResponse,
+import type {
+  AccessTokenResponse,
+  BearerCredentials,
+  IssuedIdentity,
+  TokenResponse,
 } from '@polymarket/bindings';
 import {
   type EvmAddress,
@@ -15,7 +14,6 @@ import {
   RequestRejectedError,
   TransportError,
   UnexpectedResponseError,
-  UserInputError,
 } from './errors';
 import { DEFAULT_REQUEST_TIMEOUT_MS, withAbort } from './request-options';
 
@@ -25,8 +23,8 @@ export type CredentialsChanged = (
 
 type SessionOptions = {
   credentials: BearerCredentials;
-  /** Access-token lifetime in seconds when the credentials were issued. Unknown for restored credentials. */
-  expiresIn?: number;
+  identity: IssuedIdentity;
+  expiresIn: number;
   refresh: (
     credentials: BearerCredentials,
     signal: AbortSignal,
@@ -39,19 +37,6 @@ const RENEWAL_LEAD_MS = 30_000;
 /** Upper bound for the backoff between renewals after transient failures. */
 const MAX_RETRY_DELAY_MS = 30_000;
 
-/** Decode unverified scheduling metadata; never use this as server authorization. @internal */
-export function accessTokenClaims(token: string): AccessTokenClaims {
-  try {
-    const payload = token.split('.')[1];
-    if (payload === undefined) throw new Error();
-    return AccessTokenClaimsSchema.parse(
-      JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/'))),
-    );
-  } catch {
-    throw new UserInputError('The access token has invalid session metadata.');
-  }
-}
-
 /**
  * One owner for token adoption, refresh, notification and deterministic shutdown.
  *
@@ -62,15 +47,13 @@ export function accessTokenClaims(token: string): AccessTokenClaims {
  * @internal
  */
 export class AuthSession {
-  readonly #options: SessionOptions;
+  readonly #options: Pick<SessionOptions, 'refresh' | 'onCredentialsChanged'>;
   readonly #abort = new AbortController();
   readonly #listeners = new Set<(credentials: BearerCredentials) => void>();
   readonly #failureListeners = new Set<(error: Error) => void>();
   #credentials: BearerCredentials;
-  #claims: AccessTokenClaims;
-  // Token `exp` minus the local expiry derived from `expiresIn`, in milliseconds.
-  // It absorbs the difference between the local and server clocks.
-  #clockOffset = 0;
+  #identity: IssuedIdentity;
+  #expiresAt: number;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #refreshing: Promise<BearerCredentials> | undefined;
   #binding: Promise<void> | undefined;
@@ -79,30 +62,31 @@ export class AuthSession {
   #closed = false;
 
   constructor(options: SessionOptions) {
-    this.#options = options;
-    this.#credentials = { ...options.credentials };
-    this.#claims = accessTokenClaims(options.credentials.accessToken);
-    if (options.expiresIn !== undefined)
-      this.#clockOffset = clockOffset(this.#claims, options.expiresIn);
+    this.#options = {
+      refresh: options.refresh,
+      onCredentialsChanged: options.onCredentialsChanged,
+    };
+    this.#credentials = {
+      accessToken: options.credentials.accessToken,
+      refreshToken: options.credentials.refreshToken,
+    };
+    this.#identity = options.identity;
+    this.#expiresAt = Date.now() + options.expiresIn * 1000;
   }
 
   get credentials(): BearerCredentials {
     return { ...this.#credentials };
   }
-  get claims(): AccessTokenClaims {
-    return { ...this.#claims };
+  get identity(): IssuedIdentity {
+    return { ...this.#identity };
   }
   /** The failure that ended the session, if renewal failed for good. */
   get failure(): Error | undefined {
     return this.#failure;
   }
-  /** Local time in milliseconds at which `accessToken` expires. */
-  expiresAt(accessToken: string): number {
-    const claims =
-      accessToken === this.#credentials.accessToken
-        ? this.#claims
-        : accessTokenClaims(accessToken);
-    return claims.exp * 1000 - this.#clockOffset;
+  /** Local expiry of the current bearer, calculated from the server's remaining lifetime. */
+  get expiresAt(): number {
+    return this.#expiresAt;
   }
   assertActive(): void {
     if (this.#closed)
@@ -111,8 +95,7 @@ export class AuthSession {
   }
   async ready(signal?: AbortSignal): Promise<BearerCredentials> {
     this.assertActive();
-    const remaining =
-      this.expiresAt(this.#credentials.accessToken) - Date.now();
+    const remaining = this.#expiresAt - Date.now();
     // A renewal in flight may be replacing a token the server already rejected.
     if (this.#refreshing === undefined && remaining > RENEWAL_LEAD_MS)
       return this.credentials;
@@ -126,7 +109,7 @@ export class AuthSession {
         signal?.aborted ||
         this.#closed ||
         this.#failure !== undefined ||
-        this.expiresAt(this.#credentials.accessToken) <= Date.now()
+        this.#expiresAt <= Date.now()
       )
         throw error;
       return this.credentials;
@@ -218,7 +201,7 @@ export class AuthSession {
       await binding;
     } catch (error) {
       // `ready()` waits for a renewal in flight. A bind that timed out
-      // started one, so the claims then name the wallet that the server
+      // started one, so the metadata then names the wallet that the server
       // reports when the bind throws.
       await this.ready().catch(() => undefined);
       throw error;
@@ -259,12 +242,11 @@ export class AuthSession {
       clearTimeout(timer);
     }
     this.assertActive();
-    const claims = issuedClaims(next.accessToken);
+    const identity = next.identity;
     if (
-      !isSameEvmAddress(claims.sub, this.#claims.sub) ||
-      claims.client_id !== this.#claims.client_id ||
-      claims.wallet === undefined ||
-      !isSameEvmAddress(claims.wallet, wallet)
+      !isSameEvmAddress(identity.signer, this.#identity.signer) ||
+      identity.wallet === undefined ||
+      !isSameEvmAddress(identity.wallet, wallet)
     )
       throw new UnexpectedResponseError(
         'The wallet binding returned a different session identity.',
@@ -274,7 +256,7 @@ export class AuthSession {
         accessToken: next.accessToken,
         refreshToken: this.#credentials.refreshToken,
       },
-      claims,
+      identity,
       next.expiresIn,
     );
   }
@@ -302,17 +284,17 @@ export class AuthSession {
     }
     this.assertActive();
     if (next === undefined) throw new TransportError('Session renewal failed.');
-    const claims = issuedClaims(next.accessToken);
+    const identity = next.identity;
     if (
       next.expiresIn * 1000 <= RENEWAL_LEAD_MS ||
-      !sameSessionOwner(this.#claims, claims)
+      !isSameEvmAddress(this.#identity.signer, identity.signer)
     )
       throw new UnexpectedResponseError(
         'Session renewal returned a different identity or an unusable expiry.',
       );
     this.#adopt(
       { accessToken: next.accessToken, refreshToken: next.refreshToken },
-      claims,
+      identity,
       next.expiresIn,
     );
     this.assertActive();
@@ -320,12 +302,12 @@ export class AuthSession {
   }
   #adopt(
     credentials: BearerCredentials,
-    claims: AccessTokenClaims,
+    identity: IssuedIdentity,
     expiresIn: number,
   ): void {
     this.#credentials = { ...credentials };
-    this.#claims = claims;
-    this.#clockOffset = clockOffset(claims, expiresIn);
+    this.#identity = identity;
+    this.#expiresAt = Date.now() + expiresIn * 1000;
     this.#retries = 0;
     this.#schedule();
     for (const listener of this.#listeners) listener(this.credentials);
@@ -368,20 +350,15 @@ export class AuthSession {
       },
       Math.min(
         2_147_483_647,
-        Math.max(
-          0,
-          this.expiresAt(this.#credentials.accessToken) -
-            Date.now() -
-            RENEWAL_LEAD_MS,
-        ),
+        Math.max(0, this.#expiresAt - Date.now() - RENEWAL_LEAD_MS),
       ),
     );
   }
   /** Revokes the refresh session without reopening or persisting a closing client. */
   async logout(revoke: (accessToken: string) => Promise<void>): Promise<void> {
     let credentials = this.credentials;
-    const identity = this.claims;
-    const expired = this.expiresAt(this.#credentials.accessToken) <= Date.now();
+    const identity = this.identity;
+    const expired = this.#expiresAt <= Date.now();
     // Stop ordinary renewal and abort its in-flight work before acquiring any
     // bearer needed solely for revocation. Cached renewal failures do not
     // prevent revocation with a still-valid access token.
@@ -391,7 +368,7 @@ export class AuthSession {
         credentials,
         new AbortController().signal,
       );
-      if (!sameSessionOwner(identity, issuedClaims(next.accessToken)))
+      if (!isSameEvmAddress(identity.signer, next.identity.signer))
         throw new UnexpectedResponseError(
           'Logout renewal returned a different session identity.',
         );
@@ -427,21 +404,6 @@ export class AuthSession {
   }
 }
 
-/** Server responses with unreadable tokens violate the identity contract. */
-function issuedClaims(accessToken: string): AccessTokenClaims {
-  try {
-    return accessTokenClaims(accessToken);
-  } catch {
-    throw new UnexpectedResponseError(
-      'The server issued an access token with invalid session metadata.',
-    );
-  }
-}
-
-function clockOffset(claims: AccessTokenClaims, expiresIn: number): number {
-  return claims.exp * 1000 - (Date.now() + expiresIn * 1000);
-}
-
 /** Failures that leave the refresh session usable once the cause clears. */
 function isTransient(error: unknown): boolean {
   return (
@@ -456,15 +418,6 @@ function retryAfterSeconds(error: unknown): number | undefined {
     error instanceof RequestRejectedError
     ? error.retryAfter
     : undefined;
-}
-
-/**
- * Checks that a renewed token belongs to the same signer and application.
- * Wallet claims are not compared: another client sharing this refresh session
- * can bind a wallet, and the server owns which wallet a session may use.
- */
-function sameSessionOwner(a: AccessTokenClaims, b: AccessTokenClaims): boolean {
-  return isSameEvmAddress(a.sub, b.sub) && a.client_id === b.client_id;
 }
 
 function wait(delay: number, signal: AbortSignal): Promise<void> {
