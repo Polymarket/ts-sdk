@@ -112,14 +112,16 @@ export class PolyboltConnection implements PriceSessionConnection {
 
   async authorize(): Promise<void> {
     const generation = this.#generation;
-    const { accessToken } = await this.#authentication.prepare();
+    const accessToken = await this.#authentication.prepare();
     if (generation !== this.#generation)
       throw new TransportError('Realtime authentication was cancelled.');
-    await this.#request(
-      this.#authMessage({ accessToken }),
-      PolyboltAckOp.Authed,
-      [],
-    );
+    // Without a token, the handshake carried the session.
+    if (accessToken !== undefined)
+      await this.#request(
+        this.#authMessage({ accessToken }),
+        PolyboltAckOp.Authed,
+        [],
+      );
     if (generation !== this.#generation)
       throw new TransportError('Realtime authentication was cancelled.');
     this.#authentication.accepted(accessToken);

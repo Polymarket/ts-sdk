@@ -1,4 +1,3 @@
-import type { BearerCredentials } from '@polymarket/bindings';
 import { setNonBlockingTimeout } from '@polymarket/types';
 import { RequestRejectedError, TransportError } from '../errors';
 import type { AuthSession } from '../session';
@@ -11,7 +10,11 @@ type SocketAuthenticationOptions = {
   expired: () => void;
 };
 
-/** Tracks the last acknowledged token independently of the HTTP session. @internal */
+/**
+ * Tracks the last acknowledged token independently of the HTTP session. A
+ * session without tokens authenticates the handshake with its cookie, so its
+ * sockets send no token and renewals leave them open. @internal
+ */
 export class SocketAuthentication {
   readonly #options: SocketAuthenticationOptions;
   #active = false;
@@ -29,13 +32,14 @@ export class SocketAuthentication {
   }
 
   /**
-   * Returns credentials for a new connection. A session that ended while the
-   * connection was down cannot be recovered by reconnecting, so its failure
-   * also runs `fail`.
+   * Returns the access token for a new connection, or `undefined` when the
+   * handshake carries the session. Either way, access is fresh when it
+   * resolves. A session that ended while the connection was down cannot be
+   * recovered by reconnecting, so its failure also runs `fail`.
    */
-  async prepare(): Promise<BearerCredentials> {
+  async prepare(): Promise<string | undefined> {
     try {
-      return await this.#options.session.ready();
+      return (await this.#options.session.ready())?.accessToken;
     } catch (error) {
       const failure = this.#options.session.failure;
       if (failure !== undefined) this.#options.fail(failure);
@@ -43,17 +47,19 @@ export class SocketAuthentication {
     }
   }
 
-  accepted(token: string): void {
+  /** Records an accepted connection; `token` is `undefined` when the handshake carried the session. */
+  accepted(token: string | undefined): void {
     this.#active = true;
-    if (this.#unlisten === undefined) {
-      this.#unlisten = this.#options.session.onChange(({ accessToken }) => {
-        this.#pending = accessToken;
-        void this.#renew();
-      });
-      this.#unfail = this.#options.session.onFailure((error) =>
-        this.#options.fail(error),
-      );
-    }
+    this.#unfail ??= this.#options.session.onFailure((error) =>
+      this.#options.fail(error),
+    );
+    if (token === undefined) return;
+    this.#unlisten ??= this.#options.session.onChange(() => {
+      const accessToken = this.#options.session.credentials?.accessToken;
+      if (accessToken === undefined) return;
+      this.#pending = accessToken;
+      void this.#renew();
+    });
     clearTimeout(this.#deadline);
     const delay = this.#options.session.expiresAt(token) + 30_000 - Date.now();
     this.#deadline = setNonBlockingTimeout(
@@ -61,8 +67,8 @@ export class SocketAuthentication {
       Math.min(2_147_483_647, Math.max(0, delay)),
     );
     // A refresh can complete while an initial/renewal acknowledgement is pending.
-    const current = this.#options.session.credentials.accessToken;
-    if (current !== token) {
+    const current = this.#options.session.credentials?.accessToken;
+    if (current !== undefined && current !== token) {
       this.#pending = current;
       void this.#renew();
     }

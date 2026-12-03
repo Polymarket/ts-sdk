@@ -4,7 +4,8 @@ import type { BearerCredentials } from '@polymarket/bindings';
 import { expectEvmAddress, expectEvmSignature } from '@polymarket/types';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AuthenticatedServiceClient } from './AuthenticatedServiceClient';
-import { login, migrateCredentials } from './actions';
+import { migrateCredentials } from './actions';
+import { login } from './actions/identity';
 import {
   BasePublicClient,
   BaseSecureClient,
@@ -108,7 +109,6 @@ describe('gateway public authentication boundary', () => {
     const pair = await login(createPublicClient({ environment, fetch }), {
       signer: walletSigner,
       wallet: address,
-      verificationToken: 'synthetic-verification',
     });
     expect(pair).toEqual({
       accessToken: loginTokens.accessToken,
@@ -120,7 +120,6 @@ describe('gateway public authentication boundary', () => {
     expect(await requests[0]?.json()).toEqual({
       signer: address,
       wallet: address,
-      verification_token: 'synthetic-verification',
     });
     expect(await requests[1]?.json()).toEqual({
       ownership: {
@@ -143,7 +142,6 @@ describe('gateway public authentication boundary', () => {
       expect(body).toEqual({
         signer: address,
         wallet: address,
-        verification_token: 'synthetic-verification',
         timestamp: '1792411200',
         clob_api_key: l2Credentials.key,
         clob_passphrase: l2Credentials.passphrase,
@@ -165,7 +163,6 @@ describe('gateway public authentication boundary', () => {
         signerAddress: address,
         wallet: address,
         credentials: l2Credentials,
-        verificationToken: 'synthetic-verification',
       }),
     ).resolves.toHaveProperty('refreshToken');
   });
@@ -441,7 +438,11 @@ describe('expired-token HTTP recovery', () => {
     const first = Promise.withResolvers<Response>();
     const started = Promise.withResolvers<void>();
     const refresh = vi.fn(async () => tokens(1));
-    const session = new AuthSession({ credentials: tokens(), refresh });
+    const session = new AuthSession({
+      credentials: tokens(),
+      expiresIn: 900,
+      refresh,
+    });
     const fetch = vi.fn<typeof globalThis.fetch>(async () => {
       if (fetch.mock.calls.length === 1) {
         started.resolve();
@@ -449,16 +450,17 @@ describe('expired-token HTTP recovery', () => {
       }
       return Response.json({ ok: true });
     });
-    let sentToken = session.credentials.accessToken;
+    let sentGeneration = session.generation;
     const pending = new AuthenticatedServiceClient({
       root,
       fetch,
       resolveHeaders: async (request) => {
-        sentToken = (await session.ready(request.signal)).accessToken;
-        return { Authorization: `Bearer ${sentToken}` };
+        const credentials = await session.ready(request.signal);
+        sentGeneration = session.generation;
+        return { Authorization: `Bearer ${credentials?.accessToken}` };
       },
       refreshToken: async (signal) => {
-        await session.recover(sentToken, signal);
+        await session.recover(sentGeneration, signal);
         return true;
       },
     }).post('/protected', { json: { one: 1 } });

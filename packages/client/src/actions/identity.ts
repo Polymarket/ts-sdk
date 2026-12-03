@@ -1,4 +1,6 @@
 import {
+  type AuthMetadata,
+  AuthMetadataSchema,
   type BearerCredentials,
   EvmAddressSchema,
   type OwnershipChallenge,
@@ -9,7 +11,7 @@ import {
 } from '@polymarket/bindings';
 import { z } from 'zod';
 import type { BasePublicClient } from '../clients';
-import { L2CredentialsSchema } from '../credentials';
+import { L2CredentialsSchema, RUNTIME_HELD_CREDENTIALS } from '../credentials';
 import {
   CancelledSigningError,
   makeErrorGuard,
@@ -27,7 +29,6 @@ import type { Signer } from '../types';
 
 export const AuthenticationInputSchema = z.object({
   wallet: EvmAddressSchema.optional(),
-  verificationToken: z.string().min(1).max(2048).optional(),
   nonce: z.number().int().min(0).max(4294967295).optional(),
 });
 
@@ -38,7 +39,6 @@ export type CreateOwnershipChallengeRequest = {
   wallet?: string;
   /** Selects which derived L2 credential set the login signature also covers. */
   nonce?: number;
-  verificationToken?: string;
 };
 const CreateOwnershipChallengeRequestSchema = AuthenticationInputSchema.extend({
   signerAddress: EvmAddressSchema,
@@ -85,7 +85,6 @@ export async function createOwnershipChallenge(
     signer: params.signerAddress,
     wallet: params.wallet,
     nonce: params.nonce,
-    verification_token: params.verificationToken,
   };
   if (client.apiKey?.createChallenge !== undefined)
     return client.apiKey.createChallenge(challengeRequest, {
@@ -97,12 +96,13 @@ export async function createOwnershipChallenge(
   });
 }
 
+/** @internal */
 export type LoginRequest = {
   signer: Signer;
   wallet?: string;
-  verificationToken?: string;
   nonce?: number;
 };
+/** @internal */
 export type LoginError =
   | CancelledSigningError
   | RateLimitError
@@ -112,6 +112,7 @@ export type LoginError =
   | TransportError
   | UnexpectedResponseError
   | UserInputError;
+/** @internal */
 export const LoginError = makeErrorGuard(
   CancelledSigningError,
   RateLimitError,
@@ -129,11 +130,19 @@ export const LoginError = makeErrorGuard(
  * credentials and a wallet to `createSecureClient` binds the wallet later
  * without signing again.
  * @throws {@link LoginError} Thrown on authentication failure.
+ * @internal
  */
 export async function login(
   client: BasePublicClient,
   request: LoginRequest,
 ): Promise<BearerCredentials> {
+  if (client.authMode === 'cookie') {
+    await client.auth.post('/v1/auth/login', {
+      json: await proveOwnership(client, request),
+      schema: AuthMetadataSchema,
+    });
+    return RUNTIME_HELD_CREDENTIALS;
+  }
   const { accessToken, refreshToken } = await issueLoginSession(
     client,
     request,
@@ -146,6 +155,17 @@ export async function issueLoginSession(
   client: BasePublicClient,
   request: LoginRequest,
 ): Promise<TokenResponse> {
+  return client.auth.post('/v1/auth/login', {
+    json: await proveOwnership(client, request),
+    schema: TokenResponseSchema,
+  });
+}
+
+/** Signs the ownership challenge for `request.signer` and returns the login body. */
+async function proveOwnership(
+  client: BasePublicClient,
+  request: LoginRequest,
+): Promise<{ ownership: { challenge_id: string; signature: string } }> {
   const params = parseUserInput(request, AuthenticationInputSchema);
   let address: string;
   try {
@@ -160,7 +180,6 @@ export async function issueLoginSession(
       signerAddress: signer,
       wallet: params.wallet,
       nonce: params.nonce,
-      verificationToken: params.verificationToken,
     });
   } catch (error) {
     // A wallet the signer cannot use, such as one that was never deployed,
@@ -192,10 +211,7 @@ export async function issueLoginSession(
       throw new CancelledSigningError('Ownership signing was cancelled.');
     throw new SigningError('Could not sign ownership challenge.');
   }
-  return client.auth.post('/v1/auth/login', {
-    json: { ownership: { challenge_id: challenge.challengeId, signature } },
-    schema: TokenResponseSchema,
-  });
+  return { ownership: { challenge_id: challenge.challengeId, signature } };
 }
 
 export type MigrateCredentialsRequest = {
@@ -203,7 +219,6 @@ export type MigrateCredentialsRequest = {
   /** Address of the signer that owns the saved credentials. */
   signerAddress: string;
   wallet?: string;
-  verificationToken?: string;
 };
 const MigrateCredentialsRequestSchema = AuthenticationInputSchema.omit({
   nonce: true,
@@ -237,6 +252,13 @@ export async function migrateCredentials(
   client: BasePublicClient,
   request: MigrateCredentialsRequest,
 ): Promise<BearerCredentials> {
+  if (client.authMode === 'cookie') {
+    await client.auth.post('/v1/auth/migrate', {
+      json: await migrationProof(request),
+      schema: AuthMetadataSchema,
+    });
+    return RUNTIME_HELD_CREDENTIALS;
+  }
   const { accessToken, refreshToken } = await issueMigratedSession(
     client,
     request,
@@ -249,6 +271,16 @@ export async function issueMigratedSession(
   client: BasePublicClient,
   request: MigrateCredentialsRequest,
 ): Promise<TokenResponse> {
+  return client.auth.post('/v1/auth/migrate', {
+    json: await migrationProof(request),
+    schema: TokenResponseSchema,
+  });
+}
+
+/** Proves ownership of saved L2 credentials and returns the migration body. */
+async function migrationProof(
+  request: MigrateCredentialsRequest,
+): Promise<Record<string, string | undefined>> {
   const params = parseUserInput(request, MigrateCredentialsRequestSchema);
   const timestamp = Math.floor(Date.now() / 1000);
   let signature: string;
@@ -263,16 +295,37 @@ export async function issueMigratedSession(
   } catch {
     throw new SigningError('Could not prove L2 credential ownership.');
   }
-  return client.auth.post('/v1/auth/migrate', {
-    json: {
-      signer: params.signerAddress,
-      timestamp: String(timestamp),
-      clob_api_key: params.credentials.key,
-      clob_passphrase: params.credentials.passphrase,
-      clob_signature: signature,
-      wallet: params.wallet,
-      verification_token: params.verificationToken,
-    },
-    schema: TokenResponseSchema,
-  });
+  return {
+    signer: params.signerAddress,
+    timestamp: String(timestamp),
+    clob_api_key: params.credentials.key,
+    clob_passphrase: params.credentials.passphrase,
+    clob_signature: signature,
+    wallet: params.wallet,
+  };
+}
+
+/**
+ * Reads the session that the runtime's cookies carry. Access that has
+ * expired is renewed once. A missing or ended session rejects.
+ * @internal
+ */
+export async function fetchCookieSession(
+  client: BasePublicClient,
+): Promise<AuthMetadata> {
+  try {
+    return await client.auth.get('/v1/auth/session', {
+      schema: AuthMetadataSchema,
+    });
+  } catch (error) {
+    if (
+      !(error instanceof RequestRejectedError) ||
+      error.status !== 401 ||
+      error.code !== 'expired_access_token'
+    )
+      throw error;
+    return client.auth.post('/v1/auth/refresh', {
+      schema: AuthMetadataSchema,
+    });
+  }
 }

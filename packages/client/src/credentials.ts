@@ -33,6 +33,13 @@ export const ClientCredentialsSchema = z.union([
   BearerCredentialsInputSchema,
 ]);
 
+/**
+ * What credential-returning calls return when the runtime holds the session
+ * tokens, such as browser cookies. It is `null`; the public types describe
+ * bearer sessions only. @internal
+ */
+export const RUNTIME_HELD_CREDENTIALS = null as unknown as BearerCredentials;
+
 /** Called after adoption of a refreshed token pair. Both tokens are secrets. */
 export type CredentialsChanged = (
   credentials: BearerCredentials,

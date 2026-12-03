@@ -1,8 +1,10 @@
 import type {
   AccessTokenResponse,
+  AuthMetadata,
   BearerCredentials,
   TokenResponse,
 } from '@polymarket/bindings';
+import { WalletType } from '@polymarket/bindings/gamma';
 import { expectEvmAddress } from '@polymarket/types';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -47,7 +49,7 @@ describe('shared session policy', () => {
     });
     session.start();
     await vi.advanceTimersByTimeAsync(870_000);
-    const http = session.recover(original.accessToken);
+    const http = session.recover(0);
     const socket = session.ready();
     const updated = tokens(1);
     deferred.resolve(issue(updated));
@@ -55,7 +57,7 @@ describe('shared session policy', () => {
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(session.credentials).toEqual(updated);
     expect(changed).toHaveBeenCalledExactlyOnceWith(updated);
-    await session.recover(original.accessToken);
+    await session.recover(0);
     expect(refresh).toHaveBeenCalledTimes(1);
     session.close();
     expect(vi.getTimerCount()).toBe(0);
@@ -116,6 +118,142 @@ describe('shared session policy', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('reports a run of transient renewal failures once, and again after a renewal succeeds', async () => {
+    vi.useFakeTimers();
+    const unavailable = new TransportError('unavailable');
+    const updated = tokens(1);
+    const refresh = vi
+      .fn<() => Promise<TokenResponse>>()
+      .mockRejectedValueOnce(unavailable)
+      .mockRejectedValueOnce(unavailable)
+      .mockRejectedValueOnce(unavailable)
+      .mockRejectedValueOnce(unavailable)
+      .mockRejectedValueOnce(unavailable)
+      .mockRejectedValueOnce(unavailable)
+      .mockResolvedValueOnce(issue(updated))
+      .mockRejectedValue(unavailable);
+    const failed = vi.fn();
+    const session = new AuthSession({
+      credentials: tokens(),
+      expiresIn: 900,
+      refresh,
+      onRefreshFailed: failed,
+    });
+    const first = session.refresh().catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(first).resolves.toBe(unavailable);
+    expect(failed).toHaveBeenCalledExactlyOnceWith(unavailable);
+    // The retry timer's renewal fails as well, within the same outage.
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(refresh).toHaveBeenCalledTimes(6);
+    expect(failed).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(refresh).toHaveBeenCalledTimes(7);
+    expect(session.credentials).toEqual(updated);
+    const later = session.refresh().catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(later).resolves.toBe(unavailable);
+    expect(failed).toHaveBeenCalledTimes(2);
+    session.close();
+  });
+
+  it('reports nothing when a renewal recovers within its own retries', async () => {
+    vi.useFakeTimers();
+    const updated = tokens(1);
+    const refresh = vi
+      .fn<() => Promise<TokenResponse>>()
+      .mockRejectedValueOnce(new TransportError('unavailable'))
+      .mockResolvedValueOnce(issue(updated));
+    const failed = vi.fn();
+    const session = new AuthSession({
+      credentials: tokens(),
+      expiresIn: 900,
+      refresh,
+      onRefreshFailed: failed,
+    });
+    const renewal = session.refresh();
+    await vi.advanceTimersByTimeAsync(250);
+    await expect(renewal).resolves.toEqual(updated);
+    expect(failed).not.toHaveBeenCalled();
+    session.close();
+  });
+
+  it('reports a refused renewal once, even when the callback throws', async () => {
+    const rejection = new RequestRejectedError('Rejected', {
+      status: 401,
+      code: 'invalid_refresh_token',
+    });
+    const failed = vi.fn(() => {
+      throw new Error('callback failed');
+    });
+    const session = new AuthSession({
+      credentials: tokens(),
+      expiresIn: 900,
+      refresh: async () => {
+        throw rejection;
+      },
+      onRefreshFailed: failed,
+    });
+    await expect(session.refresh()).rejects.toBe(rejection);
+    await expect(session.ready()).rejects.toBe(rejection);
+    expect(failed).toHaveBeenCalledExactlyOnceWith(rejection);
+    session.close();
+  });
+
+  it('takes the account from the renewal identity rather than from the token', async () => {
+    const identity = {
+      signer: expectEvmAddress(sub),
+      wallet,
+      walletType: WalletType.DEPOSIT_WALLET,
+      clobApiKey: 'synthetic-key',
+    };
+    const session = new AuthSession({
+      credentials: tokens(),
+      expiresIn: 900,
+      refresh: async () => ({ ...issue(tokens(1)), identity }),
+    });
+    expect(session.identity.wallet).toBeUndefined();
+    await session.refresh();
+    expect(session.identity).toEqual(identity);
+    session.close();
+  });
+
+  it('renews a session whose tokens the runtime holds without exposing or persisting tokens', async () => {
+    vi.useFakeTimers();
+    const identity = { signer: expectEvmAddress(sub), wallet };
+    const refresh = vi.fn(
+      async (): Promise<AuthMetadata> => ({
+        identity: { ...identity, clobApiKey: 'synthetic-key' },
+        expiresIn: 900,
+      }),
+    );
+    const changed = vi.fn();
+    const adopted = vi.fn();
+    const session = new AuthSession({
+      identity,
+      expiresIn: 60,
+      refresh,
+      onCredentialsChanged: changed,
+    });
+    session.onChange(adopted);
+    session.start();
+    await expect(session.ready()).resolves.toBeUndefined();
+    expect(refresh).not.toHaveBeenCalled();
+    const generation = session.generation;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(refresh).toHaveBeenCalledExactlyOnceWith(
+      undefined,
+      expect.any(AbortSignal),
+    );
+    expect(session.credentials).toBeUndefined();
+    expect(session.identity.clobApiKey).toBe('synthetic-key');
+    expect(session.generation).toBe(generation + 1);
+    expect(session.expiresAt()).toBe(Date.now() + 900_000);
+    expect(adopted).toHaveBeenCalledOnce();
+    expect(changed).not.toHaveBeenCalled();
+    session.close();
+  });
+
   it('ends the session on a definite rejection and still revokes a valid bearer', async () => {
     vi.useFakeTimers();
     const original = tokens();
@@ -127,7 +265,11 @@ describe('shared session policy', () => {
       throw rejection;
     });
     const failed = vi.fn();
-    const session = new AuthSession({ credentials: original, refresh });
+    const session = new AuthSession({
+      credentials: original,
+      expiresIn: 900,
+      refresh,
+    });
     session.onFailure(failed);
     await expect(session.refresh()).rejects.toBe(rejection);
     expect(refresh).toHaveBeenCalledTimes(1);
@@ -135,7 +277,7 @@ describe('shared session policy', () => {
     await expect(session.ready()).rejects.toBe(rejection);
     const revoke = vi.fn(async () => undefined);
     await session.logout(revoke);
-    expect(revoke).toHaveBeenCalledExactlyOnceWith(original.accessToken);
+    expect(revoke).toHaveBeenCalledExactlyOnceWith(original);
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -164,7 +306,6 @@ describe('shared session policy', () => {
 
   it.each([
     'identity',
-    'attribution',
     'expiry',
   ])('ends the session when renewal returns a changed %s', async (kind) => {
     const original = tokens();
@@ -173,13 +314,9 @@ describe('shared session policy', () => {
       kind === 'expiry'
         ? issue(tokens(1), 10)
         : issue(
-            tokens(
-              1,
-              900,
-              kind === 'attribution'
-                ? { client_id: 'other-client' }
-                : { sub: '0x0000000000000000000000000000000000000003' },
-            ),
+            tokens(1, 900, {
+              sub: '0x0000000000000000000000000000000000000003',
+            }),
           );
     const session = new AuthSession({
       credentials: original,
@@ -201,6 +338,7 @@ describe('shared session policy', () => {
     const changed = vi.fn();
     const session = new AuthSession({
       credentials: original,
+      expiresIn: 900,
       refresh: vi.fn(),
       onCredentialsChanged: changed,
     });
@@ -210,7 +348,7 @@ describe('shared session policy', () => {
     }));
     await session.bindWallet(wallet, upgrade);
     expect(upgrade).toHaveBeenCalledExactlyOnceWith(
-      original.accessToken,
+      original,
       expect.any(AbortSignal),
     );
     const bound = {
@@ -248,7 +386,7 @@ describe('shared session policy', () => {
     });
     await session.bindWallet(wallet, upgrade);
     expect(upgrade).toHaveBeenCalledExactlyOnceWith(
-      renewed.accessToken,
+      renewed,
       expect.any(AbortSignal),
     );
     expect(session.credentials).toEqual({
@@ -269,17 +407,18 @@ describe('shared session policy', () => {
     const dispatched = Promise.withResolvers<void>();
     const answer = Promise.withResolvers<AccessTokenResponse>();
     const refresh = vi.fn(async () => issue(renewed));
-    const session = new AuthSession({ credentials: original, refresh });
+    const session = new AuthSession({
+      credentials: original,
+      expiresIn: 900,
+      refresh,
+    });
     const binding = session.bindWallet(wallet, () => {
       dispatched.resolve();
       return answer.promise;
     });
     await dispatched.promise;
     // Two callers ask for a renewal while the bind request is pending.
-    const renewals = Promise.all([
-      session.refresh(),
-      session.recover(original.accessToken),
-    ]);
+    const renewals = Promise.all([session.refresh(), session.recover(0)]);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(refresh).not.toHaveBeenCalled();
     answer.resolve({ accessToken: bound.accessToken, expiresIn: 900 });
@@ -290,7 +429,7 @@ describe('shared session policy', () => {
       expect.any(AbortSignal),
     );
     expect(session.credentials).toEqual(renewed);
-    expect(session.claims.wallet).toBe(wallet);
+    expect(session.identity.wallet).toBe(wallet);
     session.close();
   });
 
@@ -300,9 +439,13 @@ describe('shared session policy', () => {
     const renewed = tokens(1, 900, { wallet, signature_type: 3 });
     const renewal = Promise.withResolvers<TokenResponse>();
     const refresh = vi.fn(() => renewal.promise);
-    const session = new AuthSession({ credentials: original, refresh });
+    const session = new AuthSession({
+      credentials: original,
+      expiresIn: 900,
+      refresh,
+    });
     let bindSignal: AbortSignal | undefined;
-    const binding = session.bindWallet(wallet, (_accessToken, signal) => {
+    const binding = session.bindWallet(wallet, (_credentials, signal) => {
       bindSignal = signal;
       // The answer never completes, and the callback ignores the signal.
       return new Promise<never>(() => undefined);
@@ -324,7 +467,7 @@ describe('shared session policy', () => {
     await expect(binding).rejects.toBeInstanceOf(TransportError);
     // The renewal names the wallet that the server bound.
     expect(session.credentials).toEqual(renewed);
-    expect(session.claims.wallet).toBe(wallet);
+    expect(session.identity.wallet).toBe(wallet);
     session.close();
   });
 
@@ -342,19 +485,19 @@ describe('shared session policy', () => {
     session.onChange(changed);
 
     await expect(session.refresh()).resolves.toEqual(boundElsewhere);
-    expect(session.claims.wallet).toBe(wallet);
-    expect(changed).toHaveBeenCalledExactlyOnceWith(boundElsewhere);
+    expect(session.identity.wallet).toBe(wallet);
+    expect(changed).toHaveBeenCalledOnce();
     expect(() => session.assertActive()).not.toThrow();
     session.close();
   });
 
-  it.each([
-    ['signer', { sub: '0x0000000000000000000000000000000000000003' }],
-    ['application', { client_id: 'other-client' }],
-  ])('ends the session when a renewal belongs to a different %s', async (_owner, claims) => {
+  it('ends the session when a renewal belongs to a different signer', async () => {
     const session = new AuthSession({
       credentials: tokens(),
-      refresh: async () => issue(tokens(1, 900, claims)),
+      refresh: async () =>
+        issue(
+          tokens(1, 900, { sub: '0x0000000000000000000000000000000000000003' }),
+        ),
     });
 
     await expect(session.refresh()).rejects.toBeInstanceOf(
@@ -394,7 +537,7 @@ describe('shared session policy', () => {
       refresh: () => pending.promise,
     });
     const abort = new AbortController();
-    const cancelled = session.recover(original.accessToken, abort.signal);
+    const cancelled = session.recover(0, abort.signal);
     const other = session.refresh();
     abort.abort();
     await expect(cancelled).rejects.toMatchObject({
@@ -417,7 +560,11 @@ it.each([
   attempts,
 }) => {
   const refresh = vi.fn(async () => issue(tokens(1)));
-  const session = new AuthSession({ credentials: tokens(), refresh });
+  const session = new AuthSession({
+    credentials: tokens(),
+    expiresIn: 900,
+    refresh,
+  });
   const revoke = vi.fn(async () => {
     throw new RequestRejectedError('Rejected', { status, code });
   });
@@ -437,6 +584,7 @@ it('does not adopt an ordinary refresh that completes while revocation is pendin
   const started = Promise.withResolvers<void>();
   const session = new AuthSession({
     credentials: original,
+    expiresIn: 900,
     onCredentialsChanged: changed,
     refresh: async (_credentials, signal) => {
       refreshSignal = signal;
@@ -470,10 +618,10 @@ it('waits for an explicit refresh even while the current bearer is fresh', async
   const operation = session.refresh();
   expect(session.refresh()).toBe(operation);
   await started.promise;
-  const ready = vi.fn((pair: BearerCredentials) => pair);
+  const ready = vi.fn((pair: BearerCredentials | undefined) => pair);
   const recovered = vi.fn();
   const consumer = session.ready().then(ready);
-  const late401 = session.recover('already-superseded-token').then(recovered);
+  const late401 = session.recover(-1).then(recovered);
   await Promise.resolve();
   expect(ready).not.toHaveBeenCalled();
   expect(recovered).not.toHaveBeenCalled();
@@ -489,7 +637,7 @@ it('waits for an explicit refresh even while the current bearer is fresh', async
 });
 
 it('installs the lock before a refresh callback can synchronously reenter', async () => {
-  let reentrant: Promise<BearerCredentials> | undefined;
+  let reentrant: Promise<BearerCredentials | undefined> | undefined;
   const updated = tokens(1);
   const refresh = vi.fn(async () => {
     reentrant = session.refresh();
@@ -536,7 +684,7 @@ it('renews an expired bearer once for revocation after a rate-limited renewal', 
   const revoke = vi.fn(async () => undefined);
   await session.logout(revoke);
   expect(refresh).toHaveBeenCalledTimes(2);
-  expect(revoke).toHaveBeenCalledExactlyOnceWith(renewed.accessToken);
+  expect(revoke).toHaveBeenCalledExactlyOnceWith(renewed);
   expect(changed).not.toHaveBeenCalled();
   expect(vi.getTimerCount()).toBe(0);
 });

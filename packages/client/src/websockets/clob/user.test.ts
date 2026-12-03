@@ -24,7 +24,7 @@ const MARKET_B = `0x${'bb'.repeat(32)}`;
 const clobUser = ws.link(production.clob.user.ws);
 const server = setupServer();
 const session = testSession();
-const auth = { accessToken: session.credentials.accessToken };
+const auth = { accessToken: session.credentials?.accessToken };
 const manager = new ClobUserWebSocketManager({
   session,
   url: production.clob.user.ws,

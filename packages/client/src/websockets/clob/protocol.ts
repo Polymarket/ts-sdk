@@ -153,16 +153,17 @@ function buildMarketUnsubscribeUpdate(assetsIds: readonly string[]): unknown {
 
 export function buildUserSubscribeMessage(
   subscription: UserServerSubscription,
-  accessToken: string,
+  accessToken: string | undefined,
 ): unknown {
   const message: {
-    auth: { accessToken: string };
+    auth?: { accessToken: string };
     markets?: string[];
     type: 'user';
   } = {
-    auth: { accessToken },
     type: 'user',
   };
+  // Without a token, the handshake carries the session.
+  if (accessToken !== undefined) message.auth = { accessToken };
   if (!subscription.includeAllMarkets) {
     message.markets = subscription.markets;
   }

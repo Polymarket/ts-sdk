@@ -1,4 +1,9 @@
-import type { BearerCredentials, TokenResponse } from '@polymarket/bindings';
+import type {
+  AuthMetadata,
+  BearerCredentials,
+  TokenResponse,
+} from '@polymarket/bindings';
+import { expectEvmAddress } from '@polymarket/types';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RequestRejectedError } from '../errors';
 import { AuthSession } from '../session';
@@ -71,7 +76,7 @@ describe('acknowledged socket lifecycle', () => {
     first.reject(new RequestRejectedError('invalid renewal', { status: 401 }));
     await vi.advanceTimersByTimeAsync(0);
     expect(authenticate).toHaveBeenLastCalledWith(
-      session.credentials.accessToken,
+      session.credentials?.accessToken,
     );
     expect(authenticate).toHaveBeenCalledTimes(2);
     socket.stop();
@@ -143,11 +148,53 @@ describe('acknowledged socket lifecycle', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('sends no token for a session whose tokens the runtime holds and keeps the socket through renewals', async () => {
+    vi.useFakeTimers();
+    const identity = {
+      signer: expectEvmAddress('0x0000000000000000000000000000000000000001'),
+    };
+    const refresh = vi.fn(
+      async (): Promise<AuthMetadata> => ({ identity, expiresIn: 900 }),
+    );
+    const session = new AuthSession({ identity, expiresIn: 1, refresh });
+    const authenticate = vi.fn(async () => undefined);
+    const expired = vi.fn();
+    const fail = vi.fn();
+    const socket = new SocketAuthentication({
+      session,
+      authenticate,
+      expired,
+      fail,
+    });
+    // Access close to expiry is renewed before the handshake.
+    await expect(socket.prepare()).resolves.toBeUndefined();
+    expect(refresh).toHaveBeenCalledOnce();
+    socket.accepted(undefined);
+    await session.refresh();
+    await vi.advanceTimersByTimeAsync(1_000_000);
+    expect(authenticate).not.toHaveBeenCalled();
+    expect(expired).not.toHaveBeenCalled();
+    expect(fail).not.toHaveBeenCalled();
+    const rejection = new RequestRejectedError('Rejected', {
+      status: 401,
+      code: 'invalid_refresh_token',
+    });
+    refresh.mockRejectedValueOnce(rejection);
+    await session.refresh().catch(() => undefined);
+    expect(fail).toHaveBeenCalledExactlyOnceWith(rejection);
+    socket.stop();
+    session.close();
+  });
+
   it('reconnect preparation joins the same proactive refresh as HTTP', async () => {
     const original = pair(0, 1);
     const deferred = Promise.withResolvers<TokenResponse>();
     const refresh = vi.fn(() => deferred.promise);
-    const session = new AuthSession({ credentials: original, refresh });
+    const session = new AuthSession({
+      credentials: original,
+      expiresIn: 1,
+      refresh,
+    });
     const socket = new SocketAuthentication({
       session,
       authenticate: async () => undefined,
@@ -158,7 +205,7 @@ describe('acknowledged socket lifecycle', () => {
     const http = session.ready();
     const updated = pair(1);
     deferred.resolve({ ...updated, expiresIn: 900 });
-    await expect(connecting).resolves.toEqual(updated);
+    await expect(connecting).resolves.toEqual(updated.accessToken);
     await expect(http).resolves.toEqual(updated);
     expect(refresh).toHaveBeenCalledTimes(1);
     socket.stop();

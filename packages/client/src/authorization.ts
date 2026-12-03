@@ -249,7 +249,6 @@ class RemotePlatformAuthorization implements ApiKeyAuthorization {
               signerAddress: request.signer,
               wallet: request.wallet,
               nonce: request.nonce,
-              verificationToken: request.verification_token,
             }),
           }),
           signal,
