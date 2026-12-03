@@ -1450,7 +1450,6 @@ export async function createSecureClient(
   }
   let secureClient: SecureClient<PublicActions, SecureActions> | undefined;
   let publishCredentialChanges = restored;
-  let publishRefreshFailures = false;
   const { onCredentialsChanged, onRefreshFailed } = params;
   let pendingCredentials: BearerCredentials | undefined;
   const notifyCredentialsChanged: CredentialsChanged = (next) => {
@@ -1459,10 +1458,6 @@ export async function createSecureClient(
       return;
     }
     return onCredentialsChanged?.(next);
-  };
-  // Creation reports its own failures by rejecting.
-  const notifyRefreshFailed: RefreshFailed = (error) => {
-    if (publishRefreshFailures) return onRefreshFailed?.(error);
   };
   // Another client can bind or rebind a restored session while this call
   // sets it up. The session must still name the requested wallet when setup
@@ -1498,7 +1493,7 @@ export async function createSecureClient(
       options.signer,
       {
         onCredentialsChanged: notifyCredentialsChanged,
-        onRefreshFailed: notifyRefreshFailed,
+        onRefreshFailed,
       },
     );
     // Saved tokens have no known lifetime, so they renew first.
@@ -1535,7 +1530,6 @@ export async function createSecureClient(
     const initialRotation = pendingCredentials;
     pendingCredentials = undefined;
     publishCredentialChanges = true;
-    publishRefreshFailures = true;
     if (initialRotation !== undefined) {
       // Match session notifications: persistence failures must not reject a usable client.
       try {

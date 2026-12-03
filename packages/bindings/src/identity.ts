@@ -27,8 +27,7 @@ export const AuthIdentitySchema = z
   );
 
 /**
- * The account and access lifetime of a session whose tokens the server does
- * not return. `expiresIn` is the access lifetime in seconds.
+ * A session's account and access lifetime in seconds.
  */
 export const AuthMetadataSchema = z.object({
   identity: AuthIdentitySchema,
