@@ -86,6 +86,12 @@ it('accepts plain bearer or L2 input and exposes bearer credentials', () => {
   expectTypeOf(secureClient.credentials).not.toHaveProperty('type');
 });
 
+it('types login on cookie-mode public clients as holding no credentials', () => {
+  const cookieClient = createPublicClient({ authMode: 'cookie' });
+  expectTypeOf(cookieClient.login({ signer })).toEqualTypeOf<Promise<null>>();
+  expectTypeOf(createPublicClient()).toEqualTypeOf<PublicClient>();
+});
+
 describe('predictions service types', () => {
   it('exposes the same precise Promise service on public and secure clients', () => {
     const schema = z.object({ count: z.string().transform(Number) });

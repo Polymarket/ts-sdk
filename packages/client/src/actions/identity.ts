@@ -96,13 +96,11 @@ export async function createOwnershipChallenge(
   });
 }
 
-/** @internal */
 export type LoginRequest = {
   signer: Signer;
   wallet?: string;
   nonce?: number;
 };
-/** @internal */
 export type LoginError =
   | CancelledSigningError
   | RateLimitError
@@ -112,7 +110,6 @@ export type LoginError =
   | TransportError
   | UnexpectedResponseError
   | UserInputError;
-/** @internal */
 export const LoginError = makeErrorGuard(
   CancelledSigningError,
   RateLimitError,

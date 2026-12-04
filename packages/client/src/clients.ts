@@ -95,7 +95,7 @@ import {
 
 /**
  * How a client holds its session: bearer tokens that the SDK sends, or
- * cookies that the runtime sends. @internal
+ * cookies that the runtime sends.
  */
 export type AuthMode = 'bearer' | 'cookie';
 
@@ -380,6 +380,7 @@ function createPredictionsService(
 class BasePublicClient<
   TPublicActions extends ClientActions = ClientActions,
   TSecureActions extends ClientActions = TPublicActions,
+  TMode extends AuthMode = 'bearer',
 > extends AbstractClient<PublicContext> {
   constructor(config: PublicClientConfig) {
     super({
@@ -442,7 +443,11 @@ class BasePublicClient<
    * }
    * ```
    */
-  isPublicClient(): this is BasePublicClient<TPublicActions, TSecureActions> {
+  isPublicClient(): this is BasePublicClient<
+    TPublicActions,
+    TSecureActions,
+    TMode
+  > {
     return true;
   }
 
@@ -473,13 +478,15 @@ class BasePublicClient<
     decorator: TDecorator,
   ): PublicClient<
     Prettify<TPublicActions & DecoratorPublicActions<TDecorator>>,
-    Prettify<TSecureActions & DecoratorSecureActions<TDecorator>>
+    Prettify<TSecureActions & DecoratorSecureActions<TDecorator>>,
+    TMode
   > {
     this.rememberDecorator(decorator);
     Object.assign(this, decorator(this));
     return this as unknown as PublicClient<
       Prettify<TPublicActions & DecoratorPublicActions<TDecorator>>,
-      Prettify<TSecureActions & DecoratorSecureActions<TDecorator>>
+      Prettify<TSecureActions & DecoratorSecureActions<TDecorator>>,
+      TMode
     >;
   }
 
@@ -1113,7 +1120,19 @@ type SecureClientConfig = PublicClientConfig &
 export type PublicClient<
   TPublicActions extends ClientActions = PublicActions,
   TSecureActions extends ClientActions = SecureActions,
-> = BasePublicClient<TPublicActions, TSecureActions> & TPublicActions;
+  TMode extends AuthMode = 'bearer',
+> = (TMode extends 'cookie'
+  ? {
+      /**
+       * Opens a session by signing a server-issued ownership challenge.
+       * Resolves to `null`, because the runtime holds the session.
+       * @throws {@link LoginError} Thrown on authentication failure.
+       */
+      login(request: LoginRequest): Promise<null>;
+    }
+  : unknown) &
+  BasePublicClient<TPublicActions, TSecureActions, TMode> &
+  TPublicActions;
 
 export type SecureClient<
   TPublicActions extends ClientActions = PublicActions,
@@ -1151,12 +1170,13 @@ export type RefreshFailed = (
   error: RefreshCredentialsError,
 ) => void | Promise<void>;
 
-export type PublicClientOptions = {
+export type PublicClientOptions<TMode extends AuthMode = AuthMode> = {
   /**
-   * Selects how the client holds its session. Defaults to `'bearer'`.
-   * @internal
+   * Selects how the client holds its session.
+   *
+   * @defaultValue `'bearer'`
    */
-  authMode?: AuthMode;
+  authMode?: TMode;
   /**
    * Fetch-compatible implementation for SDK-owned HTTP requests. Defaults to native fetch.
    *
@@ -1276,11 +1296,11 @@ export type SecureClientOptions = PublicClientOptions & {
  * const client = createPublicClient();
  * ```
  */
-export function createPublicClient(
-  options: PublicClientOptions = {},
-): PublicClient<PublicActions, SecureActions> {
+export function createPublicClient<TMode extends AuthMode = 'bearer'>(
+  options: PublicClientOptions<TMode> = {},
+): PublicClient<PublicActions, SecureActions, TMode> {
   const { authMode } = parseUserInput(options, PublicClientInputSchema);
-  return new BasePublicClient({
+  return new BasePublicClient<ClientActions, ClientActions, TMode>({
     authMode: authMode ?? 'bearer',
     environment: options.environment ?? production,
     apiKey: options.apiKey,

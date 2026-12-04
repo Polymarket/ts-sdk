@@ -108,10 +108,12 @@ export {
 } from '@polymarket/bindings/gamma';
 export type {
   CreateOwnershipChallengeRequest,
+  LoginRequest,
   MigrateCredentialsRequest,
 } from './actions/identity';
 export {
   CreateOwnershipChallengeError,
+  LoginError,
   MigrateCredentialsError,
 } from './actions/identity';
 export type { CredentialsChanged } from './credentials';
