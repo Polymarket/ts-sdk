@@ -8,9 +8,7 @@ on:
       - next/unified-api-release
 
 permissions:
-  contents: write
-  id-token: write
-  pull-requests: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -36,9 +34,12 @@ jobs:
   changesets:
     name: Changesets
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
     outputs:
       has_changesets: ${{ steps.release.outputs.hasChangesets }}
-      published: ${{ steps.release.outputs.published }}
+      needs_publish: ${{ steps.versions.outputs.needs_publish }}
     needs:
       - verify
       - test
@@ -57,19 +58,62 @@ jobs:
         uses: changesets/action@a45c4d594aa4e2c509dc14a9f2b3b67ba3780d0d # v1
         with:
           version: pnpm version:bump
-          publish: pnpm release
           title: '[Release] Candidate'
           commit: 'chore: bumps package versions'
           createGithubReleases: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      # Changesets normally skips versions already on npm. Check before
+      # starting the protected job so those pushes don't request approval.
+      - name: Check for unpublished versions
+        id: versions
+        if: ${{ steps.release.outputs.hasChangesets == 'false' }}
+        run: |
+          node --input-type=module <<'JS'
+          import { appendFile, readFile } from 'node:fs/promises'
+
+          const packageDirs = ['client', 'bindings', 'types']
+          const unpublished = await Promise.all(packageDirs.map(async (dir) => {
+            const { name, version } = JSON.parse(await readFile(`packages/${dir}/package.json`, 'utf8'))
+            const url = `https://registry.npmjs.org/${encodeURIComponent(name)}/${encodeURIComponent(version)}`
+            const response = await fetch(url, { signal: AbortSignal.timeout(15_000) })
+            if (response.status === 404) return true
+            if (!response.ok) throw new Error(`Checking ${name}@${version} returned HTTP ${response.status}`)
+            return false
+          }))
+          await appendFile(process.env.GITHUB_OUTPUT, `needs_publish=${unpublished.some(Boolean)}\n`)
+          JS
+
+  publish-release:
+    name: Publish Release
+    runs-on: ubuntu-latest
+    needs: changesets
+    if: ${{ needs.changesets.outputs.needs_publish == 'true' }}
+    environment: npm-publish
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Set Up Repository
+        uses: ./.github/actions/setup
+
+      - name: Publish Release Packages
+        run: pnpm release
+
   canary:
     name: Publish Canary
     runs-on: ubuntu-latest
-    needs:
-      - changesets
-    if: "${{ github.ref == 'refs/heads/main' && needs.changesets.outputs.has_changesets == 'true' && needs.changesets.outputs.published != 'true' }}"
+    needs: changesets
+    if: ${{ github.ref == 'refs/heads/main' && needs.changesets.outputs.has_changesets == 'true' }}
+    environment: npm-publish
+    permissions:
+      contents: read
+      id-token: write
 
     steps:
       - name: Checkout Repository
