@@ -3,6 +3,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import {
   createPublicClient,
   createSecureClient,
+  RefreshCredentialsError,
+  RequestRejectedError,
   remotePlatformApiKey,
   UserInputError,
   WalletType,
@@ -917,6 +919,66 @@ describe('clients', () => {
         name: 'RequestRejectedError',
         code: 'wallet_not_authorized',
       });
+    });
+  });
+
+  describe('session renewal', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('reports a renewal refused after another client ends the shared session once', async ({
+      environment,
+      publicClient,
+      randomEoaSigner,
+    }) => {
+      const failures: unknown[] = [];
+      const secureClient = await createSecureClient({
+        credentials: await publicClient.login({ signer: randomEoaSigner }),
+        environment,
+        signer: randomEoaSigner,
+        walletSetup: false,
+        onRefreshFailed: (error) => {
+          failures.push(error);
+        },
+      });
+      try {
+        const other = await createSecureClient({
+          credentials: secureClient.credentials,
+          environment,
+          signer: randomEoaSigner,
+          walletSetup: false,
+        });
+        await other.endAuthentication();
+
+        await expect(secureClient.refreshCredentials()).rejects.toBeInstanceOf(
+          RequestRejectedError,
+        );
+        await expect(secureClient.refreshCredentials()).rejects.toBeInstanceOf(
+          RequestRejectedError,
+        );
+        expect(failures).toHaveLength(1);
+        expect(RefreshCredentialsError.isError(failures[0])).toBe(true);
+      } finally {
+        await secureClient.endAuthentication().catch(() => undefined);
+      }
+    });
+
+    it('sends the runtime cookies, and no bearer, with requests of a cookie session', async ({
+      environment,
+    }) => {
+      const fetchSpy = vi.spyOn(globalThis, 'fetch');
+      const client = createPublicClient({ authMode: 'cookie', environment });
+
+      await client.listEvents({ pageSize: 1 }).firstPage();
+
+      expect(fetchSpy).toHaveBeenCalled();
+      for (const [input, init] of fetchSpy.mock.calls) {
+        expect(init?.credentials).toBe('include');
+        expect(new Request(input, init).headers.has('authorization')).toBe(
+          false,
+        );
+      }
     });
   });
 

@@ -1,7 +1,4 @@
-import {
-  type BearerCredentials,
-  SocketAuthResponseSchema,
-} from '@polymarket/bindings';
+import { SocketAuthResponseSchema } from '@polymarket/bindings';
 import {
   type UserEvent,
   UserEventSchema,
@@ -94,7 +91,7 @@ export class ClobUserWebSocketManager
     subscription: UserSubscription,
   ): Promise<SubscriptionHandle<UserEvent>> {
     if (!this.#subscriptions.hasActiveSubscriptions())
-      this.#wallet = this.#session.claims.wallet;
+      this.#wallet = this.#session.identity.wallet;
     const { change, entry } = this.#subscriptions.add(subscription, {
       matches: userMatcherFor(subscription),
     });
@@ -112,7 +109,7 @@ export class ClobUserWebSocketManager
    */
   #followWallet(): void {
     if (!this.#subscriptions.hasActiveSubscriptions()) return;
-    const { wallet } = this.#session.claims;
+    const { wallet } = this.#session.identity;
     if (this.#wallet === undefined) {
       this.#wallet = wallet;
       return;
@@ -208,10 +205,10 @@ export class ClobUserWebSocketManager
     });
   }
 
-  #onConnectionOpen(credentials: BearerCredentials): void {
+  #onConnectionOpen(accessToken: string | undefined): void {
     this.#reconnectScheduler.resetBackoff();
-    this.#sendInitialSubscription(credentials.accessToken);
-    this.#authentication.accepted(credentials.accessToken);
+    this.#sendInitialSubscription(accessToken);
+    this.#authentication.accepted(accessToken);
   }
 
   #onConnectionMessage(message: unknown): void {
@@ -248,7 +245,7 @@ export class ClobUserWebSocketManager
     // Keep iterators alive here so the close path can reconnect active handles.
   }
 
-  #sendInitialSubscription(accessToken: string): void {
+  #sendInitialSubscription(accessToken: string | undefined): void {
     this.#connection.send(
       buildUserSubscribeMessage(this.#subscriptions.serverState(), accessToken),
     );

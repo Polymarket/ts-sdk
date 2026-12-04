@@ -61,28 +61,25 @@ If login or migration succeeds but a later setup step fails, client creation log
 
 ## Signing in and restoring sessions
 
-A new login signs the server's ownership challenge. The SDK checks that the challenge is the expected `ClobAuth` attestation for the signer and the configured chain before asking the wallet to sign, and rejects any other payload with `UnexpectedResponseError`. `publicClient.login({ signer, wallet })` returns a bearer pair without creating a secure client.
+A new login signs the server's ownership challenge. The SDK checks that the challenge is the expected `ClobAuth` attestation for the signer and the configured chain before asking the wallet to sign, and rejects any other payload with `UnexpectedResponseError`.
 
 Without `wallet`, `createSecureClient` uses the signer's Deposit Wallet. It first checks the earlier Deposit Wallet address, otherwise derives the current one, and deploys it if needed. Passing the signer address selects an EOA. Existing Proxy and Safe wallets stay bound to their account.
 
 Restoring saved bearer credentials does not hand the existing session to the factory. If restoration or wallet setup fails, the client closes its local resources without logging out. Renewals that succeed during a failed restoration still reach the persistence callback, so the latest pair can be saved.
 
-Saved credentials bound to a wallet keep that wallet. Passing a different `wallet` rejects with `UserInputError`. Saved credentials without a wallet, such as the pair from `publicClient.login({ signer })`, are bound to the requested wallet (or the default Deposit Wallet) through `/v1/auth/bind` before the client is returned. Binding needs no new signature and keeps the refresh token, and the new access token reaches `onCredentialsChanged`. A secure client always has an account wallet.
+Saved credentials bound to a wallet keep that wallet. Passing a different `wallet` rejects with `UserInputError`. Saved credentials without a wallet, such as a pair saved from a client created with `walletSetup: false`, are bound to the requested wallet (or the default Deposit Wallet) through `/v1/auth/bind` before the client is returned. Binding needs no new signature and keeps the refresh token, and the new access token reaches `onCredentialsChanged`. A secure client always has an account wallet.
 
 ### Skipping wallet setup
 
 Applications that run their own onboarding can pass `walletSetup: false`. Client creation then skips wallet discovery, wallet binding and Deposit Wallet deployment, and uses the session as it is. The option defaults to `true`, because saved credentials do not prove that wallet setup is complete.
 
 ```ts
-const credentials = await publicClient.login({ signer });
-await saveCredentials(credentials);
-
 const secureClient = await createSecureClient({
   signer,
-  credentials,
   walletSetup: false,
   onCredentialsChanged: saveCredentials,
 });
+await saveCredentials(secureClient.credentials);
 ```
 
 Credentials from `publicClient.migrateCredentials` work the same way. Without `credentials`, the client signs in with `wallet` only when you pass one. For a session without a wallet, `secureClient.account.wallet` is the `wallet` you pass, or the signer's current Deposit Wallet address, which may not be deployed yet. When onboarding is complete, bind the wallet with `secureClient.bindCredentials`. It needs no new signature and keeps the refresh token. It updates the same client and returns the new credentials: `secureClient.account` moves to the wallet, and the new access token also reaches `onCredentialsChanged`. After a first bind, open subscriptions stay open. Before the bind, the session renews a token close to expiry. After a transient renewal failure, it binds with the current token while that token is valid. If the bind request fails, the client keeps its current session. If the server refuses the renewal, the session ends.
@@ -104,7 +101,7 @@ A bind that times out throws `TransportError`, but the server may still have app
 
 The SDK renews the access token 30 seconds before it expires. It schedules renewal from the lifetime the server returns with each token, so a device clock that runs fast or slow does not end the session. The timer, request recovery and socket reconnects share one renewal, and requests started while it runs wait for its result. Every adopted response replaces both tokens. `onCredentialsChanged` runs after adoption. Its synchronous exceptions and rejected promises are ignored, so handle storage failures inside the callback. A slow callback does not block requests.
 
-`secureClient.refreshCredentials()` renews on demand and returns the renewed pair, for example when a suspended browser tab becomes visible again. A call made while a renewal is in progress joins it, and `onCredentialsChanged` receives the result as usual.
+Pass `onRefreshFailed` to `createSecureClient` to learn when renewal fails. It runs once when the server refuses the renewal, which ends the session, and once for each run of transient failures, such as a network outage, after the SDK's own retries. The next successful renewal starts a new run. Its error is a `RefreshCredentialsError`, and failures inside the callback are ignored.
 
 Transport failures, rate limits and server errors during renewal keep the session. Requests continue with the current access token while it is valid, and the SDK retries renewal with backoff (up to 30 seconds between attempts, or longer when the server sends `Retry-After`). A rejected refresh token, such as `invalid_refresh_token`, or a renewal response for a different identity ends the session. After that, authenticated requests reject with that error and socket iterators end with it. Create a new client to continue.
 

@@ -182,7 +182,6 @@ type RfqWebSocketSessionConfig = {
 class RfqWebSocketSession implements RfqSession, RfqEventController {
   readonly #account: () => AccountIdentity;
   readonly #chainId: number;
-  readonly #sessionAuth: AuthSession;
   readonly #exchange: EvmAddress;
   readonly #headers: Record<string, string> | undefined;
   readonly #onClose: () => void;
@@ -204,7 +203,6 @@ class RfqWebSocketSession implements RfqSession, RfqEventController {
   constructor(options: RfqWebSocketSessionConfig) {
     this.#account = options.account;
     this.#chainId = options.chainId;
-    this.#sessionAuth = options.session;
     this.#exchange = options.exchange;
     this.#headers = options.headers;
     this.#onClose = options.onClose;
@@ -233,7 +231,7 @@ class RfqWebSocketSession implements RfqSession, RfqEventController {
   }
 
   async connect(): Promise<void> {
-    await this.#authentication.prepare();
+    this.#authToken = await this.#authentication.prepare();
     if (this.closed) throw new TransportError('RFQ session is closed.');
     const auth = createPending<void>();
     this.#auth = auth;
@@ -254,8 +252,7 @@ class RfqWebSocketSession implements RfqSession, RfqEventController {
       if (this.closed || !this.#authenticated)
         throw new TransportError('RFQ authentication was cancelled.');
       this.#reconnect.resetBackoff();
-      if (this.#authToken !== undefined)
-        this.#authentication.accepted(this.#authToken);
+      this.#authentication.accepted(this.#authToken);
     } catch (error) {
       // A rejected token ends the session. An unavailable authenticator is retried on reconnect.
       if (
@@ -327,7 +324,12 @@ class RfqWebSocketSession implements RfqSession, RfqEventController {
   }
 
   #sendAuthMessage(): void {
-    this.#authToken = this.#sessionAuth.credentials.accessToken;
+    // Without a token, the handshake carried the session.
+    if (this.#authToken === undefined) {
+      this.#authenticated = true;
+      this.#auth?.resolve(undefined);
+      return;
+    }
     this.#connection.send({
       type: 'auth',
       auth: { accessToken: this.#authToken },

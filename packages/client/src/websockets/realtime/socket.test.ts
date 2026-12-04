@@ -150,7 +150,7 @@ describe('price authentication', () => {
     }));
     const auth = {
       op: 'auth',
-      auth: { accessToken: session.credentials.accessToken },
+      auth: { accessToken: session.credentials?.accessToken },
       rid: expect.any(String),
     };
     expect(sent).toEqual([
