@@ -656,12 +656,17 @@ class BaseSecureClient<
     // Another client sharing this refresh session can bind a wallet. Follow
     // the wallet the server issued so the account matches the session.
     session.onChange(() => {
-      const { wallet } = session.identity;
-      if (wallet !== undefined && !isSameEvmAddress(wallet, account.wallet))
+      const { wallet, walletType } = session.identity;
+      if (
+        wallet !== undefined &&
+        (!isSameEvmAddress(wallet, account.wallet) ||
+          (walletType !== undefined && walletType !== account.walletType))
+      )
         account = resolveAccountIdentity(
           config.environment,
           account.signer,
           wallet,
+          walletType,
         );
     });
     function ownedSecrets(): string[] {
@@ -1430,7 +1435,12 @@ export async function createSecureClient(
         );
       wallet = identity.wallet;
     }
-    account = resolveAccountIdentity(client.environment, signerAddress, wallet);
+    account = resolveAccountIdentity(
+      client.environment,
+      signerAddress,
+      wallet,
+      identity.wallet === undefined ? undefined : identity.walletType,
+    );
   } else {
     // Without wallet setup, a new session carries only a wallet the caller names.
     const requested = walletSetup
@@ -1459,14 +1469,17 @@ export async function createSecureClient(
     identity = readIssuedIdentity(issued);
     // A session issued without a requested wallet may still carry one.
     const issuedWallet = requested === undefined ? identity?.wallet : undefined;
-    if (issuedWallet !== undefined) {
-      wallet = issuedWallet;
+    if (issuedWallet !== undefined) wallet = issuedWallet;
+    if (
+      identity?.wallet !== undefined &&
+      isSameEvmAddress(identity.wallet, wallet)
+    )
       account = resolveAccountIdentity(
         client.environment,
         signerAddress,
         wallet,
+        identity.walletType,
       );
-    }
   }
   let secureClient: SecureClient<PublicActions, SecureActions> | undefined;
   let publishCredentialChanges = restored;

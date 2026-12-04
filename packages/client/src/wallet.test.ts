@@ -114,6 +114,52 @@ describe('Wallet', () => {
     });
   });
 
+  it('prefers the wallet type the server states over the local classification', () => {
+    const derivedSafe = deriveSafeWalletAddress(
+      signer,
+      production.walletDerivation,
+    );
+    const foreign = expectEvmAddress(
+      '0x0000000000000000000000000000000000000002',
+    );
+
+    expect(
+      resolveAccountIdentity(
+        production,
+        signer,
+        derivedSafe,
+        WalletType.POLY_PROXY,
+      ),
+    ).toMatchObject({
+      signerType: SignerType.OWNER,
+      walletType: WalletType.POLY_PROXY,
+    });
+    // A Safe the signer does not derive is still the signer's own.
+    expect(
+      resolveAccountIdentity(
+        production,
+        signer,
+        foreign,
+        WalletType.GNOSIS_SAFE,
+      ),
+    ).toMatchObject({
+      signerType: SignerType.OWNER,
+      walletType: WalletType.GNOSIS_SAFE,
+    });
+    // A Deposit Wallet the signer does not derive is held through a session key.
+    expect(
+      resolveAccountIdentity(
+        production,
+        signer,
+        foreign,
+        WalletType.DEPOSIT_WALLET,
+      ),
+    ).toMatchObject({
+      signerType: SignerType.SESSION_KEY,
+      walletType: WalletType.DEPOSIT_WALLET,
+    });
+  });
+
   it('wraps session-signer signatures and preserves owner signatures', () => {
     const signature = expectEvmSignature(`0x${'11'.repeat(65)}`);
     const owner = resolveAccountIdentity(

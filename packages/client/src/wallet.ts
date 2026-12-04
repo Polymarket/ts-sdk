@@ -45,15 +45,32 @@ const BYTES32_ZERO =
 const SESSION_SIGNER_MAGIC_BYTES =
   '0x6492649264926492649264926492649264926492649264926492649264926492' satisfies HexString;
 
-/** @internal */
+/**
+ * Resolves the account for a wallet. A wallet type the server states wins over
+ * the local classification. A wallet the signer derives is the signer's own; one
+ * it does not derive is held through a session key when the server states a
+ * Deposit Wallet, and otherwise belongs to the signer as the server states.
+ * @internal
+ */
 export function resolveAccountIdentity(
   environment: EnvironmentConfig,
   signer: EvmAddress,
   wallet: EvmAddress,
+  statedWalletType?: WalletType,
 ): AccountIdentity {
-  const classification = classifyAccount(environment, signer, wallet);
+  const local = classifyAccount(environment, signer, wallet);
+  if (statedWalletType === undefined) return { signer, wallet, ...local };
 
-  return { signer, wallet, ...classification };
+  const derived = local.signerType === SignerType.OWNER;
+  return {
+    signer,
+    wallet,
+    signerType:
+      derived || statedWalletType !== WalletType.DEPOSIT_WALLET
+        ? SignerType.OWNER
+        : SignerType.SESSION_KEY,
+    walletType: statedWalletType,
+  };
 }
 
 /** @internal */

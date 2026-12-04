@@ -1,27 +1,36 @@
 import { z } from 'zod';
 import { BearerCredentialsSchema } from './credentials';
+import { WalletType } from './gamma/wallet';
 import { type EvmAddress, EvmAddressSchema } from './shared';
 
 /**
  * The account a session belongs to: the signer, the wallet bound to the
- * session, and the trading key that owns its orders.
+ * session and its type, and the trading key that owns its orders.
  */
 export type AuthIdentity = {
   signer: EvmAddress;
   wallet?: EvmAddress;
+  /** The type of `wallet`, when the server states one this version knows. */
+  walletType?: WalletType;
   clobApiKey?: string;
 };
+
+// A wallet type this version does not know leaves the type unstated, so the
+// session stays usable.
+const StatedWalletTypeSchema = z.enum(WalletType).nullish().catch(undefined);
 
 export const AuthIdentitySchema = z
   .object({
     signer: EvmAddressSchema,
     wallet: EvmAddressSchema.nullish(),
+    signatureType: StatedWalletTypeSchema,
     clobApiKey: z.string().min(1).nullish(),
   })
   .transform(
-    ({ signer, wallet, clobApiKey }): AuthIdentity => ({
+    ({ signer, wallet, signatureType, clobApiKey }): AuthIdentity => ({
       signer,
       wallet: wallet ?? undefined,
+      walletType: wallet ? (signatureType ?? undefined) : undefined,
       clobApiKey: clobApiKey ?? undefined,
     }),
   );
@@ -159,12 +168,16 @@ export const AccessTokenIdentitySchema = z
   .object({
     sub: EvmAddressSchema,
     wallet: EvmAddressSchema.optional(),
+    signature_type: StatedWalletTypeSchema,
     clob_api_key: z.string().optional(),
   })
   .transform(
     (claims): AuthIdentity => ({
       signer: claims.sub,
       wallet: claims.wallet,
+      walletType: claims.wallet
+        ? (claims.signature_type ?? undefined)
+        : undefined,
       clobApiKey: claims.clob_api_key,
     }),
   );
