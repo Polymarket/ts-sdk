@@ -113,16 +113,8 @@ describe('Approvals', () => {
 
   describe('SecureClient.approveErc20', () => {
     it('submits a collateral approval for the standard exchange', async ({
-      depositWalletAddress,
-      depositWalletSigner,
-      environment,
+      secureClientWithDepositWallet: secureClient,
     }) => {
-      const secureClient = await createSecureClient({
-        environment,
-        signer: depositWalletSigner,
-        wallet: depositWalletAddress,
-      });
-
       expect(secureClient.account.walletType).toBe(WalletType.DEPOSIT_WALLET);
 
       const handle = await secureClient.approveErc20({
@@ -161,16 +153,8 @@ describe('Approvals', () => {
 
   describe('SecureClient.approveErc1155ForAll', () => {
     it('submits a Conditional Tokens approval for the standard exchange', async ({
-      depositWalletAddress,
-      depositWalletSigner,
-      environment,
+      secureClientWithDepositWallet: secureClient,
     }) => {
-      const secureClient = await createSecureClient({
-        environment,
-        signer: depositWalletSigner,
-        wallet: depositWalletAddress,
-      });
-
       expect(secureClient.account.walletType).toBe(WalletType.DEPOSIT_WALLET);
 
       const handle = await secureClient.approveErc1155ForAll({
@@ -184,16 +168,8 @@ describe('Approvals', () => {
 
   describe('SecureClient.setupTradingApprovals', () => {
     it('submits a combined trading-setup approval workflow', async ({
-      depositWalletAddress,
-      depositWalletSigner,
-      environment,
+      secureClientWithDepositWallet: secureClient,
     }) => {
-      const secureClient = await createSecureClient({
-        environment,
-        signer: depositWalletSigner,
-        wallet: depositWalletAddress,
-      });
-
       expect(secureClient.account.walletType).toBe(WalletType.DEPOSIT_WALLET);
 
       await expect(

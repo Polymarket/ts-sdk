@@ -1,20 +1,11 @@
 import { WalletType } from '@polymarket/bindings/gamma';
-import { createSecureClient } from '@polymarket/client';
 import { describe, expect, it } from './fixtures';
 
 describe('Transfers', () => {
   describe('SecureClient.transferErc20', () => {
     it('submits a self-transfer for the collateral token', async ({
-      depositWalletAddress,
-      depositWalletSigner,
-      environment,
+      secureClientWithDepositWallet: secureClient,
     }) => {
-      const secureClient = await createSecureClient({
-        environment,
-        signer: depositWalletSigner,
-        wallet: depositWalletAddress,
-      });
-
       expect(secureClient.account.walletType).toBe(WalletType.DEPOSIT_WALLET);
 
       const handle = await secureClient.transferErc20({
