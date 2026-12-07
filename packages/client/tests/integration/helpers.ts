@@ -3,8 +3,17 @@ import type {
   AcceptedOrderResponse,
   OrderResponse,
 } from '@polymarket/bindings/clob';
-import type { Page, Paginated, SecureClient } from '@polymarket/client';
-import { expectNonEmptyArray, type NonEmptyArray } from '@polymarket/types';
+import {
+  type Page,
+  type Paginated,
+  RequestRejectedError,
+  type SecureClient,
+} from '@polymarket/client';
+import {
+  delay,
+  expectNonEmptyArray,
+  type NonEmptyArray,
+} from '@polymarket/types';
 import { expect } from 'vitest';
 
 export function expectAcceptedOrderResponse(
@@ -88,14 +97,45 @@ export async function roundTripMarketBuy(
   } finally {
     // The shares must settle before they can be sold.
     await client.waitForOrderFillSettlement(buy);
-    expectAcceptedOrderResponse(
-      await client.placeMarketOrder({
-        shares: buy.takingAmount,
-        side: OrderSide.SELL,
-        tokenId: request.tokenId,
-      }),
-    );
+    await sellOnceSpendable(client, request.tokenId, buy.takingAmount);
   }
 
   return buy;
+}
+
+/** How long a sell waits for just-settled shares to become spendable. */
+const SPENDABLE_TIMEOUT_MS = 60_000;
+const SPENDABLE_RETRY_MS = 3_000;
+
+/**
+ * Sells `shares` at market. Settled shares reach the order book's balance a
+ * little later, so a sell refused for balance is retried until they arrive.
+ */
+async function sellOnceSpendable(
+  client: SecureClient,
+  tokenId: string,
+  shares: string,
+): Promise<void> {
+  const deadline = Date.now() + SPENDABLE_TIMEOUT_MS;
+  for (;;) {
+    try {
+      expectAcceptedOrderResponse(
+        await client.placeMarketOrder({
+          shares,
+          side: OrderSide.SELL,
+          tokenId,
+        }),
+      );
+      return;
+    } catch (error) {
+      if (
+        !(error instanceof RequestRejectedError) ||
+        !error.message.includes('not enough balance') ||
+        Date.now() + SPENDABLE_RETRY_MS > deadline
+      ) {
+        throw error;
+      }
+      await delay(SPENDABLE_RETRY_MS);
+    }
+  }
 }

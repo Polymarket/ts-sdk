@@ -182,7 +182,9 @@ describe('Combo RFQ integration', () => {
 
 /** Converts a quote's 6-decimal base-unit share amount to whole shares. */
 function toShares(baseUnits: string): string {
-  return (Number(baseUnits) / 1_000_000).toString();
+  const units = BigInt(baseUnits);
+  const fraction = (units % 1_000_000n).toString().padStart(6, '0');
+  return `${units / 1_000_000n}.${fraction}`.replace(/\.?0+$/, '');
 }
 
 /**
