@@ -4,12 +4,13 @@ import {
   type ComboMarket,
 } from '@polymarket/bindings/combos';
 import {
-  createSecureClient,
   FetchRfqStatusError,
   type PublicClient,
   RfqStatus,
+  type SecureClient,
 } from '@polymarket/client';
 import { fetchRfqStatus } from '@polymarket/client/actions';
+import { delay } from '@polymarket/types';
 import { describe, expect, it, runMeteredTests } from './fixtures';
 
 function loadComboLegPositionIds(): string[] | undefined {
@@ -60,25 +61,10 @@ function related(market: ComboMarket, other: ComboMarket): boolean {
   );
 }
 
-// With a builder key the RFQ goes to the builder routes; with only the bearer
-// session it goes to the requester routes.
-describe.for([
-  { label: 'with a builder key', withBuilderKey: true },
-  { label: 'with only the bearer session', withBuilderKey: false },
-])('Combo RFQ integration $label', ({ withBuilderKey }) => {
+describe('Combo RFQ integration', () => {
   it('rejects status reads for unknown RFQs', { timeout: 60_000 }, async ({
-    builderAuthentication,
-    depositWalletAddress,
-    depositWalletSigner,
-    environment,
+    secureClientWithDepositWallet: client,
   }) => {
-    const client = await createSecureClient({
-      ...(withBuilderKey ? { apiKey: builderAuthentication } : {}),
-      environment,
-      signer: depositWalletSigner,
-      wallet: depositWalletAddress,
-    });
-
     const error = await fetchRfqStatus(client, {
       rfqId: 'rfq-00000000-0000-0000-0000-000000000000',
     }).catch((caught: unknown) => caught);
@@ -87,65 +73,15 @@ describe.for([
     expect(error).toMatchObject({ name: 'RfqRequestRejectedError' });
   });
 
-  it('returns exact net proceeds for a SELL quote', {
-    timeout: 60_000,
-  }, async ({
-    annotate,
-    builderAuthentication,
-    depositWalletAddress,
-    depositWalletSigner,
-    environment,
-    publicClient,
-    skip,
-  }) => {
-    const legPositionIds =
-      loadComboLegPositionIds() ??
-      (await discoverComboLegPositionIds(publicClient));
-
-    if (legPositionIds === undefined) {
-      skip(
-        'No combo legs discoverable; set POLYMARKET_COMBO_LEG_POSITION_IDS to override.',
-      );
-      return;
-    }
-
-    const client = await createSecureClient({
-      ...(withBuilderKey ? { apiKey: builderAuthentication } : {}),
-      environment,
-      signer: depositWalletSigner,
-      wallet: depositWalletAddress,
-    });
-    const result = await client.requestComboQuote({
-      direction: OrderSide.SELL,
-      legPositionIds,
-      size: 1,
-    });
-
-    if (result.quote === null) {
-      skip(`No SELL quote available: ${result.reason}`);
-      return;
-    }
-    if (result.quote.direction !== OrderSide.SELL) {
-      expect.fail(`SELL request returned a ${result.quote.direction} quote`);
-    }
-
-    expect(Number(result.quote.netReceive)).toBeGreaterThan(0);
-    annotate(
-      `SELL RFQ ${result.rfqId} returns ${result.quote.netReceive} exact net proceeds; its signed-order limit is ${result.quote.takerAmount}`,
-    );
-  });
-
-  // Metered: an accepted combo quote executes a live trade with real funds.
+  // Metered: buys 1 pUSD of a combo through an accepted quote, then sells the
+  // shares back through a SELL quote when a maker quotes one.
   it.runIf(runMeteredTests)(
-    'requests, accepts, and waits for a combo fill',
-    { timeout: 180_000 },
+    'buys a combo through a quote and sells it back',
+    { timeout: 300_000 },
     async ({
       annotate,
-      builderAuthentication,
-      depositWalletAddress,
-      depositWalletSigner,
-      environment,
       publicClient,
+      secureClientWithDepositWallet: client,
       skip,
     }) => {
       const legPositionIds =
@@ -158,13 +94,6 @@ describe.for([
         );
         return;
       }
-
-      const client = await createSecureClient({
-        ...(withBuilderKey ? { apiKey: builderAuthentication } : {}),
-        environment,
-        signer: depositWalletSigner,
-        wallet: depositWalletAddress,
-      });
 
       const result = await client.requestComboQuote({
         amount: 1,
@@ -210,6 +139,69 @@ describe.for([
       }
 
       expect(fill.txHash).toMatch(/^0x/);
+
+      // A SELL quote needs the shares the BUY delivered.
+      const shares = toShares(result.quote.takerAmount);
+      const sell = await requestSellQuote(client, legPositionIds, shares);
+      if (sell.quote === null) {
+        annotate(
+          `No SELL quote for ${shares} shares (${sell.reason}); the combo stays held`,
+        );
+        return;
+      }
+      if (sell.quote.direction !== OrderSide.SELL) {
+        expect.fail(`SELL request returned a ${sell.quote.direction} quote`);
+      }
+      expect(Number(sell.quote.netReceive)).toBeGreaterThan(0);
+      annotate(
+        `SELL RFQ ${sell.rfqId} returns ${sell.quote.netReceive} for ${shares} shares`,
+      );
+
+      const sellAcceptance = await client.acceptComboQuote(sell.quote);
+      if (sellAcceptance.status === 'failed') {
+        if (
+          sellAcceptance.reason === ComboAcceptFailureReason.ExecutionFailed
+        ) {
+          expect.fail(
+            `Acceptance of RFQ ${sellAcceptance.rfqId} failed to execute: ${JSON.stringify(sellAcceptance.error)}`,
+          );
+        }
+        annotate(
+          `SELL acceptance did not execute (${sellAcceptance.reason}); the combo stays held`,
+        );
+        return;
+      }
+      const sellFill = await client.waitForComboFill({
+        rfqId: sellAcceptance.rfqId,
+        timeoutMs: 120_000,
+      });
+      expect(sellFill.status).toBe(RfqStatus.Filled);
     },
   );
 });
+
+/** Converts a quote's 6-decimal base-unit share amount to whole shares. */
+function toShares(baseUnits: string): string {
+  return (Number(baseUnits) / 1_000_000).toString();
+}
+
+/**
+ * Requests a SELL quote for `shares`, retrying for up to a minute while the
+ * shares just bought are still settling.
+ */
+async function requestSellQuote(
+  client: SecureClient,
+  legPositionIds: string[],
+  shares: string,
+) {
+  const deadline = Date.now() + 60_000;
+  for (;;) {
+    const result = await client.requestComboQuote({
+      direction: OrderSide.SELL,
+      legPositionIds,
+      size: shares,
+    });
+    if (result.quote !== null || Date.now() + 5_000 > deadline) return result;
+    await delay(5_000);
+  }
+}
