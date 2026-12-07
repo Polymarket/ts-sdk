@@ -68,7 +68,6 @@ export * from './decorators';
 export * from './environments';
 export * from './errors';
 export * from './hmac';
-export * from './order-book-sequence';
 export type * from './pagination';
 export type {
   RateLimitBucket,
