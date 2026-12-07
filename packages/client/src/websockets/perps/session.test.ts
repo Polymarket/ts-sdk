@@ -3526,7 +3526,8 @@ function responseForFrame(frame: {
       }));
     }
     case 'updateLeverage':
-      return { status: 'ok', instrument_id: 1, leverage: 5, cross: false };
+      // The single update acknowledges with a bare status.
+      return { status: 'ok' };
     case 'updateLeverages':
       return [
         {
