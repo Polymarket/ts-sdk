@@ -785,17 +785,10 @@ export async function refreshBalanceAllowance(
     snakeCase(),
   );
 
-  try {
-    await client.secureClob.getWorkflow('/balance-allowance/update', {
-      responseType: 'empty',
-      params: searchParams,
-    });
-  } catch (error) {
-    if (error instanceof RequestRejectedError && error.status === 404) {
-      return;
-    }
-    throw error;
-  }
+  await client.secureClob.getWorkflow('/balance-allowance/update', {
+    responseType: 'empty',
+    params: searchParams,
+  });
 }
 
 const FetchOrderScoringRequestSchema = z.object({

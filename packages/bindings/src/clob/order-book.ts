@@ -41,7 +41,7 @@ export type OrderBook = {
   negRisk: boolean;
   lastTradePrice?: DecimalString | null;
   /**
-   * Legacy book hash, omitted when the venue does not provide one. To detect
+   * Legacy book hash, `undefined` when the venue does not provide one. To detect
    * missed updates on the market stream, use the `sequence` of `book` events
    * and price changes.
    */
@@ -59,21 +59,14 @@ export const OrderBookHashSchema = z
   .transform((value) => value as OrderBookHash);
 
 /**
- * Wire boundary for an optional book hash. Legacy feeds send `""` or `null`
- * when there is no hash; both are normalized to `undefined`, and the parsed
- * object omits the field.
+ * Optional legacy book hash. A missing, empty, `null` or unrecognized hash
+ * parses as `undefined`: the hash is legacy, so it must never fail the book
+ * or event that carries it.
+ *
+ * @internal
  */
-export const OptionalOrderBookHashSchema = z
-  .union([OrderBookHashSchema, z.literal(''), z.null()])
-  .optional()
-  .transform((value) => value || undefined);
-
-/** Spreads `hash` into a parsed object only when a hash is present. */
-export function withOrderBookHash(hash: OrderBookHash | undefined): {
-  hash?: OrderBookHash;
-} {
-  return hash ? { hash } : {};
-}
+export const OptionalOrderBookHashSchema =
+  OrderBookHashSchema.optional().catch(undefined);
 
 const OrderBookTickSizeSchema =
   DecimalStringSchema.transform(Number).pipe(TickSizeValueSchema);
@@ -99,11 +92,9 @@ export const OrderBookSchema = z
       tick_size,
       neg_risk,
       last_trade_price,
-      hash,
       ...rest
     }) => ({
       ...rest,
-      ...withOrderBookHash(hash),
       conditionId: market,
       assetId: asset_id,
       tokenId: asset_id,

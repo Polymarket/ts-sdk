@@ -29,18 +29,9 @@ describe('OrderBookSchema', () => {
     ['omitted', undefined],
     ['empty', ''],
     ['null', null],
-  ])('omits the hash when the venue sends it %s', (_label, hash) => {
-    const parsed = OrderBookSchema.parse({ ...orderBook, hash });
-
-    expect(parsed).not.toHaveProperty('hash');
-  });
-
-  it.each([
-    ['uppercase', 'A'.repeat(40)],
-    ['short', 'a'.repeat(39)],
-    ['non-hex', 'hash-1'],
-  ])('rejects a %s hash', (_label, hash) => {
-    expect(() => OrderBookSchema.parse({ ...orderBook, hash })).toThrow();
+    ['unrecognized', 'hash-1'],
+  ])('parses the book without a hash when the venue sends it %s', (_label, hash) => {
+    expect(OrderBookSchema.parse({ ...orderBook, hash }).hash).toBeUndefined();
   });
 
   it('rejects unsupported tick sizes', () => {

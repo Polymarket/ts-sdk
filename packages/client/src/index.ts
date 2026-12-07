@@ -50,6 +50,11 @@ export {
   PerpsTimeInForce,
 } from '@polymarket/bindings/perps';
 export type * from '@polymarket/bindings/relayer';
+export type {
+  MarketBookEvent,
+  OrderBookSequence,
+  PriceChange,
+} from '@polymarket/bindings/subscriptions';
 export * from './abis';
 export { SearchSort } from './actions/search';
 export type {

@@ -2,7 +2,6 @@ import { z } from 'zod';
 import {
   OptionalOrderBookHashSchema,
   type OrderBookHash,
-  withOrderBookHash,
 } from '../clob/order-book';
 import {
   ClobAssetIdSchema,
@@ -83,23 +82,32 @@ export type OrderBookLevel = z.infer<typeof OrderBookLevelSchema>;
 /**
  * Position of an order book update in its update stream.
  *
- * A book snapshot reports the position it reflects. Each level update after it
- * advances `value` by one within the same `epoch`. A different `epoch` or a
- * skipped `value` means updates were missed.
+ * Each level update advances `value` by one within the same `epoch`. A book
+ * snapshot reports the latest `value` it reflects, or `0` before the first
+ * level update. A different `epoch` or a skipped `value` means updates were
+ * missed; resubscribe to get a fresh snapshot.
+ *
+ * Both outcome tokens of a market share one counter, so a level update carries
+ * the same `value` on each token's book. Track the sequence per asset. The
+ * first snapshot after subscribing may not carry a sequence; start checking
+ * from the first one that does.
  */
 export type OrderBookSequence = {
-  /** Identifier of the update stream. */
+  /** Identifier of the update stream. A new epoch restarts the counter. */
   epoch: string;
   /** Number of level updates in the stream up to and including this one. */
-  value: bigint;
+  value: number;
 };
 
+// The sequence is optional metadata: a malformed or missing field parses as
+// `undefined` instead of failing the book or price change that carries it.
 const OrderBookSequenceFieldsSchema = z.object({
-  epoch: z.string().nullish(),
-  // A quoted or a plain JSON integer, depending on the feed.
+  epoch: z.string().nullish().catch(undefined),
   seq: z
-    .union([z.string().regex(/^\d+$/), z.number().int().nonnegative()])
-    .nullish(),
+    .union([z.number(), z.string().regex(/^\d+$/).transform(Number)])
+    .pipe(z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER))
+    .nullish()
+    .catch(undefined),
 });
 
 function toOrderBookSequence({
@@ -112,7 +120,7 @@ function toOrderBookSequence({
     return undefined;
   }
 
-  return { epoch, value: BigInt(seq) };
+  return { epoch, value: seq };
 }
 
 export const MarketBookEventSchema = z
@@ -140,7 +148,6 @@ export const MarketBookEventSchema = z
       last_trade_price,
       epoch,
       seq,
-      hash,
       ...rest
     }) => {
       return {
@@ -149,7 +156,6 @@ export const MarketBookEventSchema = z
         type: event_type,
         payload: {
           ...rest,
-          ...withOrderBookHash(hash),
           conditionId: rest.market,
           market: rest.market,
           assetId: asset_id,
@@ -179,7 +185,7 @@ export type MarketBookEvent = {
     market: ConditionId;
     bids: OrderBookLevel[];
     asks: OrderBookLevel[];
-    /** Legacy book hash, omitted when not provided; use `sequence` to detect missed updates. */
+    /** Legacy book hash, `undefined` when not provided; use `sequence` to detect missed updates. */
     hash?: OrderBookHash;
     /** Position of this snapshot in the book's update stream, when provided. */
     sequence?: OrderBookSequence;
@@ -202,9 +208,8 @@ const PriceChangeSchema = z
     best_ask: OptionalDecimalStringSchema,
   })
   .extend(OrderBookSequenceFieldsSchema.shape)
-  .transform(({ asset_id, best_bid, best_ask, epoch, seq, hash, ...rest }) => ({
+  .transform(({ asset_id, best_bid, best_ask, epoch, seq, ...rest }) => ({
     ...rest,
-    ...withOrderBookHash(hash),
     assetId: asset_id,
     tokenId: asset_id,
     bestBid: best_bid,
@@ -219,7 +224,7 @@ export type PriceChange = {
   price: DecimalString;
   size: DecimalString;
   side: OrderSide;
-  /** Legacy book hash, omitted when not provided; use `sequence` to detect missed updates. */
+  /** Legacy book hash, `undefined` when not provided; use `sequence` to detect missed updates. */
   hash?: OrderBookHash;
   bestBid: DecimalString | null | undefined;
   bestAsk: DecimalString | null | undefined;

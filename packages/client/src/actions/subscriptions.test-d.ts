@@ -73,6 +73,21 @@ describe('SecureClient.subscribe user order statuses', () => {
   });
 });
 
+describe('market book contracts', () => {
+  it('exports book event and sequence types from the client root', () => {
+    expectTypeOf<ClientExports.MarketBookEvent>().toEqualTypeOf<BindingExports.MarketBookEvent>();
+    expectTypeOf<ClientExports.PriceChange>().toEqualTypeOf<BindingExports.PriceChange>();
+    expectTypeOf<ClientExports.MarketBookEvent>()
+      .toHaveProperty('payload')
+      .toHaveProperty('sequence')
+      .toEqualTypeOf<ClientExports.OrderBookSequence | undefined>();
+    expectTypeOf<ClientExports.OrderBookSequence>().toEqualTypeOf<{
+      epoch: string;
+      value: number;
+    }>();
+  });
+});
+
 describe('price subscription contracts', () => {
   it('exports provider selection only for the four vendor-neutral price topics', () => {
     expectTypeOf<PriceProvider>().toEqualTypeOf<BindingExports.PriceProvider>();
