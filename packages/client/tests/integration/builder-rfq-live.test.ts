@@ -140,8 +140,9 @@ describe('Combo RFQ integration', () => {
 
       expect(fill.txHash).toMatch(/^0x/);
 
-      // A SELL quote needs the shares the BUY delivered.
-      const shares = toShares(result.quote.takerAmount);
+      // A SELL quote needs the shares the BUY delivered: the BUY quote's
+      // signed-order shares.
+      const shares = result.quote.takerAmount;
       const sell = await requestSellQuote(client, legPositionIds, shares);
       if (sell.quote === null) {
         annotate(
@@ -179,13 +180,6 @@ describe('Combo RFQ integration', () => {
     },
   );
 });
-
-/** Converts a quote's 6-decimal base-unit share amount to whole shares. */
-function toShares(baseUnits: string): string {
-  const units = BigInt(baseUnits);
-  const fraction = (units % 1_000_000n).toString().padStart(6, '0');
-  return `${units / 1_000_000n}.${fraction}`.replace(/\.?0+$/, '');
-}
 
 /**
  * Requests a SELL quote for `shares`, retrying for up to a minute while the
