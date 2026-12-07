@@ -755,31 +755,11 @@ export async function updateBalanceAllowance(
   request: UpdateBalanceAllowanceRequest,
 ): Promise<BalanceAllowanceResponse> {
   const params = parseUserInput(request, UpdateBalanceAllowanceRequestSchema);
-
-  await refreshBalanceAllowance(client, {
-    assetType: params.assetType,
-    assetId: params.assetId ?? params.tokenId,
-  });
-
-  return fetchBalanceAllowance(client, params);
-}
-
-/** @internal */
-export type RefreshBalanceAllowanceParams = {
-  assetType: AssetType;
-  assetId?: string;
-};
-
-/** @internal */
-export async function refreshBalanceAllowance(
-  client: BaseSecureClient,
-  params: RefreshBalanceAllowanceParams,
-): Promise<void> {
   const signatureType = toSignatureType(client.account.walletType);
   const searchParams = toSearchParams(
     {
       assetType: params.assetType,
-      tokenId: params.assetId,
+      tokenId: params.assetId ?? params.tokenId,
       signatureType,
     },
     snakeCase(),
@@ -789,6 +769,8 @@ export async function refreshBalanceAllowance(
     responseType: 'empty',
     params: searchParams,
   });
+
+  return fetchBalanceAllowance(client, params);
 }
 
 const FetchOrderScoringRequestSchema = z.object({

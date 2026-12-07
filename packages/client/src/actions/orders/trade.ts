@@ -16,7 +16,7 @@ import {
 } from '../../errors';
 import { isV2PositionId } from '../../protocol';
 import { completeWith } from '../../workflow';
-import { refreshBalanceAllowance } from '../account';
+import { updateBalanceAllowance } from '../account';
 import { approveErc20, approveErc1155ForAll } from '../approvals';
 import {
   resolveBalanceAllowanceAssetType,
@@ -280,10 +280,18 @@ async function ensureOrderApproval(
 
   await handle.wait();
 
-  await refreshBalanceAllowance(client, {
-    assetType: resolveBalanceAllowanceAssetType(order.side, assetId),
-    assetId: order.side === OrderSide.SELL ? assetId : undefined,
-  });
+  // The refresh is best-effort: a host that does not offer it answers 404, and
+  // the order retry checks the balance and allowance again either way.
+  try {
+    await updateBalanceAllowance(client, {
+      assetType: resolveBalanceAllowanceAssetType(order.side, assetId),
+      tokenId: order.side === OrderSide.SELL ? assetId : undefined,
+    });
+  } catch (error) {
+    if (!(error instanceof RequestRejectedError && error.status === 404)) {
+      throw error;
+    }
+  }
 
   return true;
 }
