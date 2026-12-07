@@ -1,4 +1,4 @@
-import { type BuilderCode, OrderSide } from '@polymarket/bindings';
+import { type BuilderCode, OrderSide, OrderType } from '@polymarket/bindings';
 import type {
   AcceptedOrderResponse,
   OrderResponse,
@@ -75,8 +75,9 @@ export const ROUND_TRIP_MARKET = {
 
 /**
  * Buys {@link MARKET_BUY_AMOUNT} of `tokenId` at market, then sells every share
- * it bought, so the test holds no position afterwards. Returns the accepted
- * buy so the caller can check what it observed.
+ * it bought with a fill-or-kill order and checks that the sale settled, so the
+ * test leaves less than one 0.01-share lot behind. Returns the accepted buy so
+ * the caller can check what it observed.
  *
  * Side effect: one market BUY and one market SELL; costs the spread and fees.
  */
@@ -97,36 +98,51 @@ export async function roundTripMarketBuy(
   } finally {
     // The shares must settle before they can be sold.
     await client.waitForOrderFillSettlement(buy);
-    await sellOnceSpendable(client, request.tokenId, buy.takingAmount);
+    const sell = await sellOnceSpendable(
+      client,
+      request.tokenId,
+      buy.takingAmount,
+    );
+    // Fill-or-kill sells every share or nothing; the order rounds the size
+    // down to the market's 0.01-share lot, so only less than a lot remains.
+    expect(Number(buy.takingAmount) - Number(sell.makingAmount)).toBeLessThan(
+      MIN_SHARE_LOT,
+    );
+    await expect(
+      client.waitForOrderFillSettlement(sell),
+    ).resolves.not.toHaveLength(0);
   }
 
   return buy;
 }
 
+/** Smallest share increment an order can trade. */
+const MIN_SHARE_LOT = 0.01;
 /** How long a sell waits for just-settled shares to become spendable. */
 const SPENDABLE_TIMEOUT_MS = 60_000;
 const SPENDABLE_RETRY_MS = 3_000;
 
 /**
- * Sells `shares` at market. Settled shares reach the order book's balance a
- * little later, so a sell refused for balance is retried until they arrive.
+ * Sells `shares` at market, fill-or-kill. Settled shares reach the order
+ * book's balance a little later, so a sell refused for balance is retried
+ * until they arrive.
  */
 async function sellOnceSpendable(
   client: SecureClient,
   tokenId: string,
   shares: string,
-): Promise<void> {
+): Promise<AcceptedOrderResponse> {
   const deadline = Date.now() + SPENDABLE_TIMEOUT_MS;
   for (;;) {
     try {
-      expectAcceptedOrderResponse(
+      return expectAcceptedOrderResponse(
         await client.placeMarketOrder({
+          orderType: OrderType.FOK,
           shares,
           side: OrderSide.SELL,
           tokenId,
         }),
       );
-      return;
     } catch (error) {
       if (
         !(error instanceof RequestRejectedError) ||
