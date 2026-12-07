@@ -95,24 +95,24 @@ export type OrderBookSequence = {
 };
 
 const OrderBookSequenceFieldsSchema = z.object({
-  publisher_epoch: z.string().nullish(),
+  epoch: z.string().nullish(),
   // A quoted or a plain JSON integer, depending on the feed.
-  level_mutation_seq: z
+  seq: z
     .union([z.string().regex(/^\d+$/), z.number().int().nonnegative()])
     .nullish(),
 });
 
 function toOrderBookSequence({
-  publisher_epoch,
-  level_mutation_seq,
+  epoch,
+  seq,
 }: z.infer<typeof OrderBookSequenceFieldsSchema>):
   | OrderBookSequence
   | undefined {
-  if (!publisher_epoch || level_mutation_seq == null) {
+  if (!epoch || seq == null) {
     return undefined;
   }
 
-  return { epoch: publisher_epoch, value: BigInt(level_mutation_seq) };
+  return { epoch, value: BigInt(seq) };
 }
 
 export const MarketBookEventSchema = z
@@ -138,8 +138,8 @@ export const MarketBookEventSchema = z
       tick_size,
       neg_risk,
       last_trade_price,
-      publisher_epoch,
-      level_mutation_seq,
+      epoch,
+      seq,
       hash,
       ...rest
     }) => {
@@ -159,8 +159,8 @@ export const MarketBookEventSchema = z
           negRisk: neg_risk,
           lastTradePrice: last_trade_price,
           sequence: toOrderBookSequence({
-            publisher_epoch,
-            level_mutation_seq,
+            epoch,
+            seq,
           }),
         },
       };
@@ -202,25 +202,15 @@ const PriceChangeSchema = z
     best_ask: OptionalDecimalStringSchema,
   })
   .extend(OrderBookSequenceFieldsSchema.shape)
-  .transform(
-    ({
-      asset_id,
-      best_bid,
-      best_ask,
-      publisher_epoch,
-      level_mutation_seq,
-      hash,
-      ...rest
-    }) => ({
-      ...rest,
-      ...withOrderBookHash(hash),
-      assetId: asset_id,
-      tokenId: asset_id,
-      bestBid: best_bid,
-      bestAsk: best_ask,
-      sequence: toOrderBookSequence({ publisher_epoch, level_mutation_seq }),
-    }),
-  ) satisfies z.ZodType<PriceChange>;
+  .transform(({ asset_id, best_bid, best_ask, epoch, seq, hash, ...rest }) => ({
+    ...rest,
+    ...withOrderBookHash(hash),
+    assetId: asset_id,
+    tokenId: asset_id,
+    bestBid: best_bid,
+    bestAsk: best_ask,
+    sequence: toOrderBookSequence({ epoch, seq }),
+  })) satisfies z.ZodType<PriceChange>;
 
 export type PriceChange = {
   assetId: PositionId | TokenId;

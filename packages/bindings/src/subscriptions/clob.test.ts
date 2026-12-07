@@ -248,9 +248,9 @@ describe('MarketEventSchema', () => {
       bids: [],
       event_type: 'book',
       hash: '',
-      level_mutation_seq: '7',
+      seq: '7',
       market: CONDITION_ID,
-      publisher_epoch: epoch,
+      epoch: epoch,
     });
     const priceChange = MarketEventSchema.parse({
       event_type: 'price_change',
@@ -261,9 +261,9 @@ describe('MarketEventSchema', () => {
           best_ask: '0.6',
           best_bid: '0.4',
           hash: '',
-          level_mutation_seq: '8',
+          seq: '8',
           price: '0.5',
-          publisher_epoch: epoch,
+          epoch: epoch,
           side: 'BUY',
           size: '10',
         },
@@ -314,9 +314,9 @@ describe('MarketEventSchema', () => {
       event_index: 0,
       event_type: 'book',
       item_index: 0,
-      level_mutation_seq: 4,
+      seq: 4,
       market: CONDITION_ID,
-      publisher_epoch: '369c632d-0c9e-45a4-b01c-75126912b0cd',
+      epoch: '369c632d-0c9e-45a4-b01c-75126912b0cd',
       sequence: 8484659824,
       timestamp: '1796200210185',
     });
@@ -335,9 +335,9 @@ describe('MarketEventSchema', () => {
       price_changes: [
         {
           asset_id: '1',
-          level_mutation_seq: 5,
+          seq: 5,
           price: '0.5',
-          publisher_epoch: 'epoch-1',
+          epoch: 'epoch-1',
           side: 'BUY',
           size: '10',
         },
@@ -357,9 +357,9 @@ describe('MarketEventSchema', () => {
       asset_id: '1',
       bids: [],
       event_type: 'book',
-      level_mutation_seq: '18446744073709551615',
+      seq: '18446744073709551615',
       market: CONDITION_ID,
-      publisher_epoch: 'epoch-1',
+      epoch: 'epoch-1',
     });
 
     expect(book).toMatchObject({
@@ -373,9 +373,9 @@ describe('MarketEventSchema', () => {
       asset_id: '1',
       bids: [],
       event_type: 'book',
-      level_mutation_seq: '0',
+      seq: '0',
       market: CONDITION_ID,
-      publisher_epoch: '',
+      epoch: '',
     });
 
     expect(book.payload).toHaveProperty('sequence', undefined);
