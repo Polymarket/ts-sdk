@@ -140,12 +140,18 @@ describe('Combo RFQ integration', () => {
 
       expect(fill.txHash).toMatch(/^0x/);
 
-      // A SELL quote needs the shares the BUY delivered: the BUY quote's
-      // signed-order shares.
-      const shares = result.quote.takerAmount;
+      // Makers quote a SELL only above a minimum size, which one 1 pUSD buy
+      // may not reach, so sell everything held in this combo, including
+      // leftovers from earlier runs.
+      const shares = await heldComboShares(
+        client,
+        result.quote.positionId,
+        result.quote.takerAmount,
+      );
       const sell = await requestSellQuote(client, legPositionIds, shares);
       if (sell.quote === null) {
-        annotate(
+        // The BUY passed, but the sell-back is unverified, so report a skip.
+        skip(
           `No SELL quote for ${shares} shares (${sell.reason}); the combo stays held`,
         );
         return;
@@ -167,7 +173,7 @@ describe('Combo RFQ integration', () => {
             `Acceptance of RFQ ${sellAcceptance.rfqId} failed to execute: ${JSON.stringify(sellAcceptance.error)}`,
           );
         }
-        annotate(
+        skip(
           `SELL acceptance did not execute (${sellAcceptance.reason}); the combo stays held`,
         );
         return;
@@ -180,6 +186,33 @@ describe('Combo RFQ integration', () => {
     },
   );
 });
+
+/**
+ * Returns the shares held in a combo position once they include the
+ * `bought` shares, waiting up to a minute for the position to update.
+ */
+async function heldComboShares(
+  client: SecureClient,
+  positionId: string,
+  bought: string,
+): Promise<string> {
+  const deadline = Date.now() + 60_000;
+  for (;;) {
+    let held: string | undefined;
+    for await (const page of client.listComboPositions()) {
+      const position = page.items.find(
+        (item) => item.positionId === positionId,
+      );
+      if (position !== undefined) {
+        held = position.currentSize;
+        break;
+      }
+    }
+    if (held !== undefined && Number(held) >= Number(bought)) return held;
+    if (Date.now() + 5_000 > deadline) return bought;
+    await delay(5_000);
+  }
+}
 
 /**
  * Requests a SELL quote for `shares`, retrying for up to a minute while the
