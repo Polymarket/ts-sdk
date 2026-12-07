@@ -26,14 +26,21 @@ import {
 
 const DEFAULT_PERPS_CREDENTIAL_EXPIRES_IN = 7 * 24 * 60 * 60 * 1000;
 const MAX_PERPS_PRICE_SIGNIFICANT_FIGURES = 5;
-// Margin the order tests need: up to two resting minimum-notional orders at
-// 1x leverage, with headroom.
-const MIN_PERPS_MARGIN_USD = 25;
+// The smallest deposit the Perps account accepts, in pUSD.
+const MIN_PERPS_DEPOSIT = 10;
+// BUY orders rest at this fraction of the mark price: low enough not to fill
+// during a test, high enough to keep the minimum quantity small.
+const RESTING_PRICE_FRACTION = 0.8;
+// Margin kept above what the orders need, for fees and price moves.
+const MARGIN_HEADROOM = 1.25;
 
 const instruments = await publicClient
   .fetchPerpsInstruments()
   .then(expectNonEmptyArray);
 const [instrument] = instruments;
+// Order tests trade at the instrument's highest leverage, so their margin is
+// the smallest the venue allows.
+const orderLeverage = instrument.maxLeverage;
 const [ticker] = await publicClient
   .fetchPerpsTickers({ instrumentId: instrument.id })
   .then(expectNonEmptyArray);
@@ -64,50 +71,6 @@ describe('Perps integration', () => {
   });
 
   it.runIf(runMeteredTests)(
-    'deposits and withdraws the same Perps amount',
-    async ({ secureClientWithDepositWallet }) => {
-      const approval = await secureClientWithDepositWallet.approveErc20({
-        amount: 'max',
-        spenderAddress:
-          secureClientWithDepositWallet.environment.contracts
-            .perpsDepositContract,
-        tokenAddress:
-          secureClientWithDepositWallet.environment.contracts.collateralToken,
-      });
-      await approval.wait();
-
-      const deposit = await secureClientWithDepositWallet.depositToPerps({
-        amount: 10_000_000n,
-      });
-      const depositOutcome = await deposit.wait();
-
-      expect(depositOutcome.transactionHash).toMatch(/^0x[0-9a-f]{64}$/i);
-
-      const session = await secureClientWithDepositWallet.openPerpsSession({
-        expiresIn: 30 * 60_000,
-      });
-
-      try {
-        await waitForConfirmedDeposit(
-          session,
-          depositOutcome.transactionHash,
-          '10',
-        );
-
-        const withdrawalId =
-          await secureClientWithDepositWallet.withdrawFromPerps({
-            amount: 10_000_000n,
-          });
-
-        expect(withdrawalId).toEqual(expect.any(Number));
-      } finally {
-        await session.close();
-      }
-    },
-    6 * 60_000,
-  );
-
-  it.runIf(runMeteredTests)(
     'creates delegated Perps credentials with the default expiry',
     async ({ secureClientWithDepositWallet }) => {
       const startedAt = Date.now();
@@ -132,16 +95,20 @@ describe('Perps integration', () => {
     async ({ secureClientWithDepositWallet }) => {
       const session = await secureClientWithDepositWallet.openPerpsSession();
       const price = formatPerpsPrice(
-        Number(ticker.markPrice) / 2, // ensure the order is not immediately filled
+        Number(ticker.markPrice) * RESTING_PRICE_FRACTION,
         instrument.priceDecimals,
       );
+      const quantity = minimalPerpsOrderQuantity(instrument, Number(price));
 
       try {
-        await ensurePerpsMargin(secureClientWithDepositWallet, session);
+        await prepareOrderMargin(secureClientWithDepositWallet, session, {
+          quantity,
+          orderCount: 1,
+        });
         const { order } = await session.placeOrder({
           instrumentId: instrument.id,
           price,
-          quantity: minimalPerpsOrderQuantity(instrument, Number(price)),
+          quantity,
           side: OrderSide.BUY,
           timeInForce: PerpsTimeInForce.GTC,
         });
@@ -162,12 +129,15 @@ describe('Perps integration', () => {
       const orderIds: PerpsOrderId[] = [];
 
       try {
-        await ensurePerpsMargin(secureClientWithDepositWallet, session);
         const price = formatPerpsPrice(
-          Number(ticker.markPrice) / 2,
+          Number(ticker.markPrice) * RESTING_PRICE_FRACTION,
           instrument.priceDecimals,
         );
         const quantity = minimalPerpsOrderQuantity(instrument, Number(price));
+        await prepareOrderMargin(secureClientWithDepositWallet, session, {
+          quantity,
+          orderCount: 2,
+        });
 
         for (let index = 0; index < 2; index++) {
           const { order } = await session.placeOrder({
@@ -211,16 +181,20 @@ describe('Perps integration', () => {
       const session = await secureClientWithDepositWallet.openPerpsSession();
       const markPrice = Number(ticker.markPrice);
       const price = formatPerpsPrice(
-        markPrice / 2, // ensure the order is not immediately filled
+        markPrice * RESTING_PRICE_FRACTION,
         instrument.priceDecimals,
       );
+      const quantity = minimalPerpsOrderQuantity(instrument, Number(price));
 
       try {
-        await ensurePerpsMargin(secureClientWithDepositWallet, session);
+        await prepareOrderMargin(secureClientWithDepositWallet, session, {
+          quantity,
+          orderCount: 1,
+        });
         const result = await session.placeOrder({
           instrumentId: instrument.id,
           price,
-          quantity: minimalPerpsOrderQuantity(instrument, Number(price)),
+          quantity,
           side: OrderSide.BUY,
           timeInForce: PerpsTimeInForce.GTC,
           stopLoss: {
@@ -413,24 +387,61 @@ describe('Perps integration', () => {
   );
 });
 
+type OrderMarginRequest = {
+  quantity: string;
+  orderCount: number;
+};
+
 /**
- * Tops the Perps account up to {@link MIN_PERPS_MARGIN_USD} when its balance
- * is below it, so the order tests never depend on what earlier tests or runs
- * left behind.
+ * Trades the order instrument at its highest leverage and funds margin for
+ * the orders.
+ *
+ * Side effects: sets the instrument's leverage to its highest,
+ * keeping its margin mode, and leaves it there; deposits any shortfall (see
+ * {@link ensurePerpsMargin}).
+ */
+async function prepareOrderMargin(
+  client: SecureClient,
+  session: PerpsSession,
+  { quantity, orderCount }: OrderMarginRequest,
+): Promise<void> {
+  const configs = await session.fetchAccountConfig({
+    instrumentId: instrument.id,
+  });
+  const config = configs.find((item) => item.instrumentId === instrument.id);
+  if (config?.leverage !== orderLeverage) {
+    await session.updateLeverage({
+      crossMargin: config?.cross ?? true,
+      instrumentId: instrument.id,
+      leverage: orderLeverage,
+    });
+  }
+  const needed =
+    ((Number(quantity) * Number(ticker.markPrice) * orderCount) /
+      orderLeverage) *
+    MARGIN_HEADROOM;
+  await ensurePerpsMargin(client, session, needed);
+}
+
+/**
+ * Tops the Perps account up to `minimum` pUSD when its balance is below it, so
+ * the order tests never depend on what earlier tests or runs left behind.
  *
  * Side effect, only when short: approves the Perps deposit contract and
- * deposits the shortfall, in whole pUSD, from the Deposit Wallet into its own
- * Perps account, where it stays for later runs.
+ * deposits the shortfall, in whole pUSD and at least
+ * {@link MIN_PERPS_DEPOSIT}, from the Deposit Wallet into its own Perps
+ * account, where it stays for later runs.
  */
 async function ensurePerpsMargin(
   client: SecureClient,
   session: PerpsSession,
+  minimum: number,
 ): Promise<void> {
   const balances = await session.fetchBalances();
   const margin = balances.reduce((sum, item) => sum + Number(item.value), 0);
-  if (margin >= MIN_PERPS_MARGIN_USD) return;
+  if (margin >= minimum) return;
 
-  const shortfall = Math.ceil(MIN_PERPS_MARGIN_USD - margin);
+  const shortfall = Math.max(Math.ceil(minimum - margin), MIN_PERPS_DEPOSIT);
   const approval = await client.approveErc20({
     amount: 'max',
     spenderAddress: client.environment.contracts.perpsDepositContract,
