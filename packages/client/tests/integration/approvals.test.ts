@@ -3,6 +3,7 @@ import {
   SigningError,
   WalletType,
 } from '@polymarket/client';
+import { platformApiKey } from '@polymarket/client/node';
 import { ZERO_ADDRESS } from '@polymarket/types';
 import { vi } from 'vitest';
 import { describe, expect, it, runMeteredTests } from './fixtures';
@@ -185,9 +186,11 @@ describe('Approvals', () => {
 
     it.runIf(runMeteredTests)(
       'submits a combined trading-setup approval workflow for a new Deposit Wallet',
-      async ({ builderAuthentication, environment, randomEoaSigner }) => {
+      async ({ environment, platformKey, randomEoaSigner }) => {
+        // A fresh signer has no approvals yet, so this is the test that covers
+        // first-time setup, including deploying the Deposit Wallet.
         const secureClient = await createSecureClient({
-          apiKey: builderAuthentication,
+          apiKey: platformApiKey(platformKey),
           environment,
           signer: randomEoaSigner,
         });
