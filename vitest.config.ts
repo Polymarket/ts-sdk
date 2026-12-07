@@ -53,8 +53,6 @@ export default defineConfig({
           exclude: [...configDefaults.exclude],
           environment: 'node',
           fileParallelism: false,
-          // Returns leftover positions to collateral around metered runs.
-          globalSetup: ['packages/client/tests/integration/close-positions.ts'],
           setupFiles: [
             'packages/client/tests/integration/sign-in-gate.ts',
             'packages/client/tests/integration/rate-limit-gate.ts',

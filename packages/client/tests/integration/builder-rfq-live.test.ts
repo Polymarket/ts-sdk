@@ -140,14 +140,10 @@ describe('Combo RFQ integration', () => {
 
       expect(fill.txHash).toMatch(/^0x/);
 
-      // Makers quote a SELL only above a minimum size, which one 1 pUSD buy
-      // may not reach, so sell everything held in this combo, including
-      // leftovers from earlier runs.
-      const shares = await heldComboShares(
-        client,
-        result.quote.positionId,
-        result.quote.takerAmount,
-      );
+      // Sell back only the shares this fill bought. Other test runs share the
+      // wallet and can hold the same combo.
+      const shares = result.quote.takerAmount;
+      await waitForComboShares(client, result.quote.positionId, shares);
       const sell = await requestSellQuote(client, legPositionIds, shares);
       if (sell.quote === null) {
         // The BUY passed, but the sell-back is unverified, so report a skip.
@@ -188,14 +184,14 @@ describe('Combo RFQ integration', () => {
 });
 
 /**
- * Returns the shares held in a combo position once they include the
- * `bought` shares, waiting up to a minute for the position to update.
+ * Waits up to a minute for a combo position to hold at least `shares`, so
+ * the SELL quote covers the shares just bought.
  */
-async function heldComboShares(
+async function waitForComboShares(
   client: SecureClient,
   positionId: string,
-  bought: string,
-): Promise<string> {
+  shares: string,
+): Promise<void> {
   const deadline = Date.now() + 60_000;
   for (;;) {
     let held: string | undefined;
@@ -208,8 +204,8 @@ async function heldComboShares(
         break;
       }
     }
-    if (held !== undefined && Number(held) >= Number(bought)) return held;
-    if (Date.now() + 5_000 > deadline) return bought;
+    if (held !== undefined && Number(held) >= Number(shares)) return;
+    if (Date.now() + 5_000 > deadline) return;
     await delay(5_000);
   }
 }
