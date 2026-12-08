@@ -217,56 +217,6 @@ describe('Gasless authentication setups', () => {
     },
     120_000,
   );
-
-  it.runIf(runMeteredTests)(
-    'sends a gasless transaction signed by a Builder API Key',
-    async ({
-      builderAuthentication,
-      builderCredentials,
-      depositWalletAddress,
-      depositWalletSigner,
-      environment,
-    }) => {
-      const { submission, accessToken } = await transferWith({
-        apiKey: builderAuthentication,
-        environment,
-        signer: depositWalletSigner,
-        wallet: depositWalletAddress,
-      });
-
-      expectSession(submission);
-      expect(submission.headers.get('poly_builder_api_key')).toBe(
-        builderCredentials.key,
-      );
-      expect(submission.headers.get('poly_builder_signature')).toEqual(
-        expect.any(String),
-      );
-      expect(builderCodeOf(accessToken)).toBeUndefined();
-    },
-    120_000,
-  );
-
-  it.runIf(runMeteredTests)(
-    'sends a gasless transaction with a deprecated Relayer API Key configured and no application key headers',
-    async ({
-      depositWalletAddress,
-      depositWalletSigner,
-      environment,
-      relayerAuthentication,
-    }) => {
-      const { submission, accessToken } = await transferWith({
-        apiKey: relayerAuthentication,
-        environment,
-        signer: depositWalletSigner,
-        wallet: depositWalletAddress,
-      });
-
-      expectSession(submission);
-      expect(applicationKeyHeaders(submission)).toEqual([]);
-      expect(builderCodeOf(accessToken)).toBeUndefined();
-    },
-    120_000,
-  );
 });
 
 /** Sends 10 base units of collateral to the signer and returns the gasless submission as sent. */

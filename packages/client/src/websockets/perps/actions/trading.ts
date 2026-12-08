@@ -28,7 +28,6 @@ import {
   type PerpsUpdateLeverageBatchResult,
   PerpsUpdateLeverageBatchResultSchema,
   type PerpsUpdateLeverageResult,
-  PerpsUpdateLeverageResultSchema,
 } from '@polymarket/bindings/perps';
 import type {
   PerpsOrderUpdateEvent,
@@ -1608,15 +1607,26 @@ export async function updatePerpsLeverage(
   request: UpdatePerpsLeverageRequest,
 ): Promise<PerpsUpdateLeverageResult> {
   const params = parseUserInput(request, UpdatePerpsLeverageRequestSchema);
-  return await client.executeCommand(
+  const ack = await client.executeCommand(
     {
       op: [
         'updateLeverage',
         [params.instrumentId, params.leverage, params.crossMargin],
       ],
     },
-    PerpsUpdateLeverageResultSchema,
+    PerpsCommandAckSchema,
   );
+  if (ack.status === 'err') {
+    throw new RequestRejectedError(ack.error, { status: 200 });
+  }
+  // The single update acknowledges with a bare status, so the result reports
+  // the configuration the update applied.
+  return {
+    status: ack.status,
+    instrumentId: params.instrumentId,
+    leverage: params.leverage,
+    crossMargin: params.crossMargin,
+  };
 }
 
 const UpdatePerpsLeveragesRequestSchema = z.object({

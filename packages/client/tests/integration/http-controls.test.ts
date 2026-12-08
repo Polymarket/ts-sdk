@@ -6,6 +6,7 @@ import {
   RequestAbortedError,
 } from '@polymarket/client';
 import { fetchTag } from '@polymarket/client/actions';
+import { platformApiKey } from '@polymarket/client/node';
 import { describe, expect, it } from './fixtures';
 
 describe('HTTP request controls', () => {
@@ -131,6 +132,7 @@ describe('HTTP request controls', () => {
     depositWalletAddress,
     depositWalletSigner,
     environment,
+    platformKey,
     secureClientWithDepositWallet,
   }) => {
     let requests = 0;
@@ -139,6 +141,7 @@ describe('HTTP request controls', () => {
       return globalThis.fetch(input, init);
     }
     const client = await createSecureClient({
+      apiKey: platformApiKey(platformKey),
       credentials: secureClientWithDepositWallet.credentials,
       environment,
       fetch,

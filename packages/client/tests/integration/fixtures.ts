@@ -13,7 +13,7 @@ import {
   type Signer,
 } from '@polymarket/client';
 import type { BuilderApiKeyCreds } from '@polymarket/client/node';
-import { builderApiKey } from '@polymarket/client/node';
+import { builderApiKey, platformApiKey } from '@polymarket/client/node';
 import { signerFrom } from '@polymarket/client/viem';
 import type { EvmAddress, PrivateKey } from '@polymarket/types';
 import { expectEvmAddress, expectPrivateKey } from '@polymarket/types';
@@ -86,10 +86,11 @@ export const it: TestAPI<IntegrationFixtures> =
     },
 
     secureClientWithDepositWallet: async (
-      { depositWalletAddress, depositWalletSigner, environment },
+      { depositWalletAddress, depositWalletSigner, environment, platformKey },
       use,
     ) => {
       const secureClient = await createSecureClient({
+        apiKey: platformApiKey(platformKey),
         environment,
         signer: depositWalletSigner,
         wallet: depositWalletAddress,
@@ -168,13 +169,7 @@ export const it: TestAPI<IntegrationFixtures> =
     },
 
     platformKey: async ({ skip }, use) => {
-      // Optional until CI provides a Platform API Key, so it skips in CI too.
-      const value = process.env.POLYMARKET_PLATFORM_API_KEY?.trim() ?? '';
-      if (value === '') {
-        skip('POLYMARKET_PLATFORM_API_KEY is not set');
-      }
-
-      await use(value);
+      await use(loadRequiredEnv('POLYMARKET_PLATFORM_API_KEY', skip).trim());
     },
 
     randomEoaSigner: async ({ skip: _skip }, use) => {
