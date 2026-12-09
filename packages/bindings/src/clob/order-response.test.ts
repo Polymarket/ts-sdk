@@ -45,6 +45,58 @@ describe('OrderResponseSchema', () => {
     }
   });
 
+  it('maps an order canceled at placement to the canceled code', () => {
+    const response = OrderResponseSchema.parse({
+      errorMsg: '',
+      makingAmount: '0',
+      orderID: 'order-3',
+      status: 'canceled',
+      success: true,
+      takingAmount: '0',
+      tradeIDs: [],
+    });
+
+    expect(response).toStrictEqual({
+      ok: false,
+      code: OrderResponseErrorCode.CANCELED,
+      message: 'Order canceled at placement',
+    });
+  });
+
+  it('keeps the venue message of an order canceled after a hold', () => {
+    const response = OrderResponseSchema.parse({
+      errorMsg: 'order was canceled while held',
+      makingAmount: '0',
+      orderID: 'order-4',
+      status: 'canceled',
+      success: true,
+      takingAmount: '0',
+    });
+
+    expect(response).toStrictEqual({
+      ok: false,
+      code: OrderResponseErrorCode.CANCELED,
+      message: 'order was canceled while held',
+    });
+  });
+
+  it('prefers a specific code over canceled when the message names it', () => {
+    const response = OrderResponseSchema.parse({
+      errorMsg:
+        "order couldn't be fully filled. FOK orders are fully filled or killed.",
+      makingAmount: '0',
+      orderID: 'order-5',
+      status: 'canceled',
+      success: true,
+      takingAmount: '0',
+    });
+
+    expect(response).toMatchObject({
+      ok: false,
+      code: OrderResponseErrorCode.FOK_NOT_FILLED,
+    });
+  });
+
   it('maps a post-only mode rejection to the post_only_mode code', () => {
     const response = OrderResponseSchema.parse({
       errorMsg: 'post-only mode: only post-only orders and cancels are allowed',

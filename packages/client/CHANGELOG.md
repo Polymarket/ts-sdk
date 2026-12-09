@@ -51,6 +51,32 @@
 - Updated dependencies [ab72845]
 - Updated dependencies [e6172b5]
   - @polymarket/bindings@1.0.0-next.0
+## 0.22.0
+
+### Minor Changes
+
+- 48ed825: - Make the order book `hash` optional. It is a 40-character lowercase hex `OrderBookHash` when present; a missing, empty, `null` or unrecognized hash parses as `undefined` on the order book, `book` events and price changes.
+  - Add `OrderResponseErrorCode.CANCELED`: an order the venue canceled at placement without filling, for example by self-trade prevention, is now rejected with the `canceled` code instead of an unknown failure.
+  - Add `sequence` to market `book` events and price changes. Compare it across updates for each asset to detect missed book updates. The order book `hash` is legacy; use `sequence` instead.
+  - Ignore a 404 from the balance and allowance refresh during order auto-approval.
+
+### Patch Changes
+
+- Updated dependencies [48ed825]
+  - @polymarket/bindings@0.20.0
+
+## 0.21.0
+
+### Minor Changes
+
+- d9d105e: **Breaking:** Remove the legacy `comments`, `prices.crypto.binance`, `prices.crypto.chainlink`, `prices.crypto.chainlink.twap`, and `prices.equity.pyth` subscription topics, along with their subscription, event, and event-type exports such as `CommentsSubscription`, `CommentsEvent`, `CryptoPricesSubscription`, `CryptoPricesEvent`, `CryptoPricesChainlinkTwapSubscription`, `CryptoPricesChainlinkTwapEvent`, `EquityPricesSubscription`, and `EquityPricesEvent`. The deprecated `rtds` environment endpoint and fork option are also removed. Use `prices.crypto`, `prices.crypto.twap`, and `prices.equity` with a secure client; 30-second TWAP has no replacement. Use `listComments()` to read comments; live comment and reaction events are no longer available. See the [migration guide](https://docs.polymarket.com/api-reference/live-data/migrating-from-rtds#migrate-sdks-to-polybolt).
+
+### Patch Changes
+
+- 8595073: Keep upper-case error identifiers such as `NOT_ALLOWED` as the error `code` on rejected requests.
+- Updated dependencies [d9d105e]
+  - @polymarket/bindings@0.19.0
+
 ## 0.20.1
 
 ### Patch Changes
