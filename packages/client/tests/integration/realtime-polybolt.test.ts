@@ -181,27 +181,38 @@ describe.runIf(runMeteredTests)('realtime price transport', () => {
 
   it('delivers equity TWAP history and updates in the pair quote currency', async ({
     secureClientWithDepositWallet: client,
+    skip,
   }) => {
+    const handle = await client.subscribe([
+      { topic: 'prices.equity.twap', symbol: 'USDJPY' },
+    ]);
+    const timeout = setTimeout(() => {
+      void handle.close();
+    }, 15_000);
     try {
-      for (const type of ['subscribe', 'update'] as const) {
-        const event = await first(
-          await client.subscribe([
-            {
-              topic: 'prices.equity.twap',
-              symbol: 'USDJPY',
-            },
-          ]),
-          (event) => event.type === type,
-        );
+      let update: unknown;
+      for await (const event of handle) {
         expect(event.topic).toBe('prices.equity.twap');
         expect(event.payload.symbol).toBe('usdjpy');
         expect(event.payload.windowSeconds).toBe(60);
         expect(typeof event.payload.source).toBe('string');
         expect(event.payload.source).not.toBe('');
-        if (event.type === 'update')
-          expect(typeof event.payload.value).toBe('string');
+        if (event.type === 'subscribe') {
+          // Without recent history the feed is not publishing, so no update
+          // would arrive.
+          if (event.payload.data.length === 0)
+            skip(
+              'USDJPY has no recent TWAP history; live updates are unavailable.',
+            );
+          continue;
+        }
+        expect(typeof event.payload.value).toBe('string');
+        update = event;
+        break;
       }
+      expect(update, 'No TWAP update within 15 seconds.').toBeDefined();
     } finally {
+      clearTimeout(timeout);
       await client.closeSubscriptions();
     }
   });
