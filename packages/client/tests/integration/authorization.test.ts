@@ -132,7 +132,7 @@ describe('authorization', () => {
       await expect(
         authorization.authorize(
           { method: 'GET', path: '/v1/builders/trades' },
-          { authenticated: true },
+          { auth: 'session' },
         ),
       ).rejects.toBeInstanceOf(SigningError);
     });
@@ -149,7 +149,7 @@ describe('authorization', () => {
       await expect(
         authorization.authorize(
           { method: 'GET', path: '/v1/builders/trades' },
-          { authenticated: true },
+          { auth: 'session' },
         ),
       ).rejects.toBeInstanceOf(SigningError);
     });

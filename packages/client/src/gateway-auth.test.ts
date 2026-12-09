@@ -515,11 +515,11 @@ describe('gateway public authentication boundary', () => {
         resolvePlatformKey.mock.calls.map(([request, context]) => [
           request.path,
           request.body,
-          context.authenticated,
+          context.auth,
         ]),
       ).toEqual([
-        ['/v1/auth/refresh', undefined, true],
-        ['/v1/auth/bind', undefined, true],
+        ['/v1/auth/refresh', undefined, 'session'],
+        ['/v1/auth/bind', undefined, 'session'],
       ]);
       expect(client.account.wallet).toBe(address);
       expect(client.credentials).toEqual({
@@ -1025,7 +1025,7 @@ it.each([
 it.each([
   ['endpoint defaults', undefined, 'default-key'],
   ['platform adapter', platformApiKey('adapter-key'), 'adapter-key'],
-] as const)('uses the key from %s only on public requests', async (_source, apiKey, expectedKey) => {
+] as const)('sends the key from %s on raw public requests regardless of path', async (_source, apiKey, expectedKey) => {
   const requests: Request[] = [];
   const client = createPublicClient({
     apiKey,
@@ -1051,8 +1051,8 @@ it.each([
   await client.predictions.post('/v1/auth/logout');
   expect(requests.map(({ headers }) => headers.get('x-api-key'))).toEqual([
     expectedKey,
-    null,
-    null,
+    expectedKey,
+    expectedKey,
   ]);
   expect(
     requests.every(

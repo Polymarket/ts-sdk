@@ -72,9 +72,12 @@ export type ApiKeyAuthorizationOptions = {
 };
 
 /** @internal */
+export type ApiKeyRequestAuth = 'public' | 'session';
+
+/** @internal */
 export type ApiKeyRequestContext = ApiKeyAuthorizationOptions & {
-  /** True when this request uses an existing session, whether by bearer token or cookie. */
-  authenticated: boolean;
+  /** Session requests use existing bearer or cookie credentials. */
+  auth: ApiKeyRequestAuth;
 };
 
 export interface ApiKeyAuthorization {

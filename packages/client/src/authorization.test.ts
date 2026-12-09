@@ -16,7 +16,7 @@ describe('remoteBuilderSigning cancellation', () => {
     assert.isDefined(authorization.authorize);
     const operation = authorization.authorize(
       { method: 'GET', path: '/v1/builders/trades' },
-      { authenticated: true, fetch, signal: controller.signal },
+      { auth: 'session', fetch, signal: controller.signal },
     );
     const rejected = expect(operation).rejects.toMatchObject({
       name: 'RequestAbortedError',

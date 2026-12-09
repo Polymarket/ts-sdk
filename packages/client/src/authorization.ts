@@ -39,15 +39,10 @@ export class PlatformApiKeyAuthorization implements ApiKeyAuthorization {
   }
 
   authorize(
-    { path }: ApiKeyAuthorizationRequest,
-    { authenticated }: ApiKeyRequestContext,
+    _request: ApiKeyAuthorizationRequest,
+    { auth }: ApiKeyRequestContext,
   ): HeadersInit {
-    if (authenticated) return {};
-    // A public client can call these session endpoints directly.
-    const pathname = path.split('?', 1)[0];
-    if (pathname === '/v1/auth/refresh' || pathname === '/v1/auth/logout')
-      return {};
-    return { 'X-API-Key': this.#key };
+    return auth === 'public' ? { 'X-API-Key': this.#key } : {};
   }
 }
 

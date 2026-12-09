@@ -20,12 +20,10 @@ describe('platform adapters', () => {
   it('adds a platform key only to public requests and keeps it out of logs', async () => {
     const adapter = platformApiKey(key);
     const request = { method: 'GET', path: '/v1/events' } as const;
-    expect(
-      await adapter.authorize?.(request, { authenticated: false }),
-    ).toEqual({ 'X-API-Key': key });
-    expect(await adapter.authorize?.(request, { authenticated: true })).toEqual(
-      {},
-    );
+    expect(await adapter.authorize?.(request, { auth: 'public' })).toEqual({
+      'X-API-Key': key,
+    });
+    expect(await adapter.authorize?.(request, { auth: 'session' })).toEqual({});
     expect(inspect(adapter, { depth: 10 })).not.toContain(key);
     expect(
       relayerApiKey({ key: 'synthetic-relayer', address: signer }).authorize,

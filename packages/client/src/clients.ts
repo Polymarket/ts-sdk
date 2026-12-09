@@ -67,7 +67,7 @@ import { JsonRpcClient } from './rpc';
 import type { ServiceRequest } from './ServiceClient';
 import { ServiceClient } from './ServiceClient';
 import { AuthSession } from './session';
-import type { ApiKeyAuthorization, Signer } from './types';
+import type { ApiKeyAuthorization, ApiKeyRequestAuth, Signer } from './types';
 import type { AccountIdentity } from './wallet';
 import {
   deriveBeaconDepositWalletAddress,
@@ -276,7 +276,7 @@ function clientConfigFrom({
 async function gatewayKeyHeaders(
   config: ClientConfig,
   request: ServiceRequest,
-  scope: 'public' | 'session',
+  auth: ApiKeyRequestAuth,
 ): Promise<Headers> {
   const headers = new Headers();
   if (!config.requestKeys.length) return headers;
@@ -287,7 +287,7 @@ async function gatewayKeyHeaders(
   for (const key of config.requestKeys) {
     const extra = await key.authorize?.(
       { method, path, body },
-      { authenticated: scope === 'session', fetch: config.fetch, signal },
+      { auth, fetch: config.fetch, signal },
     );
     for (const [name, value] of new Headers(extra)) headers.set(name, value);
   }
@@ -296,7 +296,7 @@ async function gatewayKeyHeaders(
 
 function createAuthService(
   config: ClientConfig,
-  scope: 'public' | 'session',
+  auth: ApiKeyRequestAuth,
 ): ServiceClient {
   const headers = new Headers(config.sessionEnvironment.predictions.headers);
   headers.set('POLYMARKET_CLIENT', createClientMetadata());
@@ -305,7 +305,7 @@ function createAuthService(
     fetch: protectRequestErrors(config.fetch, true),
     root: config.environment.predictions.rest,
     headers,
-    resolveHeaders: (request) => gatewayKeyHeaders(config, request, scope),
+    resolveHeaders: (request) => gatewayKeyHeaders(config, request, auth),
   });
 }
 
