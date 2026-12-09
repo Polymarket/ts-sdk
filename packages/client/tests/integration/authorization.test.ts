@@ -553,6 +553,7 @@ describe('authorization', () => {
       platformKey,
     }) => {
       const apiKey = platformApiKey(platformKey);
+      const resolvePlatformKey = vi.spyOn(apiKey, 'authorizeGateway');
       const publicClient = createPublicClient({ apiKey, environment });
       const secureClient = await createSecureClient({
         apiKey,
@@ -563,9 +564,12 @@ describe('authorization', () => {
       const fetchSpy = vi.spyOn(globalThis, 'fetch');
       try {
         await publicClient.listTags({ pageSize: 1 }).firstPage();
+        resolvePlatformKey.mockClear();
         await secureClient.listOpenOrders().firstPage();
         const ended = await secureClient.endAuthentication();
+        expect(resolvePlatformKey).not.toHaveBeenCalled();
         await ended.listTags({ pageSize: 1 }).firstPage();
+        expect(resolvePlatformKey).toHaveBeenCalled();
       } finally {
         vi.restoreAllMocks();
       }

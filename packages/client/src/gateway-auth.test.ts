@@ -233,6 +233,7 @@ describe('gateway public authentication boundary', () => {
       walletSetup: false,
     });
     expect(secure.credentials).toBeNull();
+    expect(secure).not.toHaveProperty('apiKey');
     expect(secure.identity).toEqual(signerOnly.identity);
     await expect(secure.bindCredentials({ wallet })).resolves.toBeNull();
     expect(secure.identity).toEqual({ signer: address, wallet, walletType: 3 });
@@ -467,6 +468,8 @@ describe('gateway public authentication boundary', () => {
     const paths: string[] = [];
     const changed = vi.fn();
     const walletSigner = signer();
+    const apiKey = platformApiKey('synthetic-platform-key');
+    const resolvePlatformKey = vi.spyOn(apiKey, 'authorizeGateway');
     const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
       const request = new Request(input, init);
       expect(request.headers.has('x-api-key')).toBe(false);
@@ -488,7 +491,7 @@ describe('gateway public authentication boundary', () => {
       throw new Error(`Unexpected route: ${path}`);
     });
     const client = await createSecureClient({
-      apiKey: platformApiKey('synthetic-platform-key'),
+      apiKey,
       environment: forkEnvironmentConfig(
         {
           name: 'session-headers',
@@ -509,6 +512,8 @@ describe('gateway public authentication boundary', () => {
     });
     try {
       expect(paths).toEqual(['/v1/auth/refresh', '/v1/auth/bind']);
+      expect(client).not.toHaveProperty('apiKey');
+      expect(resolvePlatformKey).not.toHaveBeenCalled();
       expect(client.account.wallet).toBe(address);
       expect(client.credentials).toEqual({
         accessToken: bound.accessToken,

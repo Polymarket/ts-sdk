@@ -100,15 +100,13 @@ type CookieLogin = {
   login(request: LoginRequest): Promise<null>;
 };
 
-type PublicContext = {
+type ClientContext = {
   /** @internal */
   fetch?: Fetch;
   /** @internal */
-  apiKey?: ApiKeyAuthorization;
+  builderHeaders?: RequestHeadersResolver;
   /** @internal */
   environment: EnvironmentConfig;
-  /** @internal */
-  onRateLimitUpdate?: RateLimitUpdateListener;
   /** @internal */
   predictions: ServiceClient;
   /** @internal */
@@ -148,24 +146,19 @@ type DecoratorSecureActions<TDecorator extends ClientDecorator> =
     ? TSecureActions
     : never;
 
-/** Adds API-key headers to the Predictions operations that the key's credential family covers. */
-function authorizePredictionsRequest(
-  context: PublicContext,
-  request: ServiceRequest,
-): Promise<HeadersInit> {
-  const apiKey = context.apiKey;
-  const signing =
-    apiKey === undefined
-      ? undefined
-      : predictionSigningRequest(request, apiKey);
-  if (apiKey === undefined || signing === undefined) return Promise.resolve({});
-  return apiKey.authorize(signing, {
-    fetch: context.fetch,
-    signal: request.signal,
-  });
+function builderRequestHeaders({
+  apiKey,
+  fetch,
+}: PublicClientConfig): RequestHeadersResolver | undefined {
+  if (!apiKey?.isBuilderKey) return undefined;
+  return async (request) => {
+    const signing = predictionSigningRequest(request, apiKey);
+    if (signing === undefined) return {};
+    return apiKey.authorize(signing, { fetch, signal: request.signal });
+  };
 }
 
-abstract class AbstractClient<TContext extends PublicContext> {
+abstract class AbstractClient<TContext extends ClientContext> {
   // Keep the backing context off the public object shape so accidental
   // client logs do not print secure credentials.
   readonly #context: TContext;
@@ -188,7 +181,7 @@ abstract class AbstractClient<TContext extends PublicContext> {
    * Service client for prediction requests using the configured endpoint.
    * Requests return promises with parsed response data.
    *
-   * @experimental For the polymarket.com UI. External consumers should not adopt this API. Breaking changes may occur in any release, including patch releases.
+   * @experimental External consumers should not adopt this API. Breaking changes may occur in any release, including patch releases.
    */
   get predictions(): ServiceClient {
     return this.context.predictions;
@@ -214,11 +207,6 @@ abstract class AbstractClient<TContext extends PublicContext> {
     return this.context.webSockets;
   }
 
-  /** @internal Application-key adapter the client is configured with. */
-  get apiKey(): ApiKeyAuthorization | undefined {
-    return this.context.apiKey;
-  }
-
   /** @internal Fetch implementation the client is configured with. */
   get fetch(): Fetch | undefined {
     return this.context.fetch;
@@ -226,7 +214,7 @@ abstract class AbstractClient<TContext extends PublicContext> {
 
   /** @internal */
   get hasBuilderApiKey(): boolean {
-    return this.context.apiKey?.isBuilderKey ?? false;
+    return this.context.builderHeaders !== undefined;
   }
 
   constructor(context: TContext) {
@@ -237,7 +225,7 @@ abstract class AbstractClient<TContext extends PublicContext> {
   protected resolveRequestHeaders(
     request: ServiceRequest,
   ): Promise<HeadersInit> {
-    return authorizePredictionsRequest(this.context, request);
+    return this.context.builderHeaders?.(request) ?? Promise.resolve({});
   }
 
   protected rememberDecorator(decorator: ClientDecorator): void {
@@ -261,13 +249,46 @@ const SecureClientInputSchema = AuthenticationInputSchema.extend({
   },
 );
 
-type PublicClientConfig = {
+type ClientConfig = {
   authMode?: AuthMode;
   fetch?: Fetch;
   environment: EnvironmentConfig;
-  apiKey?: ApiKeyAuthorization;
   onRateLimitUpdate?: RateLimitUpdateListener;
 };
+
+type PublicClientConfig = ClientConfig & {
+  apiKey?: ApiKeyAuthorization;
+  sessionEnvironment: EnvironmentConfig;
+};
+
+function publicClientConfig({
+  apiKey,
+  authMode,
+  environment = production,
+  fetch,
+  onRateLimitUpdate,
+}: PublicClientOptions<AuthMode>): PublicClientConfig {
+  const endpoint = environment.predictions;
+  let sessionEnvironment = environment;
+  if (endpoint.headers !== undefined) {
+    // A platform key supplied as a default header also belongs to the public client.
+    const shared = Object.entries(endpoint.headers).filter(
+      ([name]) => name.toLowerCase() !== 'x-api-key',
+    );
+    sessionEnvironment = {
+      ...environment,
+      predictions: { ...endpoint, headers: Object.fromEntries(shared) },
+    };
+  }
+  return {
+    apiKey,
+    authMode,
+    environment,
+    sessionEnvironment,
+    fetch,
+    onRateLimitUpdate,
+  };
+}
 
 async function resolvePublicGatewayHeaders(
   config: PublicClientConfig,
@@ -286,20 +307,12 @@ async function resolvePublicGatewayHeaders(
   return headers;
 }
 
-function sessionGatewayHeaders(environment: EnvironmentConfig): Headers {
-  const headers = new Headers(environment.predictions.headers);
-  headers.delete('X-API-Key');
-  return headers;
-}
-
 // Only the public client supplies a platform-key resolver to establish a session.
 function createAuthService(
-  config: Pick<PublicClientConfig, 'authMode' | 'environment' | 'fetch'>,
+  config: ClientConfig,
   resolveHeaders?: RequestHeadersResolver,
 ): ServiceClient {
-  const headers = resolveHeaders
-    ? new Headers(config.environment.predictions.headers)
-    : sessionGatewayHeaders(config.environment);
+  const headers = new Headers(config.environment.predictions.headers);
   headers.set('POLYMARKET_CLIENT', createClientMetadata());
   return new ServiceClient({
     credentials: config.authMode === 'cookie' ? 'include' : undefined,
@@ -338,14 +351,18 @@ class BasePublicClient<
   TPublicActions extends ClientActions = ClientActions,
   TSecureActions extends ClientActions = TPublicActions,
   Mode extends AuthMode = AuthMode,
-> extends AbstractClient<PublicContext> {
+> extends AbstractClient<ClientContext> {
   readonly #authMode: AuthMode;
+  readonly #config: PublicClientConfig;
+  /** @internal Application-key adapter for public requests and session creation. */
+  get apiKey(): ApiKeyAuthorization | undefined {
+    return this.#config.apiKey;
+  }
   constructor(config: PublicClientConfig) {
     super({
-      apiKey: config.apiKey,
+      builderHeaders: builderRequestHeaders(config),
       environment: config.environment,
       fetch: config.fetch,
-      onRateLimitUpdate: config.onRateLimitUpdate,
       predictions: createPredictionsService(config, (request) =>
         this.resolveRequestHeaders(request),
       ),
@@ -376,6 +393,7 @@ class BasePublicClient<
         }),
       },
     });
+    this.#config = config;
     this.#authMode = parseUserInput(config.authMode, AuthModeSchema);
     if (this.#authMode === 'cookie')
       Object.assign(this, {
@@ -494,13 +512,10 @@ class BasePublicClient<
       'bearer'
     >({
       onCredentialsChanged,
-      account: account,
-      apiKey: this.context.apiKey,
+      ...sessionClientConfig(this.#config),
+      account,
       credentials,
       metadata,
-      environment: this.environment,
-      onRateLimitUpdate: this.context.onRateLimitUpdate,
-      fetch: this.context.fetch,
       signer,
     });
 
@@ -570,6 +585,7 @@ class BaseSecureClient<
   Mode extends AuthMode = AuthMode,
 > extends AbstractClient<SecureContext> {
   #hasEndedAuthentication = false;
+  readonly #createPublicClient: () => BasePublicClient;
   #binding = false;
   readonly #requestTokens = new WeakMap<AbortSignal, string>();
   #endingAuthentication:
@@ -635,7 +651,7 @@ class BaseSecureClient<
     predictions = new AuthenticatedServiceClient({
       credentials: config.authMode === 'cookie' ? 'include' : undefined,
       fetch: protectedFetch,
-      headers: sessionGatewayHeaders(config.environment),
+      headers: config.environment.predictions.headers,
       root: config.environment.predictions.rest,
       onRateLimitUpdate: config.onRateLimitUpdate,
       refreshToken: (signal) => this.refreshTokens(signal),
@@ -692,10 +708,9 @@ class BaseSecureClient<
       },
       session,
       cookieSession,
-      apiKey: config.apiKey,
+      builderHeaders: config.builderHeaders,
       environment: config.environment,
       fetch: config.fetch,
-      onRateLimitUpdate: config.onRateLimitUpdate,
       signer: config.signer,
       predictions,
       auth,
@@ -739,6 +754,7 @@ class BaseSecureClient<
         }),
       },
     });
+    this.#createPublicClient = config.createPublicClient;
   }
 
   override get predictions(): AuthenticatedServiceClient {
@@ -760,9 +776,7 @@ class BaseSecureClient<
   ): Promise<HeadersInit> {
     const context = this.#requestContext(request);
     // The Platform API Key establishes the session; requests on it carry only the session.
-    return this.resolveSecureHeaders(request, (request) =>
-      authorizePredictionsRequest(context, request),
-    );
+    return this.resolveSecureHeaders(request, context.builderHeaders);
   }
 
   protected async resolveSecureHeaders(
@@ -1058,15 +1072,7 @@ class BaseSecureClient<
       this.webSockets.perpsSession.shutdown(),
       this.context.session && this.webSockets.rfqQuoter.shutdown(),
     ]);
-    const {
-      apiKey,
-      environment,
-      onRateLimitUpdate,
-      fetch,
-      session,
-      cookieSession,
-      auth,
-    } = this.context;
+    const { session, cookieSession, auth } = this.context;
     this.endAuthenticationLifecycle();
 
     try {
@@ -1084,13 +1090,7 @@ class BaseSecureClient<
       await closingResources;
     }
 
-    const client = new BasePublicClient<TPublicActions, TSecureActions, Mode>({
-      authMode: session === undefined ? 'cookie' : 'bearer',
-      apiKey,
-      environment,
-      onRateLimitUpdate,
-      fetch,
-    });
+    const client = this.#createPublicClient();
 
     for (const decorator of this.decorators) {
       client.extend(decorator);
@@ -1100,7 +1100,7 @@ class BaseSecureClient<
   }
 }
 
-type SecureContext = PublicContext & {
+type SecureContext = ClientContext & {
   predictions: AuthenticatedServiceClient;
   /** @internal */
   account: AccountIdentity;
@@ -1114,7 +1114,20 @@ type SecureContext = PublicContext & {
   webSockets: SecureWebSocketManagers;
 };
 
-type SecureClientConfig = PublicClientConfig & {
+function sessionClientConfig(config: PublicClientConfig) {
+  return {
+    authMode: config.authMode,
+    environment: config.sessionEnvironment,
+    fetch: config.fetch,
+    onRateLimitUpdate: config.onRateLimitUpdate,
+    builderHeaders: builderRequestHeaders(config),
+    createPublicClient: () => new BasePublicClient(config),
+  };
+}
+
+type SecureClientConfig = ClientConfig & {
+  builderHeaders?: RequestHeadersResolver;
+  createPublicClient: () => BasePublicClient;
   account: AccountIdentity;
   metadata: { identity: IssuedIdentity; expiresIn: number };
   onCredentialsChanged?: CredentialsChanged;
@@ -1286,13 +1299,9 @@ export function createPublicClient(
 export function createPublicClient(
   options: PublicClientOptions<AuthMode> = {},
 ): PublicClient<PublicActions, SecureActions<AuthMode>, AuthMode> {
-  return new BasePublicClient<ClientActions, ClientActions, AuthMode>({
-    authMode: options.authMode,
-    environment: options.environment ?? production,
-    apiKey: options.apiKey,
-    onRateLimitUpdate: options.onRateLimitUpdate,
-    fetch: options.fetch,
-  }).extend(allActions);
+  return new BasePublicClient<ClientActions, ClientActions, AuthMode>(
+    publicClientConfig(options),
+  ).extend(allActions);
 }
 
 export type CreateSecureClientError =
@@ -1375,13 +1384,11 @@ export async function createSecureClient(
   }
   const signerAddress = parseUserInput(address, EvmAddressSchema);
   const authMode = parseUserInput(options.authMode, AuthModeSchema);
+  const publicConfig = publicClientConfig(options);
   if (authMode === 'cookie') {
     if (params.credentials !== undefined || params.nonce !== undefined)
       throw new UserInputError('A cookie session uses browser credentials.');
-    const config = {
-      ...options,
-      environment: options.environment ?? production,
-    };
+    const config = sessionClientConfig(publicConfig);
     const auth = createAuthService(config);
     const metadata = await auth.get('/v1/auth/session', {
       schema: CookieSessionResponseSchema,
@@ -1435,12 +1442,9 @@ export async function createSecureClient(
     }
     return decorated;
   }
-  const client = createPublicClient({
-    environment: options.environment,
-    apiKey: options.apiKey,
-    onRateLimitUpdate: options.onRateLimitUpdate,
-    fetch: options.fetch,
-  });
+  const client = new BasePublicClient<ClientActions, ClientActions, 'bearer'>(
+    publicConfig,
+  ).extend(allActions);
   let credentials: BearerCredentials;
   let wallet: EvmAddress;
   let account: AccountIdentity;
@@ -1586,10 +1590,13 @@ export async function createSecureClient(
       if (!restored) {
         if (secureClient !== undefined) await secureClient.endAuthentication();
         else
-          await createAuthService(client).post('/v1/auth/logout', {
-            headers: { Authorization: `Bearer ${credentials.accessToken}` },
-            responseType: 'empty',
-          });
+          await createAuthService(sessionClientConfig(publicConfig)).post(
+            '/v1/auth/logout',
+            {
+              headers: { Authorization: `Bearer ${credentials.accessToken}` },
+              responseType: 'empty',
+            },
+          );
       } else if (secureClient !== undefined) {
         secureClient.closeAuthenticationSession();
         await secureClient.closeSubscriptions();
