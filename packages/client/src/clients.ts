@@ -34,7 +34,7 @@ import {
 } from './actions/identity';
 import { PlatformApiKeyAuthorization } from './authorization';
 import { createClientMetadata } from './client-metadata';
-import { CookieSession } from './cookie-session';
+import { CookieSession, restoreCookieSession } from './cookie-session';
 import {
   type ClientCredentials,
   ClientCredentialsSchema,
@@ -1301,6 +1301,7 @@ export const CreateSecureClientError = makeErrorGuard(
  * before the client is returned, and credentials without a wallet are bound to
  * the requested wallet. The returned client always has an account wallet.
  * Pass `walletSetup: false` to skip wallet discovery, binding and deployment.
+ * In cookie mode, a 401 from the session lookup triggers one refresh and a second lookup.
  *
  * @example
  * ```ts
@@ -1351,9 +1352,7 @@ export async function createSecureClient(
       throw new UserInputError('A cookie session uses browser credentials.');
     const environment = clientConfig.sessionEnvironment;
     const auth = createAuthService(clientConfig, 'session');
-    const metadata = await auth.get('/v1/auth/session', {
-      schema: CookieSessionResponseSchema,
-    });
+    const metadata = await restoreCookieSession(auth, params.onRefreshFailed);
     if (!isSameEvmAddress(metadata.identity.signer, signerAddress))
       throw new UserInputError(
         'The browser session belongs to a different signer.',

@@ -26,6 +26,26 @@ export type RefreshFailed = (
   error: RefreshCredentialsError,
 ) => void | Promise<void>;
 
+/** Listener failures must not delay renewal or replace the error returned to callers. @internal */
+export function notifyRefreshFailed(
+  listener: RefreshFailed | undefined,
+  cause: unknown,
+): void {
+  if (listener === undefined) return;
+  const error = asRefreshError(cause);
+  try {
+    void Promise.resolve(listener(error)).catch(() => undefined);
+  } catch {
+    /* Listener errors belong to the application. */
+  }
+}
+
+function asRefreshError(cause: unknown): RefreshCredentialsError {
+  return RefreshCredentialsError.isError(cause)
+    ? cause
+    : new UnexpectedResponseError('Session renewal failed.');
+}
+
 export const RENEWAL_LEAD_MS = 30_000;
 
 /** Schedules renewal and reports its outcome for both credential delivery modes. @internal */
@@ -93,14 +113,12 @@ export class SessionRenewal {
         return result;
       } catch (cause) {
         this.assertActive();
-        const error = RefreshCredentialsError.isError(cause)
-          ? cause
-          : new UnexpectedResponseError('Session renewal failed.');
+        const error = asRefreshError(cause);
         if (!isTransient(error)) {
           this.#failure = error;
           clearTimeout(this.#timer);
           for (const listener of this.#endListeners) listener(error);
-          this.#notify(error);
+          notifyRefreshFailed(this.#onRefreshFailed, error);
           throw error;
         }
 
@@ -113,20 +131,10 @@ export class SessionRenewal {
         const backoff = Math.min(30_000, 1_000 * 2 ** this.#retries);
         this.#after(Math.max(backoff, retryAfter));
         this.#retries++;
-        if (this.#retries === 1) this.#notify(error);
+        if (this.#retries === 1)
+          notifyRefreshFailed(this.#onRefreshFailed, error);
         throw error;
       }
-    }
-  }
-
-  #notify(error: RefreshCredentialsError): void {
-    // A listener cannot delay renewal or replace the error returned to callers.
-    try {
-      void Promise.resolve(this.#onRefreshFailed?.(error)).catch(
-        () => undefined,
-      );
-    } catch {
-      /* Listener errors belong to the application. */
     }
   }
 

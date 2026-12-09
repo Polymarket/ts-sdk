@@ -163,8 +163,10 @@ describe('gateway public authentication boundary', () => {
     vi.useFakeTimers();
     const walletSigner = signer();
     let revoked = false;
+    let accessExpired = false;
     const calls: string[] = [];
     const signerOnly = { identity: { signer: address }, expiresIn: 300 };
+    let metadata = signerOnly;
     const wallet = deriveBeaconDepositWalletAddress(
       address,
       environment.walletDerivation,
@@ -197,17 +199,25 @@ describe('gateway public authentication boundary', () => {
           });
         case '/v1/auth/migrate':
         case '/v1/auth/login':
-        case '/v1/auth/session':
           return Response.json(signerOnly);
+        case '/v1/auth/session':
+          return accessExpired
+            ? Response.json({ code: 'unauthorized' }, { status: 401 })
+            : Response.json(metadata);
         case '/v1/auth/refresh':
           expect(request.method).toBe('POST');
           expect(request.body).toBeNull();
           expect(request.headers.has('content-type')).toBe(false);
-          return revoked
-            ? Response.json({ code: 'invalid_refresh_token' }, { status: 401 })
-            : Response.json(bound);
+          if (revoked)
+            return Response.json(
+              { code: 'invalid_refresh_token' },
+              { status: 401 },
+            );
+          accessExpired = false;
+          return Response.json(metadata);
         case '/v1/auth/bind':
-          return Response.json(bound);
+          metadata = bound;
+          return Response.json(metadata);
         case '/v1/orders':
           return Response.json([]);
         case '/v1/auth/logout':
@@ -228,6 +238,8 @@ describe('gateway public authentication boundary', () => {
         credentials: l2Credentials,
       }),
     ).resolves.toBeNull();
+    // The next visit starts with only the refresh cookie.
+    accessExpired = true;
     const onCredentialsChanged = vi.fn();
     const onRefreshFailed = vi.fn();
     const secure = await createSecureClient({
@@ -264,6 +276,8 @@ describe('gateway public authentication boundary', () => {
       '/v1/auth/challenge',
       '/v1/auth/login',
       '/v1/auth/migrate',
+      '/v1/auth/session',
+      '/v1/auth/refresh',
       '/v1/auth/session',
       '/v1/auth/bind',
       '/v1/auth/refresh',
