@@ -196,8 +196,12 @@ describe('gateway public authentication boundary', () => {
         case '/v1/auth/login':
         case '/v1/auth/session':
           return Response.json(signerOnly);
-        case '/v1/auth/bind':
         case '/v1/auth/refresh':
+          expect(request.method).toBe('POST');
+          expect(request.body).toBeNull();
+          expect(request.headers.has('content-type')).toBe(false);
+          return Response.json(bound);
+        case '/v1/auth/bind':
           return Response.json(bound);
         case '/v1/orders':
           return Response.json([]);
