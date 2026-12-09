@@ -7,9 +7,7 @@ try {
   for await (const event of stream) {
     console.log(
       'Sports event update:',
-      event.payload.homeTeam,
-      'vs',
-      event.payload.awayTeam,
+      event.payload.slug ?? event.payload.gameId,
       'score',
       event.payload.score,
     );
