@@ -32,6 +32,7 @@ import {
   type LoginRequest,
   type MigrateCredentialsRequest,
 } from './actions/identity';
+import { PlatformAuthorization } from './authorization';
 import { createClientMetadata } from './client-metadata';
 import { CookieSession } from './cookie-session';
 import {
@@ -59,12 +60,11 @@ import {
   UserInputError,
 } from './errors';
 import { parseUserInput } from './input';
-import { predictionSigningRequest } from './prediction-signing';
 import type { RateLimitUpdateListener } from './rate-limit';
 import { protectRequestErrors, redactRequestError } from './request-errors';
 import type { Fetch } from './request-options';
 import { JsonRpcClient } from './rpc';
-import type { RequestHeadersResolver, ServiceRequest } from './ServiceClient';
+import type { ServiceRequest } from './ServiceClient';
 import { ServiceClient } from './ServiceClient';
 import { AuthSession } from './session';
 import type { ApiKeyAuthorization, Signer } from './types';
@@ -104,7 +104,7 @@ type ClientContext = {
   /** @internal */
   fetch?: Fetch;
   /** @internal */
-  builderHeaders?: RequestHeadersResolver;
+  apiKey?: ApiKeyAuthorization;
   /** @internal */
   environment: EnvironmentConfig;
   /** @internal */
@@ -145,18 +145,6 @@ type DecoratorSecureActions<TDecorator extends ClientDecorator> =
   >
     ? TSecureActions
     : never;
-
-function builderRequestHeaders({
-  apiKey,
-  fetch,
-}: PublicClientConfig): RequestHeadersResolver | undefined {
-  if (!apiKey?.isBuilderKey) return undefined;
-  return async (request) => {
-    const signing = predictionSigningRequest(request, apiKey);
-    if (signing === undefined) return {};
-    return apiKey.authorize(signing, { fetch, signal: request.signal });
-  };
-}
 
 abstract class AbstractClient<TContext extends ClientContext> {
   // Keep the backing context off the public object shape so accidental
@@ -214,18 +202,12 @@ abstract class AbstractClient<TContext extends ClientContext> {
 
   /** @internal */
   get hasBuilderApiKey(): boolean {
-    return this.context.builderHeaders !== undefined;
+    return this.context.apiKey?.isBuilderKey === true;
   }
 
   constructor(context: TContext) {
     this.#context = context;
     this.#decorators = [];
-  }
-
-  protected resolveRequestHeaders(
-    request: ServiceRequest,
-  ): Promise<HeadersInit> {
-    return this.context.builderHeaders?.(request) ?? Promise.resolve({});
   }
 
   protected rememberDecorator(decorator: ClientDecorator): void {
@@ -254,93 +236,90 @@ type ClientConfig = {
   fetch?: Fetch;
   environment: EnvironmentConfig;
   onRateLimitUpdate?: RateLimitUpdateListener;
-};
-
-type PublicClientConfig = ClientConfig & {
   apiKey?: ApiKeyAuthorization;
   sessionEnvironment: EnvironmentConfig;
+  requestKeys: ApiKeyAuthorization[];
 };
 
-function publicClientConfig({
+function clientConfigFrom({
   apiKey,
   authMode,
   environment = production,
   fetch,
   onRateLimitUpdate,
-}: PublicClientOptions<AuthMode>): PublicClientConfig {
-  const endpoint = environment.predictions;
-  let sessionEnvironment = environment;
-  if (endpoint.headers !== undefined) {
-    // A platform key supplied as a default header also belongs to the public client.
-    const shared = Object.entries(endpoint.headers).filter(
-      ([name]) => name.toLowerCase() !== 'x-api-key',
-    );
-    sessionEnvironment = {
-      ...environment,
-      predictions: { ...endpoint, headers: Object.fromEntries(shared) },
-    };
-  }
+}: PublicClientOptions<AuthMode>): ClientConfig {
+  // A key set in endpoint defaults follows the same rules as platformApiKey().
+  const { 'x-api-key': defaultPlatformKey, ...sharedHeaders } =
+    Object.fromEntries(new Headers(environment.predictions.headers));
+  const sessionEnvironment =
+    defaultPlatformKey === undefined
+      ? environment
+      : {
+          ...environment,
+          predictions: { ...environment.predictions, headers: sharedHeaders },
+        };
+  const requestKeys: ApiKeyAuthorization[] = [];
+  if (defaultPlatformKey !== undefined)
+    requestKeys.push(new PlatformAuthorization(defaultPlatformKey));
+  if (apiKey?.authorize) requestKeys.push(apiKey);
   return {
     apiKey,
     authMode,
     environment,
     sessionEnvironment,
+    requestKeys,
     fetch,
     onRateLimitUpdate,
   };
 }
 
-async function resolvePublicGatewayHeaders(
-  config: PublicClientConfig,
+async function gatewayKeyHeaders(
+  config: ClientConfig,
   request: ServiceRequest,
-  existingHeaders?: HeadersInit,
+  scope: 'public' | 'session',
 ): Promise<Headers> {
-  const headers = new Headers(existingHeaders);
-  // Attribution is bound to the session. Refresh/logout need no application key exchange.
-  if (request.path === '/v1/auth/refresh' || request.path === '/v1/auth/logout')
-    return headers;
-  const gateway = await config.apiKey?.authorizeGateway?.({
-    fetch: config.fetch,
-    signal: request.signal,
-  });
-  for (const [key, value] of new Headers(gateway)) headers.set(key, value);
+  const headers = new Headers();
+  if (!config.requestKeys.length) return headers;
+  const { method, signal } = request;
+  const path = request.path.startsWith('/') ? request.path : `/${request.path}`;
+  // Auth endpoint bodies can contain credentials. Adapters only need the method and path here.
+  const body = path.startsWith('/v1/auth/') ? undefined : request.body;
+  for (const key of config.requestKeys) {
+    const extra = await key.authorize?.(
+      { method, path, body },
+      { authenticated: scope === 'session', fetch: config.fetch, signal },
+    );
+    for (const [name, value] of new Headers(extra)) headers.set(name, value);
+  }
   return headers;
 }
 
-// Only the public client supplies a platform-key resolver to establish a session.
 function createAuthService(
   config: ClientConfig,
-  resolveHeaders?: RequestHeadersResolver,
+  scope: 'public' | 'session',
 ): ServiceClient {
-  const headers = new Headers(config.environment.predictions.headers);
+  const headers = new Headers(config.sessionEnvironment.predictions.headers);
   headers.set('POLYMARKET_CLIENT', createClientMetadata());
   return new ServiceClient({
     credentials: config.authMode === 'cookie' ? 'include' : undefined,
     fetch: protectRequestErrors(config.fetch, true),
     root: config.environment.predictions.rest,
     headers,
-    resolveHeaders,
+    resolveHeaders: (request) => gatewayKeyHeaders(config, request, scope),
   });
 }
 
 // Public requests resolve API-key headers without an authentication lifecycle.
-function createPredictionsService(
-  config: PublicClientConfig,
-  resolveHeaders: RequestHeadersResolver,
-): ServiceClient {
+function createPublicPredictionsService(config: ClientConfig): ServiceClient {
   const metadata = createClientMetadata();
   return new ServiceClient({
     credentials: config.authMode === 'cookie' ? 'include' : undefined,
     fetch: protectRequestErrors(config.fetch),
-    headers: config.environment.predictions.headers,
+    headers: config.sessionEnvironment.predictions.headers,
     root: config.environment.predictions.rest,
     onRateLimitUpdate: config.onRateLimitUpdate,
     resolveHeaders: async (request) => {
-      const headers = await resolvePublicGatewayHeaders(
-        config,
-        request,
-        await resolveHeaders?.(request),
-      );
+      const headers = await gatewayKeyHeaders(config, request, 'public');
       headers.set('POLYMARKET_CLIENT', metadata);
       return headers;
     },
@@ -353,22 +332,18 @@ class BasePublicClient<
   Mode extends AuthMode = AuthMode,
 > extends AbstractClient<ClientContext> {
   readonly #authMode: AuthMode;
-  readonly #config: PublicClientConfig;
+  readonly #config: ClientConfig;
   /** @internal Application-key adapter for public requests and session creation. */
   get apiKey(): ApiKeyAuthorization | undefined {
     return this.#config.apiKey;
   }
-  constructor(config: PublicClientConfig) {
+  constructor(config: ClientConfig) {
     super({
-      builderHeaders: builderRequestHeaders(config),
+      apiKey: config.apiKey,
       environment: config.environment,
       fetch: config.fetch,
-      predictions: createPredictionsService(config, (request) =>
-        this.resolveRequestHeaders(request),
-      ),
-      auth: createAuthService(config, (request) =>
-        resolvePublicGatewayHeaders(config, request),
-      ),
+      predictions: createPublicPredictionsService(config),
+      auth: createAuthService(config, 'public'),
       perps: new ServiceClient({
         fetch: config.fetch,
         headers: config.environment.perps.headers,
@@ -512,7 +487,7 @@ class BasePublicClient<
       'bearer'
     >({
       onCredentialsChanged,
-      ...sessionClientConfig(this.#config),
+      clientConfig: this.#config,
       account,
       credentials,
       metadata,
@@ -585,7 +560,7 @@ class BaseSecureClient<
   Mode extends AuthMode = AuthMode,
 > extends AbstractClient<SecureContext> {
   #hasEndedAuthentication = false;
-  readonly #createPublicClient: () => BasePublicClient;
+  readonly #clientConfig: ClientConfig;
   #binding = false;
   readonly #requestTokens = new WeakMap<AbortSignal, string>();
   #endingAuthentication:
@@ -610,7 +585,14 @@ class BaseSecureClient<
   }
 
   constructor(config: SecureClientConfig) {
-    const auth = createAuthService(config);
+    const { clientConfig } = config;
+    const {
+      sessionEnvironment: environment,
+      fetch,
+      authMode,
+      onRateLimitUpdate,
+    } = clientConfig;
+    const auth = createAuthService(clientConfig, 'session');
     const metadata = createClientMetadata();
     let predictions: AuthenticatedServiceClient;
     const session =
@@ -634,26 +616,18 @@ class BaseSecureClient<
     session?.onChange(() => {
       const { wallet } = session.identity;
       if (wallet !== undefined && !isSameEvmAddress(wallet, account.wallet))
-        account = resolveAccountIdentity(
-          config.environment,
-          account.signer,
-          wallet,
-        );
+        account = resolveAccountIdentity(environment, account.signer, wallet);
     });
     function ownedSecrets(): string[] {
       return session === undefined ? [] : Object.values(session.credentials);
     }
-    const protectedFetch = protectRequestErrors(
-      config.fetch,
-      false,
-      ownedSecrets,
-    );
+    const protectedFetch = protectRequestErrors(fetch, false, ownedSecrets);
     predictions = new AuthenticatedServiceClient({
-      credentials: config.authMode === 'cookie' ? 'include' : undefined,
+      credentials: authMode === 'cookie' ? 'include' : undefined,
       fetch: protectedFetch,
-      headers: config.environment.predictions.headers,
-      root: config.environment.predictions.rest,
-      onRateLimitUpdate: config.onRateLimitUpdate,
+      headers: environment.predictions.headers,
+      root: environment.predictions.rest,
+      onRateLimitUpdate,
       refreshToken: (signal) => this.refreshTokens(signal),
       resolveHeaders: async (request) => {
         const headers = new Headers(await this.resolveRequestHeaders(request));
@@ -666,23 +640,23 @@ class BaseSecureClient<
         ? undefined
         : {
             realtime: new RealtimeWebSocketManager({
-              url: config.environment.realtime.ws,
-              headers: config.environment.realtime.headers,
+              url: environment.realtime.ws,
+              headers: environment.realtime.headers,
               session,
             }),
             clobUser: new ClobUserWebSocketManager({
               session,
-              headers: config.environment.clob.user.headers,
-              url: config.environment.clob.user.ws,
+              headers: environment.clob.user.headers,
+              url: environment.clob.user.ws,
             }),
             rfqQuoter: new RfqQuoterWebSocketManager({
               account: () => account,
-              chainId: config.environment.chainId,
+              chainId: environment.chainId,
               session,
-              exchange: config.environment.contracts.exchangeV3,
-              headers: config.environment.combos.headers,
+              exchange: environment.contracts.exchangeV3,
+              headers: environment.combos.headers,
               signer: config.signer,
-              url: config.environment.combos.ws,
+              url: environment.combos.ws,
             }),
           };
     function requireBearerSockets() {
@@ -700,7 +674,7 @@ class BaseSecureClient<
       get account() {
         if (cookieSession?.identity.wallet !== undefined)
           return resolveAccountIdentity(
-            config.environment,
+            environment,
             account.signer,
             cookieSession.identity.wallet,
           );
@@ -708,25 +682,25 @@ class BaseSecureClient<
       },
       session,
       cookieSession,
-      builderHeaders: config.builderHeaders,
-      environment: config.environment,
-      fetch: config.fetch,
+      apiKey: clientConfig.apiKey,
+      environment,
+      fetch,
       signer: config.signer,
       predictions,
       auth,
       rpc: new JsonRpcClient({
-        url: config.environment.rpc,
-        fetch: config.fetch,
+        url: environment.rpc,
+        fetch,
       }),
       perps: new ServiceClient({
-        fetch: config.fetch,
-        headers: config.environment.perps.headers,
-        root: config.environment.perps.rest,
+        fetch,
+        headers: environment.perps.headers,
+        root: environment.perps.rest,
       }),
       webSockets: {
         clobMarket: new ClobMarketWebSocketManager({
-          headers: config.environment.clob.market.headers,
-          url: config.environment.clob.market.ws,
+          headers: environment.clob.market.headers,
+          url: environment.clob.market.ws,
         }),
         get clobUser() {
           return requireBearerSockets().clobUser;
@@ -735,26 +709,26 @@ class BaseSecureClient<
           return requireBearerSockets().rfqQuoter;
         },
         sports: new SportsWebSocketManager({
-          headers: config.environment.sports.headers,
-          url: config.environment.sports.ws,
+          headers: environment.sports.headers,
+          url: environment.sports.ws,
         }),
         get realtime() {
           return requireBearerSockets().realtime;
         },
         perpsSubscriptions: new PerpsSubscriptionManager({
-          headers: config.environment.perps.headers,
-          url: config.environment.perps.ws,
+          headers: environment.perps.headers,
+          url: environment.perps.ws,
         }),
         perpsSession: new PerpsSessionManager({
-          fetch: config.fetch,
-          chainId: config.environment.chainId,
-          headers: config.environment.perps.headers,
-          restUrl: config.environment.perps.rest,
-          wsUrl: config.environment.perps.ws,
+          fetch,
+          chainId: environment.chainId,
+          headers: environment.perps.headers,
+          restUrl: environment.perps.rest,
+          wsUrl: environment.perps.ws,
         }),
       },
     });
-    this.#createPublicClient = config.createPublicClient;
+    this.#clientConfig = clientConfig;
   }
 
   override get predictions(): AuthenticatedServiceClient {
@@ -771,28 +745,23 @@ class BaseSecureClient<
     return this.context;
   }
 
-  protected override async resolveRequestHeaders(
+  private async resolveRequestHeaders(
     request: ServiceRequest,
-  ): Promise<HeadersInit> {
-    const context = this.#requestContext(request);
-    // The Platform API Key establishes the session; requests on it carry only the session.
-    return this.resolveSecureHeaders(request, context.builderHeaders);
-  }
-
-  protected async resolveSecureHeaders(
-    request: ServiceRequest,
-    resolveHeaders?: RequestHeadersResolver,
   ): Promise<HeadersInit> {
     const context = this.#requestContext(request);
     const session = context.session;
     if (session === undefined)
-      return new Headers(await resolveHeaders?.(request));
+      return gatewayKeyHeaders(this.#clientConfig, request, 'session');
     try {
       // Refresh itself must never await the rotation it is completing.
       const credentials = request.path.startsWith('/v1/auth/')
         ? session.credentials
         : await session.ready(request.signal);
-      const headers = new Headers(await resolveHeaders?.(request));
+      const headers = await gatewayKeyHeaders(
+        this.#clientConfig,
+        request,
+        'session',
+      );
       headers.set('Authorization', `Bearer ${credentials.accessToken}`);
       if (request.signal !== undefined)
         this.#requestTokens.set(request.signal, credentials.accessToken);
@@ -1090,7 +1059,7 @@ class BaseSecureClient<
       await closingResources;
     }
 
-    const client = this.#createPublicClient();
+    const client = new BasePublicClient(this.#clientConfig);
 
     for (const decorator of this.decorators) {
       client.extend(decorator);
@@ -1114,20 +1083,8 @@ type SecureContext = ClientContext & {
   webSockets: SecureWebSocketManagers;
 };
 
-function sessionClientConfig(config: PublicClientConfig) {
-  return {
-    authMode: config.authMode,
-    environment: config.sessionEnvironment,
-    fetch: config.fetch,
-    onRateLimitUpdate: config.onRateLimitUpdate,
-    builderHeaders: builderRequestHeaders(config),
-    createPublicClient: () => new BasePublicClient(config),
-  };
-}
-
-type SecureClientConfig = ClientConfig & {
-  builderHeaders?: RequestHeadersResolver;
-  createPublicClient: () => BasePublicClient;
+type SecureClientConfig = {
+  clientConfig: ClientConfig;
   account: AccountIdentity;
   metadata: { identity: IssuedIdentity; expiresIn: number };
   onCredentialsChanged?: CredentialsChanged;
@@ -1300,7 +1257,7 @@ export function createPublicClient(
   options: PublicClientOptions<AuthMode> = {},
 ): PublicClient<PublicActions, SecureActions<AuthMode>, AuthMode> {
   return new BasePublicClient<ClientActions, ClientActions, AuthMode>(
-    publicClientConfig(options),
+    clientConfigFrom(options),
   ).extend(allActions);
 }
 
@@ -1384,12 +1341,12 @@ export async function createSecureClient(
   }
   const signerAddress = parseUserInput(address, EvmAddressSchema);
   const authMode = parseUserInput(options.authMode, AuthModeSchema);
-  const publicConfig = publicClientConfig(options);
+  const clientConfig = clientConfigFrom(options);
   if (authMode === 'cookie') {
     if (params.credentials !== undefined || params.nonce !== undefined)
       throw new UserInputError('A cookie session uses browser credentials.');
-    const config = sessionClientConfig(publicConfig);
-    const auth = createAuthService(config);
+    const environment = clientConfig.sessionEnvironment;
+    const auth = createAuthService(clientConfig, 'session');
     const metadata = await auth.get('/v1/auth/session', {
       schema: CookieSessionResponseSchema,
     });
@@ -1408,12 +1365,8 @@ export async function createSecureClient(
     const wallet =
       metadata.identity.wallet ??
       params.wallet ??
-      defaultDepositWallet(config.environment, signerAddress);
-    const account = resolveAccountIdentity(
-      config.environment,
-      signerAddress,
-      wallet,
-    );
+      defaultDepositWallet(environment, signerAddress);
+    const account = resolveAccountIdentity(environment, signerAddress, wallet);
     if (
       metadata.identity.walletType !== undefined &&
       account.walletType !== metadata.identity.walletType
@@ -1426,7 +1379,7 @@ export async function createSecureClient(
       SecureActions<'cookie'>,
       'cookie'
     >({
-      ...config,
+      clientConfig,
       metadata,
       credentials: null,
       account,
@@ -1443,7 +1396,7 @@ export async function createSecureClient(
     return decorated;
   }
   const client = new BasePublicClient<ClientActions, ClientActions, 'bearer'>(
-    publicConfig,
+    clientConfig,
   ).extend(allActions);
   let credentials: BearerCredentials;
   let wallet: EvmAddress;
@@ -1590,7 +1543,7 @@ export async function createSecureClient(
       if (!restored) {
         if (secureClient !== undefined) await secureClient.endAuthentication();
         else
-          await createAuthService(sessionClientConfig(publicConfig)).post(
+          await createAuthService(clientConfig, 'session').post(
             '/v1/auth/logout',
             {
               headers: { Authorization: `Bearer ${credentials.accessToken}` },

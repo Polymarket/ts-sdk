@@ -17,6 +17,7 @@ import {
   UserInputError,
 } from './errors';
 import { parseUserInput } from './input';
+import { BuilderAuthorization } from './prediction-signing';
 import {
   assertNotAborted,
   DEFAULT_REQUEST_TIMEOUT_MS,
@@ -27,7 +28,28 @@ import type {
   ApiKeyAuthorization,
   ApiKeyAuthorizationOptions,
   ApiKeyAuthorizationRequest,
+  ApiKeyRequestContext,
 } from './types';
+
+/** @internal */
+export class PlatformAuthorization implements ApiKeyAuthorization {
+  readonly #key: string;
+  constructor(key: string) {
+    this.#key = key;
+  }
+
+  authorize(
+    { path }: ApiKeyAuthorizationRequest,
+    { authenticated }: ApiKeyRequestContext,
+  ): HeadersInit {
+    if (authenticated) return {};
+    // A public client can call these session endpoints directly.
+    const pathname = path.split('?', 1)[0];
+    if (pathname === '/v1/auth/refresh' || pathname === '/v1/auth/logout')
+      return {};
+    return { 'X-API-Key': this.#key };
+  }
+}
 
 export type RelayerApiKeyConfig = {
   key: string;
@@ -78,21 +100,18 @@ export function remoteBuilderSigning(
 export function relayerApiKey(
   _config: RelayerApiKeyConfig,
 ): ApiKeyAuthorization {
-  return new RelayerApiKeyAuthorization();
+  return {};
 }
 
-class RemoteBuilderAuthorization implements ApiKeyAuthorization {
+class RemoteBuilderAuthorization extends BuilderAuthorization {
   readonly #config: RemoteBuilderSigningConfig;
 
   constructor(config: RemoteBuilderSigningConfig) {
+    super();
     this.#config = config;
   }
 
-  get isBuilderKey(): boolean {
-    return true;
-  }
-
-  async authorize(
+  protected override async sign(
     request: ApiKeyAuthorizationRequest,
     options?: ApiKeyAuthorizationOptions,
   ): Promise<HeadersInit> {
@@ -132,16 +151,6 @@ class RemoteBuilderAuthorization implements ApiKeyAuthorization {
         'Could not authorize the builder-authenticated request',
       );
     }
-  }
-}
-
-class RelayerApiKeyAuthorization implements ApiKeyAuthorization {
-  get isBuilderKey(): boolean {
-    return false;
-  }
-
-  authorize(): Promise<HeadersInit> {
-    return Promise.resolve({});
   }
 }
 
@@ -203,12 +212,6 @@ class RemotePlatformAuthorization implements ApiKeyAuthorization {
   readonly #config: RemotePlatformApiKeyConfig;
   constructor(config: RemotePlatformApiKeyConfig) {
     this.#config = config;
-  }
-  get isBuilderKey(): boolean {
-    return false;
-  }
-  authorize(): Promise<HeadersInit> {
-    return Promise.resolve({});
   }
   async createChallenge(
     request: OwnershipChallengeRequest,

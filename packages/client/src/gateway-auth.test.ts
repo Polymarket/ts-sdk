@@ -27,7 +27,7 @@ import type { ClientCredentials } from './credentials';
 import { forkEnvironmentConfig } from './environments';
 import { RequestRejectedError, TransportError } from './errors';
 // biome-ignore lint/style/noRestrictedImports: This test sends requests through the server-only platform key adapter.
-import { platformApiKey } from './node';
+import { builderApiKey, platformApiKey } from './node';
 import { protectRequestErrors } from './request-errors';
 import { AuthSession } from './session';
 import type { Signer } from './types';
@@ -233,7 +233,6 @@ describe('gateway public authentication boundary', () => {
       walletSetup: false,
     });
     expect(secure.credentials).toBeNull();
-    expect(secure).not.toHaveProperty('apiKey');
     expect(secure.identity).toEqual(signerOnly.identity);
     await expect(secure.bindCredentials({ wallet })).resolves.toBeNull();
     expect(secure.identity).toEqual({ signer: address, wallet, walletType: 3 });
@@ -469,7 +468,7 @@ describe('gateway public authentication boundary', () => {
     const changed = vi.fn();
     const walletSigner = signer();
     const apiKey = platformApiKey('synthetic-platform-key');
-    const resolvePlatformKey = vi.spyOn(apiKey, 'authorizeGateway');
+    const resolvePlatformKey = vi.spyOn(apiKey, 'authorize');
     const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
       const request = new Request(input, init);
       expect(request.headers.has('x-api-key')).toBe(false);
@@ -512,8 +511,16 @@ describe('gateway public authentication boundary', () => {
     });
     try {
       expect(paths).toEqual(['/v1/auth/refresh', '/v1/auth/bind']);
-      expect(client).not.toHaveProperty('apiKey');
-      expect(resolvePlatformKey).not.toHaveBeenCalled();
+      expect(
+        resolvePlatformKey.mock.calls.map(([request, context]) => [
+          request.path,
+          request.body,
+          context.authenticated,
+        ]),
+      ).toEqual([
+        ['/v1/auth/refresh', undefined, true],
+        ['/v1/auth/bind', undefined, true],
+      ]);
       expect(client.account.wallet).toBe(address);
       expect(client.credentials).toEqual({
         accessToken: bound.accessToken,
@@ -988,14 +995,18 @@ it.each([
     signer: signer(),
     wallet: address,
     credentials: saved(pair),
-    apiKey: {
-      isBuilderKey: true,
-      authorize: async () =>
-        new Headers({ [header]: 'synthetic-application-key' }),
-    },
+    apiKey: builderApiKey({
+      key: 'synthetic-application-key',
+      secret: 'c3ludGhldGlj',
+      passphrase: 'synthetic-passphrase',
+    }),
     fetch: async (input, init) => {
       const request = new Request(input, init);
-      if (request.url.endsWith('/refresh')) return Response.json(pair);
+      if (request.url.endsWith('/refresh')) {
+        expect(request.headers.has(header)).toBe(false);
+        return Response.json(pair);
+      }
+      expect(request.headers.get('POLY_BUILDER_SIGNATURE')).toBeTruthy();
       expect(request.headers.get('authorization')).toBe(
         `Bearer ${pair.accessToken}`,
       );
@@ -1011,7 +1022,46 @@ it.each([
   }
 });
 
-it('sends predictions PUT requests with the session, application key and body, and replays them after renewal', async () => {
+it.each([
+  ['endpoint defaults', undefined, 'default-key'],
+  ['platform adapter', platformApiKey('adapter-key'), 'adapter-key'],
+] as const)('uses the key from %s only on public requests', async (_source, apiKey, expectedKey) => {
+  const requests: Request[] = [];
+  const client = createPublicClient({
+    apiKey,
+    environment: forkEnvironmentConfig(
+      {
+        name: 'key-headers',
+        predictions: {
+          headers: {
+            'x-Api-Key': 'default-key',
+            'X-Test-Environment': 'retained',
+          },
+        },
+      },
+      environment,
+    ),
+    fetch: async (input, init) => {
+      requests.push(new Request(input, init));
+      return Response.json({});
+    },
+  });
+  await client.predictions.get('/v1/events');
+  await client.predictions.post('/v1/auth/refresh');
+  await client.predictions.post('/v1/auth/logout');
+  expect(requests.map(({ headers }) => headers.get('x-api-key'))).toEqual([
+    expectedKey,
+    null,
+    null,
+  ]);
+  expect(
+    requests.every(
+      ({ headers }) => headers.get('x-test-environment') === 'retained',
+    ),
+  ).toBe(true);
+});
+
+it('sends predictions PUT requests with the session and body, and replays them after renewal', async () => {
   const platformKey = 'pm_sk_synthetic-server-only';
   const pair = tokens();
   const rotated = tokens(1);
@@ -1464,10 +1514,6 @@ describe('failed secure-client creation owns newly issued sessions', () => {
         signer: signer(),
         wallet,
         credentials: l2Credentials,
-        apiKey: {
-          isBuilderKey: false,
-          authorize: async () => ({}),
-        },
       }),
     ).rejects.toMatchObject({ status: 401, code: 'deployment_rejected' });
     expect(paths).toContain('/v1/wallets/transactions');

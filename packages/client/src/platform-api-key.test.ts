@@ -17,22 +17,22 @@ afterEach(() => {
 });
 
 describe('platform adapters', () => {
-  it('adds no application headers to gasless requests', async () => {
-    const adapters = [
-      relayerApiKey({ key: 'synthetic-relayer', address: signer }),
-      platformApiKey(key),
-      remotePlatformApiKey({ url: '/challenge' }),
-    ];
-
-    for (const adapter of adapters) {
-      expect(adapter.isBuilderKey).toBe(false);
-      expect(
-        new Headers(
-          await adapter.authorize({ method: 'POST', path: '/submit' }),
-        ),
-      ).toEqual(new Headers());
-    }
-    expect(inspect(adapters[1], { depth: 10 })).not.toContain(key);
+  it('adds a platform key only to public requests and keeps it out of logs', async () => {
+    const adapter = platformApiKey(key);
+    const request = { method: 'GET', path: '/v1/events' } as const;
+    expect(
+      await adapter.authorize?.(request, { authenticated: false }),
+    ).toEqual({ 'X-API-Key': key });
+    expect(await adapter.authorize?.(request, { authenticated: true })).toEqual(
+      {},
+    );
+    expect(inspect(adapter, { depth: 10 })).not.toContain(key);
+    expect(
+      relayerApiKey({ key: 'synthetic-relayer', address: signer }).authorize,
+    ).toBeUndefined();
+    expect(
+      remotePlatformApiKey({ url: '/challenge' }).authorize,
+    ).toBeUndefined();
   });
 });
 

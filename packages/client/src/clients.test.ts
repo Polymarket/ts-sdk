@@ -18,11 +18,12 @@ import {
   vi,
 } from 'vitest';
 import { version } from '../package.json';
+import { relayerApiKey } from './authorization';
 import { createPublicClient, createSecureClient } from './clients';
 import { forkEnvironmentConfig, production } from './environments';
 import { RequestAbortedError, TransportError, UserInputError } from './errors';
 import { ServiceClient } from './ServiceClient';
-import type { ApiKeyAuthorization, Signer } from './types';
+import type { Signer } from './types';
 import {
   deriveBeaconDepositWalletAddress,
   deriveProxyWalletAddress,
@@ -53,14 +54,7 @@ const credentials: ApiKeyCreds = {
   secret: 'secret',
 };
 
-const apiKey: ApiKeyAuthorization = {
-  get isBuilderKey() {
-    return false;
-  },
-  authorize() {
-    return Promise.resolve({ POLY_BUILDER_API_KEY: 'key' });
-  },
-};
+const apiKey = relayerApiKey({ key: 'key', address: signerAddress });
 
 const signer: Signer = {
   getAddress() {
