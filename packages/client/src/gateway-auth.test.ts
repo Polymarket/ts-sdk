@@ -175,6 +175,7 @@ describe('gateway public authentication boundary', () => {
       const request = new Request(input, init);
       expect(request.credentials).toBe('include');
       expect(request.headers.has('authorization')).toBe(false);
+      expect(request.headers.has('x-api-key')).toBe(false);
       const path = new URL(request.url).pathname;
       calls.push(path);
       if (request.body !== null) {
@@ -226,6 +227,7 @@ describe('gateway public authentication boundary', () => {
     const onCredentialsChanged = vi.fn();
     const secure = await createSecureClient({
       ...options,
+      apiKey: platformApiKey('synthetic-platform-key'),
       onCredentialsChanged,
       signer: walletSigner,
       walletSetup: false,
@@ -467,6 +469,8 @@ describe('gateway public authentication boundary', () => {
     const walletSigner = signer();
     const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
       const request = new Request(input, init);
+      expect(request.headers.has('x-api-key')).toBe(false);
+      expect(request.headers.get('x-test-environment')).toBe('retained');
       const path = new URL(request.url).pathname;
       paths.push(path);
       if (path === '/v1/auth/refresh') return Response.json(pair);
@@ -484,7 +488,19 @@ describe('gateway public authentication boundary', () => {
       throw new Error(`Unexpected route: ${path}`);
     });
     const client = await createSecureClient({
-      environment,
+      apiKey: platformApiKey('synthetic-platform-key'),
+      environment: forkEnvironmentConfig(
+        {
+          name: 'session-headers',
+          predictions: {
+            headers: {
+              'X-API-Key': 'synthetic-default-key',
+              'X-Test-Environment': 'retained',
+            },
+          },
+        },
+        environment,
+      ),
       fetch,
       signer: walletSigner,
       wallet: address,

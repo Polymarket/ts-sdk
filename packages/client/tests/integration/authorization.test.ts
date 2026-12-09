@@ -404,9 +404,13 @@ describe('authorization', () => {
         await onboardingClient.endAuthentication();
       }
 
-      expect(
-        headerValues(sentRequests(fetchSpy), '/v1/auth/bind', 'x-api-key'),
-      ).toEqual([platformKey]);
+      const binds = sentRequests(fetchSpy).filter(
+        (request) => request.url.pathname === '/v1/auth/bind',
+      );
+      expect(binds).toHaveLength(1);
+      const headers = expectPresent(binds[0]).headers;
+      expect(headers.get('authorization')?.startsWith('Bearer ')).toBe(true);
+      expect(headers.has('x-api-key')).toBe(false);
     });
 
     it('signs in through a backend challenge proxy without wallet setup, then binds the deployed Deposit Wallet directly', async ({

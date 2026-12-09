@@ -269,7 +269,7 @@ type PublicClientConfig = {
   onRateLimitUpdate?: RateLimitUpdateListener;
 };
 
-async function resolveGatewayHeaders(
+async function resolvePublicGatewayHeaders(
   config: PublicClientConfig,
   request: ServiceRequest,
   existingHeaders?: HeadersInit,
@@ -286,17 +286,27 @@ async function resolveGatewayHeaders(
   return headers;
 }
 
-function createAuthService(config: PublicClientConfig): ServiceClient {
+function sessionGatewayHeaders(environment: EnvironmentConfig): Headers {
+  const headers = new Headers(environment.predictions.headers);
+  headers.delete('X-API-Key');
+  return headers;
+}
+
+// Only the public client supplies a platform-key resolver to establish a session.
+function createAuthService(
+  config: Pick<PublicClientConfig, 'authMode' | 'environment' | 'fetch'>,
+  resolveHeaders?: RequestHeadersResolver,
+): ServiceClient {
+  const headers = resolveHeaders
+    ? new Headers(config.environment.predictions.headers)
+    : sessionGatewayHeaders(config.environment);
+  headers.set('POLYMARKET_CLIENT', createClientMetadata());
   return new ServiceClient({
     credentials: config.authMode === 'cookie' ? 'include' : undefined,
     fetch: protectRequestErrors(config.fetch, true),
     root: config.environment.predictions.rest,
-    headers: config.environment.predictions.headers,
-    resolveHeaders: async (request) => {
-      const headers = await resolveGatewayHeaders(config, request);
-      headers.set('POLYMARKET_CLIENT', createClientMetadata());
-      return headers;
-    },
+    headers,
+    resolveHeaders,
   });
 }
 
@@ -313,7 +323,7 @@ function createPredictionsService(
     root: config.environment.predictions.rest,
     onRateLimitUpdate: config.onRateLimitUpdate,
     resolveHeaders: async (request) => {
-      const headers = await resolveGatewayHeaders(
+      const headers = await resolvePublicGatewayHeaders(
         config,
         request,
         await resolveHeaders?.(request),
@@ -339,7 +349,9 @@ class BasePublicClient<
       predictions: createPredictionsService(config, (request) =>
         this.resolveRequestHeaders(request),
       ),
-      auth: createAuthService(config),
+      auth: createAuthService(config, (request) =>
+        resolvePublicGatewayHeaders(config, request),
+      ),
       perps: new ServiceClient({
         fetch: config.fetch,
         headers: config.environment.perps.headers,
@@ -623,7 +635,7 @@ class BaseSecureClient<
     predictions = new AuthenticatedServiceClient({
       credentials: config.authMode === 'cookie' ? 'include' : undefined,
       fetch: protectedFetch,
-      headers: config.environment.predictions.headers,
+      headers: sessionGatewayHeaders(config.environment),
       root: config.environment.predictions.rest,
       onRateLimitUpdate: config.onRateLimitUpdate,
       refreshToken: (signal) => this.refreshTokens(signal),
@@ -1159,10 +1171,11 @@ export type PublicClientOptions<Mode extends AuthMode = 'bearer'> = {
   environment?: EnvironmentConfig;
 
   /**
-   * Optional request authorization applied by the client when needed:
-   * `platformApiKey` or `remotePlatformApiKey` for application attribution, or
-   * `builderApiKey` or `remoteBuilderSigning` for builder signing. A Platform
-   * API Key and a builder key cannot be combined.
+   * `platformApiKey` attributes public requests and new sessions to your
+   * application. Use `remotePlatformApiKey` to obtain a challenge from your
+   * backend. Once signed in, the session carries the application attribution.
+   * `builderApiKey` and `remoteBuilderSigning` handle builder signing.
+   * A Platform API Key and a builder key cannot be combined.
    */
   apiKey?: ApiKeyAuthorization;
 
@@ -1386,11 +1399,10 @@ export async function createSecureClient(
       throw new UserInputError(
         'The browser session is bound to a different wallet.',
       );
-    const publicClient = createPublicClient(config);
     const wallet =
       metadata.identity.wallet ??
       params.wallet ??
-      defaultDepositWallet(publicClient, signerAddress);
+      defaultDepositWallet(config.environment, signerAddress);
     const account = resolveAccountIdentity(
       config.environment,
       signerAddress,
@@ -1418,11 +1430,7 @@ export async function createSecureClient(
     if (options.walletSetup ?? true) {
       if (metadata.identity.wallet === undefined)
         await secure.bindCredentials({
-          wallet: await resolveRequestedWallet(
-            publicClient,
-            options,
-            signerAddress,
-          ),
+          wallet: await resolveRequestedWallet(secure, options, signerAddress),
         });
       await ensureAccountWallet(decorated);
     }
@@ -1445,14 +1453,16 @@ export async function createSecureClient(
   if (params.credentials !== undefined && 'accessToken' in params.credentials) {
     credentials = params.credentials;
     // The existing refresh on restoration supplies the authoritative identity and lifetime.
-    wallet = params.wallet ?? defaultDepositWallet(client, signerAddress);
+    wallet =
+      params.wallet ?? defaultDepositWallet(client.environment, signerAddress);
     account = resolveAccountIdentity(client.environment, signerAddress, wallet);
   } else {
     // Without wallet setup, a new session carries only a wallet the caller names.
     const requested = walletSetup
       ? await resolveRequestedWallet(client, options, signerAddress)
       : params.wallet;
-    wallet = requested ?? defaultDepositWallet(client, signerAddress);
+    wallet =
+      requested ?? defaultDepositWallet(client.environment, signerAddress);
     // Validate supported wallet identity before authentication has any side effects.
     account = resolveAccountIdentity(client.environment, signerAddress, wallet);
     issued =
@@ -1539,18 +1549,15 @@ export async function createSecureClient(
     const boundWallet = secureClient.session.identity.wallet;
     assertRequestedWallet(boundWallet);
     if (restored && walletSetup && boundWallet === undefined) {
-      wallet = await resolveRequestedWallet(client, options, signerAddress);
+      wallet = await resolveRequestedWallet(
+        secureClient,
+        options,
+        signerAddress,
+      );
       const currentWallet = secureClient.session.identity.wallet;
       assertRequestedWallet(currentWallet);
       if (currentWallet === undefined)
-        await secureClient.session.bindWallet(wallet, (accessToken, signal) =>
-          client.auth.post('/v1/auth/bind', {
-            headers: { Authorization: `Bearer ${accessToken}` },
-            json: { wallet },
-            schema: AccessTokenResponseSchema,
-            signal,
-          }),
-        );
+        await secureClient.bindCredentials({ wallet });
     }
     secureClient.session.start();
     // The session's wallet decides the account, including a wallet bound elsewhere.
@@ -1580,7 +1587,7 @@ export async function createSecureClient(
       if (!restored) {
         if (secureClient !== undefined) await secureClient.endAuthentication();
         else
-          await client.auth.post('/v1/auth/logout', {
+          await createAuthService(client).post('/v1/auth/logout', {
             headers: { Authorization: `Bearer ${credentials.accessToken}` },
             responseType: 'empty',
           });
@@ -1636,18 +1643,18 @@ async function ensureAccountWallet(
 
 /** Derives the signer's current Deposit Wallet address without network access. */
 function defaultDepositWallet(
-  client: BasePublicClient,
+  environment: EnvironmentConfig,
   signerAddress: EvmAddress,
 ): EvmAddress {
   return deriveBeaconDepositWalletAddress(
     signerAddress,
-    client.environment.walletDerivation,
+    environment.walletDerivation,
   );
 }
 
 /** Resolves the wallet address to authenticate as. */
 async function resolveRequestedWallet(
-  client: BasePublicClient,
+  client: BaseClient,
   options: SecureClientOptions<AuthMode>,
   signerAddress: EvmAddress,
 ): Promise<EvmAddress> {
