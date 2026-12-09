@@ -1,7 +1,7 @@
 import process from 'node:process';
 import { invariant } from '@polymarket/types';
 import { z } from 'zod';
-import { PlatformAuthorization } from './authorization';
+import { PlatformApiKeyAuthorization } from './authorization';
 import { makeErrorGuard, SigningError, UserInputError } from './errors';
 import { buildHmacSignature } from './hmac';
 import { parseUserInput } from './input';
@@ -82,5 +82,5 @@ export function platformApiKey(key: string): ApiKeyAuthorization {
       .min(1)
       .regex(/^[\x21-\x7e]+$/),
   );
-  return new PlatformAuthorization(secret);
+  return new PlatformApiKeyAuthorization(secret);
 }

@@ -32,7 +32,7 @@ import {
   type LoginRequest,
   type MigrateCredentialsRequest,
 } from './actions/identity';
-import { PlatformAuthorization } from './authorization';
+import { PlatformApiKeyAuthorization } from './authorization';
 import { createClientMetadata } from './client-metadata';
 import { CookieSession } from './cookie-session';
 import {
@@ -260,7 +260,7 @@ function clientConfigFrom({
         };
   const requestKeys: ApiKeyAuthorization[] = [];
   if (defaultPlatformKey !== undefined)
-    requestKeys.push(new PlatformAuthorization(defaultPlatformKey));
+    requestKeys.push(new PlatformApiKeyAuthorization(defaultPlatformKey));
   if (apiKey?.authorize) requestKeys.push(apiKey);
   return {
     apiKey,

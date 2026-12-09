@@ -32,7 +32,7 @@ import type {
 } from './types';
 
 /** @internal */
-export class PlatformAuthorization implements ApiKeyAuthorization {
+export class PlatformApiKeyAuthorization implements ApiKeyAuthorization {
   readonly #key: string;
   constructor(key: string) {
     this.#key = key;
