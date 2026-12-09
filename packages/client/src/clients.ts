@@ -1175,7 +1175,6 @@ export type PublicClientOptions<Mode extends AuthMode = 'bearer'> = {
    * application. Use `remotePlatformApiKey` to obtain a challenge from your
    * backend. Once signed in, the session carries the application attribution.
    * `builderApiKey` and `remoteBuilderSigning` handle builder signing.
-   * A Platform API Key and a builder key cannot be combined.
    */
   apiKey?: ApiKeyAuthorization;
 
