@@ -27,12 +27,12 @@ import { expectPresent } from '@polymarket/types';
 import { HttpResponse, http } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, vi } from 'vitest';
-import { login } from '../../src/actions/identity';
 import { describe, expect, it, runMeteredTests } from './fixtures';
 import { expectAcceptedOrderResponse } from './helpers';
 import { findHighVolumeLowPriceMarket } from './markets';
 import {
   clientIdOf,
+  endAuthenticationAfterTest,
   headerValues,
   obtainL2Credentials,
   type SentRequest,
@@ -268,57 +268,51 @@ describe('authorization', () => {
     it('attributes sessions to the application and keeps the application ID across restore, renewal and bind', async ({
       environment,
       platformKey,
-      publicClient,
       randomEoaSigner,
     }) => {
       const signerAddress = await randomEoaSigner.getAddress();
       const apiKey = platformApiKey(platformKey);
-      const backend = createPublicClient({ apiKey, environment });
-      const attributed = await login(backend, { signer: randomEoaSigner });
-      const unattributed = await login(publicClient, {
+      const attributed = await createSecureClient({
+        apiKey,
+        environment,
+        signer: randomEoaSigner,
+        walletSetup: false,
+      });
+      endAuthenticationAfterTest(attributed);
+      const unattributed = await createSecureClient({
+        environment,
         signer: randomEoaSigner,
         nonce: 1,
+        walletSetup: false,
       });
-      const applicationId = clientIdOf(attributed.accessToken);
+      endAuthenticationAfterTest(unattributed);
+      const applicationId = clientIdOf(attributed.credentials.accessToken);
 
       expect(applicationId).toEqual(expect.any(String));
       if (expectedApplicationId !== undefined)
         expect(applicationId).toBe(expectedApplicationId);
-      expect(clientIdOf(unattributed.accessToken)).not.toEqual(applicationId);
+      expect(clientIdOf(unattributed.credentials.accessToken)).not.toEqual(
+        applicationId,
+      );
 
       const restored = await createSecureClient({
         apiKey,
-        credentials: attributed,
+        credentials: attributed.credentials,
         environment,
         signer: randomEoaSigner,
         walletSetup: false,
       });
 
-      try {
-        expect(clientIdOf(restored.credentials.accessToken)).toBe(
-          applicationId,
-        );
-        const renewed = await restored.refreshCredentials();
-        expect(clientIdOf(renewed.accessToken)).toBe(applicationId);
+      endAuthenticationAfterTest(restored);
+      expect(clientIdOf(restored.credentials.accessToken)).toBe(applicationId);
+      const renewed = await restored.refreshCredentials();
+      expect(clientIdOf(renewed.accessToken)).toBe(applicationId);
 
-        await restored.bindCredentials({ wallet: signerAddress });
-        expect(walletClaim(restored.credentials.accessToken)).toBe(
-          signerAddress.toLowerCase(),
-        );
-        expect(clientIdOf(restored.credentials.accessToken)).toBe(
-          applicationId,
-        );
-      } finally {
-        await Promise.allSettled([
-          restored.endAuthentication(),
-          createSecureClient({
-            credentials: unattributed,
-            environment,
-            signer: randomEoaSigner,
-            walletSetup: false,
-          }).then((secureClient) => secureClient.endAuthentication()),
-        ]);
-      }
+      await restored.bindCredentials({ wallet: signerAddress });
+      expect(walletClaim(restored.credentials.accessToken)).toBe(
+        signerAddress.toLowerCase(),
+      );
+      expect(clientIdOf(restored.credentials.accessToken)).toBe(applicationId);
     });
 
     it('attributes account reads and wallet reads to the key without application key headers', async ({
@@ -367,13 +361,18 @@ describe('authorization', () => {
       platformKey,
     }) => {
       const apiKey = platformApiKey(platformKey);
-      const backend = createPublicClient({ apiKey, environment });
-      const credentials = await login(backend, { signer: depositWalletSigner });
+      const initialClient = await createSecureClient({
+        apiKey,
+        environment,
+        signer: depositWalletSigner,
+        walletSetup: false,
+      });
+      endAuthenticationAfterTest(initialClient);
       const signTypedData = vi.spyOn(depositWalletSigner, 'signTypedData');
       const fetchSpy = vi.spyOn(globalThis, 'fetch');
       const onboardingClient = await createSecureClient({
         apiKey,
-        credentials,
+        credentials: initialClient.credentials,
         environment,
         signer: depositWalletSigner,
         walletSetup: false,
@@ -434,16 +433,8 @@ describe('authorization', () => {
       );
       const apiKey = remotePlatformApiKey({ url: challengeUrl });
       const fetchSpy = vi.spyOn(globalThis, 'fetch');
-      const credentials = await login(
-        createPublicClient({
-          apiKey,
-          environment,
-        }),
-        { signer: depositWalletSigner },
-      );
       const onboardingClient = await createSecureClient({
         apiKey,
-        credentials,
         environment,
         signer: depositWalletSigner,
         walletSetup: false,

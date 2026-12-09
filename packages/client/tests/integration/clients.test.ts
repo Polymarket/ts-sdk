@@ -1,10 +1,8 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
-  createPublicClient,
   createSecureClient,
   remotePlatformApiKey,
-  UserInputError,
   WalletType,
 } from '@polymarket/client';
 import {
@@ -15,11 +13,11 @@ import {
 import { platformApiKey } from '@polymarket/client/node';
 import { expectPresent, InvariantError, ZERO_ADDRESS } from '@polymarket/types';
 import { afterEach, vi } from 'vitest';
-import { login } from '../../src/actions/identity';
 import { describe, expect, it, runMeteredTests } from './fixtures';
 import { findHighVolumeLowPriceMarket } from './markets';
 import {
   clientIdOf,
+  endAuthenticationAfterTest,
   obtainL2Credentials,
   sentRequests,
   walletClaim,
@@ -137,7 +135,6 @@ describe('clients', () => {
     it('rejects an undeployed non-default wallet with UserInputError', async ({
       depositWalletSigner,
       environment,
-      publicClient,
     }) => {
       const signTypedData = vi.spyOn(depositWalletSigner, 'signTypedData');
 
@@ -150,18 +147,11 @@ describe('clients', () => {
               signer: depositWalletSigner,
               walletSetup,
             }),
-          ).rejects.toThrow(UserInputError);
+          ).rejects.toMatchObject({
+            name: 'UserInputError',
+            cause: { status: 401, code: 'wallet_not_authorized' },
+          });
         }
-        // The API's rejection stays available as the cause.
-        await expect(
-          login(publicClient, {
-            signer: depositWalletSigner,
-            wallet: ZERO_ADDRESS,
-          }),
-        ).rejects.toMatchObject({
-          name: 'UserInputError',
-          cause: { status: 401, code: 'wallet_not_authorized' },
-        });
         // The wallet is rejected before anything is signed.
         expect(signTypedData).not.toHaveBeenCalled();
       } finally {
@@ -256,28 +246,26 @@ describe('clients', () => {
 
     it('restores a saved signer-only session that another client already bound', async ({
       environment,
-      publicClient,
       randomEoaSigner,
     }) => {
       const signerAddress = await randomEoaSigner.getAddress();
-      // Two tabs hold the same saved signer-only session.
-      const saved = await login(publicClient, { signer: randomEoaSigner });
-      const firstTab = await createSecureClient({
-        credentials: saved,
+      const firstClient = await createSecureClient({
         environment,
         signer: randomEoaSigner,
-        wallet: signerAddress,
+        walletSetup: false,
       });
-
+      endAuthenticationAfterTest(firstClient);
+      const saved = firstClient.credentials;
+      await firstClient.bindCredentials({ wallet: signerAddress });
       try {
-        // The first tab bound the wallet, so the second restores a bound session.
         const fetchSpy = vi.spyOn(globalThis, 'fetch');
-        const secondTab = await createSecureClient({
+        const secondClient = await createSecureClient({
           credentials: saved,
           environment,
           signer: randomEoaSigner,
           wallet: signerAddress,
         });
+        endAuthenticationAfterTest(secondClient);
         const binds = fetchSpy.mock.calls.filter(([input]) =>
           new URL(
             input instanceof Request ? input.url : String(input),
@@ -286,15 +274,13 @@ describe('clients', () => {
         vi.restoreAllMocks();
 
         expect(binds).toHaveLength(0);
-        expect(secondTab.account.wallet.toLowerCase()).toBe(
+        expect(secondClient.account.wallet.toLowerCase()).toBe(
           signerAddress.toLowerCase(),
         );
-        expect(secondTab.account.walletType).toBe(WalletType.EOA);
-        await secondTab.listOpenOrders().firstPage();
+        expect(secondClient.account.walletType).toBe(WalletType.EOA);
+        await secondClient.listOpenOrders().firstPage();
       } finally {
         vi.restoreAllMocks();
-        // Ending one tab revokes the shared refresh session for both.
-        await firstTab.endAuthentication().catch(() => undefined);
       }
     });
 
@@ -482,23 +468,26 @@ describe('clients', () => {
 
     it('creates a client from a signer-only login without wallet setup, then binds the wallet later', async ({
       environment,
-      publicClient,
       randomEoaSigner,
     }) => {
       const signerAddress = await randomEoaSigner.getAddress();
-      const credentials = await login(publicClient, {
+      const initialClient = await createSecureClient({
+        environment,
         signer: randomEoaSigner,
+        walletSetup: false,
       });
+      endAuthenticationAfterTest(initialClient);
       const signTypedData = vi.spyOn(randomEoaSigner, 'signTypedData');
       const changed = vi.fn();
 
       const onboardingClient = await createSecureClient({
         environment,
         signer: randomEoaSigner,
-        credentials,
+        credentials: initialClient.credentials,
         walletSetup: false,
         onCredentialsChanged: changed,
       });
+      endAuthenticationAfterTest(onboardingClient);
 
       try {
         expect(signTypedData).not.toHaveBeenCalled();
@@ -520,6 +509,7 @@ describe('clients', () => {
           wallet: signerAddress,
           credentials: onboardingClient.credentials,
         });
+        endAuthenticationAfterTest(boundClient);
         expect(signTypedData).not.toHaveBeenCalled();
         expect(walletClaim(boundClient.credentials.accessToken)).toBe(
           signerAddress.toLowerCase(),
@@ -527,7 +517,6 @@ describe('clients', () => {
         await boundClient.listOpenOrders().firstPage();
       } finally {
         vi.restoreAllMocks();
-        await onboardingClient.endAuthentication().catch(() => undefined);
       }
     });
 
@@ -751,63 +740,59 @@ describe('clients', () => {
 
     it('follows a wallet that another client bound to the shared session', async ({
       environment,
-      publicClient,
       randomEoaSigner,
     }) => {
       const signerAddress = await randomEoaSigner.getAddress();
-      // Two tabs restore the same signer-only session.
-      const saved = await login(publicClient, { signer: randomEoaSigner });
-      const firstTab = await createSecureClient({
+      const firstClient = await createSecureClient({
+        environment,
+        signer: randomEoaSigner,
+        walletSetup: false,
+      });
+      endAuthenticationAfterTest(firstClient);
+      const saved = firstClient.credentials;
+      const secondClient = await createSecureClient({
         credentials: saved,
         environment,
         signer: randomEoaSigner,
         walletSetup: false,
       });
-      const secondTab = await createSecureClient({
-        credentials: saved,
-        environment,
-        signer: randomEoaSigner,
-        walletSetup: false,
-      });
+      endAuthenticationAfterTest(secondClient);
 
       try {
-        expect(secondTab.account.walletType).toBe(WalletType.DEPOSIT_WALLET);
+        expect(secondClient.account.walletType).toBe(WalletType.DEPOSIT_WALLET);
 
-        // The first tab finishes onboarding and binds the wallet.
-        await firstTab.bindCredentials({ wallet: signerAddress });
+        await firstClient.bindCredentials({ wallet: signerAddress });
 
-        // The second tab renews later and adopts the wallet the server bound.
-        const renewed = await secondTab.refreshCredentials();
+        const renewed = await secondClient.refreshCredentials();
         expect(walletClaim(renewed.accessToken)).toBe(
           signerAddress.toLowerCase(),
         );
-        expect(secondTab.account.wallet.toLowerCase()).toBe(
+        expect(secondClient.account.wallet.toLowerCase()).toBe(
           signerAddress.toLowerCase(),
         );
-        expect(secondTab.account.walletType).toBe(WalletType.EOA);
-        await secondTab.listOpenOrders().firstPage();
+        expect(secondClient.account.walletType).toBe(WalletType.EOA);
+        await secondClient.listOpenOrders().firstPage();
 
         // Restoring the saved signer-only pair with wallet setup does not bind again.
         const fetchSpy = vi.spyOn(globalThis, 'fetch');
-        const restoredTab = await createSecureClient({
+        const restoredClient = await createSecureClient({
           credentials: saved,
           environment,
           signer: randomEoaSigner,
         });
+        endAuthenticationAfterTest(restoredClient);
         vi.restoreAllMocks();
         expect(
           sentRequests(fetchSpy).filter((request) =>
             request.url.pathname.endsWith('/v1/auth/bind'),
           ),
         ).toHaveLength(0);
-        expect(restoredTab.account.wallet.toLowerCase()).toBe(
+        expect(restoredClient.account.wallet.toLowerCase()).toBe(
           signerAddress.toLowerCase(),
         );
-        await restoredTab.listOpenOrders().firstPage();
+        await restoredClient.listOpenOrders().firstPage();
       } finally {
         vi.restoreAllMocks();
-        // Ending one tab revokes the shared refresh session for all of them.
-        await firstTab.endAuthentication().catch(() => undefined);
       }
     });
 
@@ -850,21 +835,13 @@ describe('clients', () => {
       // through a gasless transaction.
       async ({ environment, platformKey, randomEoaSigner }) => {
         const apiKey = platformApiKey(platformKey);
-        const credentials = await login(
-          createPublicClient({
-            apiKey,
-            environment,
-          }),
-          { signer: randomEoaSigner },
-        );
-        const applicationId = clientIdOf(credentials.accessToken);
         const secureClient = await createSecureClient({
           apiKey,
-          credentials,
           environment,
           signer: randomEoaSigner,
           walletSetup: false,
         });
+        const applicationId = clientIdOf(secureClient.credentials.accessToken);
         const depositWallet = secureClient.account.wallet;
 
         try {
