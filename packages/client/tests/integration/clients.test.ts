@@ -2,7 +2,6 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
   createSecureClient,
-  RequestRejectedError,
   remotePlatformApiKey,
   WalletType,
 } from '@polymarket/client';
@@ -640,30 +639,7 @@ describe('clients', () => {
       }
     });
 
-    it('attempts one refresh when cookie restoration has no session cookies', async ({
-      environment,
-      randomEoaSigner,
-    }) => {
-      const fetch = vi.fn(globalThis.fetch);
-      const onRefreshFailed = vi.fn();
-      await expect(
-        createSecureClient({
-          environment,
-          signer: randomEoaSigner,
-          authMode: 'cookie',
-          walletSetup: false,
-          fetch,
-          onRefreshFailed,
-        }),
-      ).rejects.toBeInstanceOf(RequestRejectedError);
-      expect(sentRequests(fetch).map(({ url }) => url.pathname)).toEqual([
-        '/v1/auth/session',
-        '/v1/auth/refresh',
-      ]);
-      expect(onRefreshFailed).toHaveBeenCalledExactlyOnceWith(
-        expect.any(RequestRejectedError),
-      );
-    });
+    // Invalid/expired restoration is covered deterministically in gateway-auth.test.ts.
   });
 
   describe('SecureClient.endAuthentication', () => {
