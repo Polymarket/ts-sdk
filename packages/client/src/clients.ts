@@ -67,6 +67,7 @@ import { JsonRpcClient } from './rpc';
 import type { ServiceRequest } from './ServiceClient';
 import { ServiceClient } from './ServiceClient';
 import { AuthSession } from './session';
+import type { RefreshFailed } from './session-renewal';
 import type { ApiKeyAuthorization, ApiKeyRequestAuth, Signer } from './types';
 import type { AccountIdentity } from './wallet';
 import {
@@ -220,6 +221,9 @@ export type { ClientCredentials } from './credentials';
 const SecureClientInputSchema = AuthenticationInputSchema.extend({
   credentials: ClientCredentialsSchema.optional(),
   walletSetup: z.boolean().optional(),
+  onRefreshFailed: z
+    .custom<RefreshFailed>((value) => typeof value === 'function')
+    .optional(),
   onCredentialsChanged: z
     .custom<CredentialsChanged>((value) => typeof value === 'function')
     .optional(),
@@ -479,14 +483,17 @@ class BasePublicClient<
     metadata: { identity: IssuedIdentity; expiresIn: number },
     account: AccountIdentity,
     signer: Signer,
-    onCredentialsChanged?: CredentialsChanged,
+    callbacks: Pick<
+      SecureClientConfig,
+      'onCredentialsChanged' | 'onRefreshFailed'
+    >,
   ): SecureClient<TPublicActions, TSecureActions> {
     const client = new BaseSecureClient<
       TPublicActions,
       TSecureActions,
       'bearer'
     >({
-      onCredentialsChanged,
+      ...callbacks,
       clientConfig: this.#config,
       account,
       credentials,
@@ -518,19 +525,7 @@ export const EndAuthenticationError = makeErrorGuard(
   UserInputError,
 );
 
-export type RefreshCredentialsError =
-  | RequestAbortedError
-  | RateLimitError
-  | RequestRejectedError
-  | TransportError
-  | UnexpectedResponseError;
-export const RefreshCredentialsError = makeErrorGuard(
-  RequestAbortedError,
-  RateLimitError,
-  RequestRejectedError,
-  TransportError,
-  UnexpectedResponseError,
-);
+export { RefreshCredentialsError, type RefreshFailed } from './session-renewal';
 
 export type BindCredentialsRequest = {
   /** Wallet to bind to the session, such as a Deposit Wallet the application has deployed. */
@@ -603,6 +598,7 @@ class BaseSecureClient<
             identity: config.metadata.identity,
             expiresIn: config.metadata.expiresIn,
             onCredentialsChanged: config.onCredentialsChanged,
+            onRefreshFailed: config.onRefreshFailed,
             refresh: (credentials, signal) =>
               predictions.post('/v1/auth/refresh', {
                 json: { refresh_token: credentials.refreshToken },
@@ -669,7 +665,7 @@ class BaseSecureClient<
     const cookieSession =
       config.credentials !== null
         ? undefined
-        : new CookieSession(auth, config.metadata);
+        : new CookieSession(auth, config.metadata, config.onRefreshFailed);
     super({
       get account() {
         if (cookieSession?.identity.wallet !== undefined)
@@ -750,8 +746,10 @@ class BaseSecureClient<
   ): Promise<HeadersInit> {
     const context = this.#requestContext(request);
     const session = context.session;
-    if (session === undefined)
+    if (session === undefined) {
+      context.cookieSession?.assertActive();
       return gatewayKeyHeaders(this.#clientConfig, request, 'session');
+    }
     try {
       // Refresh itself must never await the rotation it is completing.
       const credentials = request.path.startsWith('/v1/auth/')
@@ -899,6 +897,7 @@ class BaseSecureClient<
   /** @internal */
   closeAuthenticationSession(): void {
     this.context.session?.close();
+    this.context.cookieSession?.close();
   }
 
   /**
@@ -1088,6 +1087,7 @@ type SecureClientConfig = {
   account: AccountIdentity;
   metadata: { identity: IssuedIdentity; expiresIn: number };
   onCredentialsChanged?: CredentialsChanged;
+  onRefreshFailed?: RefreshFailed;
   signer: Signer;
   credentials: BearerCredentials | null;
 };
@@ -1182,6 +1182,8 @@ export type BearerSecureClientOptions = PublicClientOptions<'bearer'> & {
    * Wallet-library adapter used to authenticate and complete wallet operations.
    */
   signer: Signer;
+  /** Reports a rejected renewal or a transient outage after retries. An ongoing outage is reported once until renewal succeeds. */
+  onRefreshFailed?: RefreshFailed;
   /** Called after adoption of a refreshed token pair. Sync/async failures are ignored; handle persistence failures inside the callback. */
   onCredentialsChanged?: CredentialsChanged;
   /**
@@ -1232,6 +1234,8 @@ export type CookieSecureClientOptions = PublicClientOptions<'cookie'> & {
   walletSetup?: boolean;
   credentials?: never;
   nonce?: never;
+  /** Reports a rejected renewal or a transient outage after retries. An ongoing outage is reported once until renewal succeeds. */
+  onRefreshFailed?: RefreshFailed;
   /** Only bearer updates notify this listener. */
   onCredentialsChanged?: CredentialsChanged;
 };
@@ -1382,16 +1386,26 @@ export async function createSecureClient(
       clientConfig,
       metadata,
       credentials: null,
+      onRefreshFailed: params.onRefreshFailed,
       account,
       signer: options.signer,
     });
     const decorated = secure.extend(allActions);
-    if (options.walletSetup ?? true) {
-      if (metadata.identity.wallet === undefined)
-        await secure.bindCredentials({
-          wallet: await resolveRequestedWallet(secure, options, signerAddress),
-        });
-      await ensureAccountWallet(decorated);
+    try {
+      if (options.walletSetup ?? true) {
+        if (metadata.identity.wallet === undefined)
+          await secure.bindCredentials({
+            wallet: await resolveRequestedWallet(
+              secure,
+              options,
+              signerAddress,
+            ),
+          });
+        await ensureAccountWallet(decorated);
+      }
+    } catch (error) {
+      secure.closeAuthenticationSession();
+      throw error;
     }
     return decorated;
   }
@@ -1496,7 +1510,10 @@ export async function createSecureClient(
       issued ?? { identity: { signer: signerAddress }, expiresIn: 0 },
       account,
       options.signer,
-      notifyCredentialsChanged,
+      {
+        onCredentialsChanged: notifyCredentialsChanged,
+        onRefreshFailed: params.onRefreshFailed,
+      },
     );
     if (restored) await secureClient.session.refresh();
     else await secureClient.session.ready();

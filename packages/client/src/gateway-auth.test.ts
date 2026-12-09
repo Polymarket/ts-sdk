@@ -160,7 +160,9 @@ describe('gateway public authentication boundary', () => {
   });
 
   it('delivers cookie login, migration and wallet binding without exposing a credential pair', async () => {
+    vi.useFakeTimers();
     const walletSigner = signer();
+    let revoked = false;
     const calls: string[] = [];
     const signerOnly = { identity: { signer: address }, expiresIn: 300 };
     const wallet = deriveBeaconDepositWalletAddress(
@@ -201,7 +203,9 @@ describe('gateway public authentication boundary', () => {
           expect(request.method).toBe('POST');
           expect(request.body).toBeNull();
           expect(request.headers.has('content-type')).toBe(false);
-          return Response.json(bound);
+          return revoked
+            ? Response.json({ code: 'invalid_refresh_token' }, { status: 401 })
+            : Response.json(bound);
         case '/v1/auth/bind':
           return Response.json(bound);
         case '/v1/orders':
@@ -225,10 +229,12 @@ describe('gateway public authentication boundary', () => {
       }),
     ).resolves.toBeNull();
     const onCredentialsChanged = vi.fn();
+    const onRefreshFailed = vi.fn();
     const secure = await createSecureClient({
       ...options,
       apiKey: platformApiKey('synthetic-platform-key'),
       onCredentialsChanged,
+      onRefreshFailed,
       signer: walletSigner,
       walletSetup: false,
     });
@@ -239,6 +245,15 @@ describe('gateway public authentication boundary', () => {
     await expect(secure.bindCredentials({ wallet })).resolves.toBeNull();
     await expect(secure.refreshCredentials()).resolves.toBeNull();
     await expect(secure.predictions.get('/v1/orders')).resolves.toEqual([]);
+    expect(onRefreshFailed).not.toHaveBeenCalled();
+    revoked = true;
+    await vi.advanceTimersByTimeAsync(270_000);
+    expect(onRefreshFailed).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ code: 'invalid_refresh_token' }),
+    );
+    await expect(secure.predictions.get('/v1/orders')).rejects.toMatchObject({
+      code: 'invalid_refresh_token',
+    });
     const predictions = secure.predictions;
     const loggedOut = await secure.endAuthentication();
     await expect(predictions.get('/v1/auth/session')).rejects.toThrow();
@@ -253,6 +268,7 @@ describe('gateway public authentication boundary', () => {
       '/v1/auth/bind',
       '/v1/auth/refresh',
       '/v1/orders',
+      '/v1/auth/refresh',
       '/v1/auth/logout',
     ]);
   });
@@ -682,6 +698,7 @@ describe('gateway public authentication boundary', () => {
 
   it('never returns an authenticated client for an irrecoverable restoration', async () => {
     const changed = vi.fn();
+    const onRefreshFailed = vi.fn();
     const fetch = vi.fn<typeof globalThis.fetch>(async () =>
       Response.json({ code: 'invalid_refresh_token' }, { status: 401 }),
     );
@@ -693,10 +710,14 @@ describe('gateway public authentication boundary', () => {
         wallet: address,
         credentials: saved(tokens(0, -1)),
         onCredentialsChanged: changed,
+        onRefreshFailed,
       }),
     ).rejects.toBeInstanceOf(RequestRejectedError);
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(changed).not.toHaveBeenCalled();
+    expect(onRefreshFailed).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ code: 'invalid_refresh_token' }),
+    );
   });
 });
 

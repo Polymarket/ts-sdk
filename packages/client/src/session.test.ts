@@ -93,6 +93,7 @@ describe('shared session policy', () => {
     const updated = tokens(1);
     const changed = vi.fn();
     const failed = vi.fn();
+    const onRefreshFailed = vi.fn();
     const refresh = vi
       .fn<() => Promise<TokenResponse>>()
       .mockRejectedValueOnce(new TransportError('unavailable'))
@@ -107,10 +108,14 @@ describe('shared session policy', () => {
       expiresIn: 900,
       refresh,
       onCredentialsChanged: changed,
+      onRefreshFailed,
     });
     session.onFailure(failed);
     session.start();
-    await vi.advanceTimersByTimeAsync(870_750);
+    await vi.advanceTimersByTimeAsync(870_250);
+    expect(onRefreshFailed).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(onRefreshFailed).toHaveBeenCalledTimes(1);
     expect(refresh).toHaveBeenCalledTimes(3);
     // The current bearer is still valid, so callers keep working while renewal backs off.
     await expect(session.ready()).resolves.toEqual(original);
@@ -122,6 +127,55 @@ describe('shared session policy', () => {
     expect(failed).not.toHaveBeenCalled();
     session.close();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('reports one outage until renewal succeeds and reports a final rejection separately', async () => {
+    vi.useFakeTimers();
+    const outage = new RateLimitError('Unavailable', { retryAfter: 6 });
+    const rejected = new RequestRejectedError('Sign in again', { status: 401 });
+    const refresh = vi
+      .fn<() => Promise<TokenResponse>>()
+      .mockRejectedValueOnce(outage)
+      .mockRejectedValueOnce(outage)
+      .mockResolvedValueOnce(issue(tokens(1)))
+      .mockRejectedValueOnce(outage)
+      .mockRejectedValueOnce(rejected);
+    const onRefreshFailed = vi
+      .fn()
+      .mockImplementationOnce(() => {
+        throw new Error('listener failed');
+      })
+      .mockRejectedValueOnce(new Error('listener rejected'));
+    const session = new AuthSession({
+      credentials: tokens(),
+      identity,
+      expiresIn: 900,
+      refresh,
+      onRefreshFailed,
+    });
+    try {
+      session.start();
+      await vi.advanceTimersByTimeAsync(870_000);
+      expect(onRefreshFailed.mock.calls).toEqual([[outage]]);
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(onRefreshFailed).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(session.credentials).toEqual(tokens(1));
+
+      const first = session.refresh();
+      expect(session.refresh()).toBe(first);
+      await expect(first).rejects.toBe(outage);
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(onRefreshFailed.mock.calls).toEqual([
+        [outage],
+        [outage],
+        [rejected],
+      ]);
+      await expect(session.ready()).rejects.toBe(rejected);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      session.close();
+    }
   });
 
   it('ends the session on a definite rejection and still revokes a valid bearer', async () => {
@@ -381,6 +435,7 @@ describe('shared session policy', () => {
   it('close rejects a started refresh even if the dependency ignores cancellation', async () => {
     const original = tokens();
     const changed = vi.fn();
+    const onRefreshFailed = vi.fn();
     const pending = Promise.withResolvers<TokenResponse>();
     const started = Promise.withResolvers<void>();
     const session = new AuthSession({
@@ -392,6 +447,7 @@ describe('shared session policy', () => {
         return pending.promise;
       },
       onCredentialsChanged: changed,
+      onRefreshFailed,
     });
     const refreshing = session.refresh();
     await started.promise;
@@ -400,6 +456,7 @@ describe('shared session policy', () => {
     await expect(refreshing).rejects.toThrow('closed');
     expect(session.credentials).toEqual(original);
     expect(changed).not.toHaveBeenCalled();
+    expect(onRefreshFailed).not.toHaveBeenCalled();
   });
 
   it('cancelling one waiter preserves the refresh shared by other operations', async () => {

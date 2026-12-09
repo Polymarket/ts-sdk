@@ -9,17 +9,18 @@ import {
   isSameEvmAddress,
   setNonBlockingTimeout,
 } from '@polymarket/types';
+import type { CredentialsChanged } from './credentials';
 import {
-  RateLimitError,
   RequestRejectedError,
   TransportError,
   UnexpectedResponseError,
 } from './errors';
 import { DEFAULT_REQUEST_TIMEOUT_MS, withAbort } from './request-options';
-
-export type CredentialsChanged = (
-  credentials: BearerCredentials,
-) => void | Promise<void>;
+import {
+  RENEWAL_LEAD_MS,
+  type RefreshFailed,
+  SessionRenewal,
+} from './session-renewal';
 
 type SessionOptions = {
   credentials: BearerCredentials;
@@ -30,12 +31,8 @@ type SessionOptions = {
     signal: AbortSignal,
   ) => Promise<TokenResponse>;
   onCredentialsChanged?: CredentialsChanged;
+  onRefreshFailed?: RefreshFailed;
 };
-
-/** Renewal starts this long before the access token expires. */
-const RENEWAL_LEAD_MS = 30_000;
-/** Upper bound for the backoff between renewals after transient failures. */
-const MAX_RETRY_DELAY_MS = 30_000;
 
 /**
  * One owner for token adoption, refresh, notification and deterministic shutdown.
@@ -48,20 +45,19 @@ const MAX_RETRY_DELAY_MS = 30_000;
  */
 export class AuthSession {
   readonly #options: Pick<SessionOptions, 'refresh' | 'onCredentialsChanged'>;
-  readonly #abort = new AbortController();
+  readonly #renewal: SessionRenewal;
   readonly #listeners = new Set<(credentials: BearerCredentials) => void>();
-  readonly #failureListeners = new Set<(error: Error) => void>();
   #credentials: BearerCredentials;
   #identity: IssuedIdentity;
   #expiresAt: number;
-  #timer: ReturnType<typeof setTimeout> | undefined;
   #refreshing: Promise<BearerCredentials> | undefined;
   #binding: Promise<void> | undefined;
-  #retries = 0;
-  #failure: Error | undefined;
-  #closed = false;
 
   constructor(options: SessionOptions) {
+    this.#renewal = new SessionRenewal(
+      () => this.refresh(),
+      options.onRefreshFailed,
+    );
     this.#options = {
       refresh: options.refresh,
       onCredentialsChanged: options.onCredentialsChanged,
@@ -82,16 +78,14 @@ export class AuthSession {
   }
   /** The failure that ended the session, if renewal failed for good. */
   get failure(): Error | undefined {
-    return this.#failure;
+    return this.#renewal.failure;
   }
   /** Local expiry of the current bearer, calculated from the server's remaining lifetime. */
   get expiresAt(): number {
     return this.#expiresAt;
   }
   assertActive(): void {
-    if (this.#closed)
-      throw new TransportError('The authenticated session is closed.');
-    if (this.#failure !== undefined) throw this.#failure;
+    this.#renewal.assertActive();
   }
   async ready(signal?: AbortSignal): Promise<BearerCredentials> {
     this.assertActive();
@@ -100,15 +94,19 @@ export class AuthSession {
     if (this.#refreshing === undefined && remaining > RENEWAL_LEAD_MS)
       return this.credentials;
     // A scheduled retry owns renewal while the current bearer is still valid.
-    if (this.#retries > 0 && this.#refreshing === undefined && remaining > 0)
+    if (
+      this.#renewal.retrying &&
+      this.#refreshing === undefined &&
+      remaining > 0
+    )
       return this.credentials;
     try {
       return await withAbort(this.refresh(), signal);
     } catch (error) {
       if (
         signal?.aborted ||
-        this.#closed ||
-        this.#failure !== undefined ||
+        this.#renewal.signal.aborted ||
+        this.#renewal.failure !== undefined ||
         this.#expiresAt <= Date.now()
       )
         throw error;
@@ -116,7 +114,7 @@ export class AuthSession {
     }
   }
   start(): void {
-    this.#schedule();
+    this.#renewal.schedule(this.#expiresAt);
   }
   onChange(listener: (credentials: BearerCredentials) => void): () => void {
     this.#listeners.add(listener);
@@ -124,8 +122,7 @@ export class AuthSession {
   }
   /** Listens for the failure that ends the session. Transient renewal failures are not reported. */
   onFailure(listener: (error: Error) => void): () => void {
-    this.#failureListeners.add(listener);
-    return () => this.#failureListeners.delete(listener);
+    return this.#renewal.onEnd(listener);
   }
   async recover(
     previousAccessToken: string,
@@ -141,7 +138,6 @@ export class AuthSession {
   refresh(): Promise<BearerCredentials> {
     this.assertActive();
     if (this.#refreshing !== undefined) return this.#refreshing;
-    clearTimeout(this.#timer);
     const binding = this.#binding;
     // Install the shared promise before invoking any consumer refresh callback.
     const refreshing = Promise.resolve()
@@ -149,19 +145,8 @@ export class AuthSession {
         // A renewal that the server answers before a bind still names the
         // previous wallet, so a renewal requested during a bind starts after it.
         if (binding !== undefined)
-          await withAbort(binding, this.#abort.signal).catch(() => undefined);
-        return this.#renew();
-      })
-      .catch((cause: unknown) => {
-        const error =
-          cause instanceof Error
-            ? cause
-            : new TransportError('Session renewal failed.');
-        if (!this.#closed) {
-          if (isTransient(error)) this.#retryLater(error);
-          else this.#end(error);
-        }
-        throw error;
+          await withAbort(binding, this.#renewal.signal).catch(() => undefined);
+        return this.#renewal.run(() => this.#renew());
       })
       .finally(() => {
         if (this.#refreshing === refreshing) this.#refreshing = undefined;
@@ -224,7 +209,7 @@ export class AuthSession {
       () => deadline.abort(),
       DEFAULT_REQUEST_TIMEOUT_MS,
     );
-    const signal = AbortSignal.any([this.#abort.signal, deadline.signal]);
+    const signal = AbortSignal.any([this.#renewal.signal, deadline.signal]);
     let next: AccessTokenResponse;
     try {
       next = await withAbort(
@@ -261,29 +246,11 @@ export class AuthSession {
     );
   }
   async #renew(): Promise<BearerCredentials> {
-    let next: TokenResponse | undefined;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      this.assertActive();
-      try {
-        next = await this.#options.refresh(
-          this.credentials,
-          this.#abort.signal,
-        );
-        break;
-      } catch (error) {
-        this.assertActive();
-        if (!isTransient(error) || attempt === 2) throw error;
-        // A long server-requested delay is left to the session retry timer.
-        const retryAfter = retryAfterSeconds(error);
-        if (retryAfter !== undefined && retryAfter > 5) throw error;
-        await wait(
-          Math.max(250 * 2 ** attempt, (retryAfter ?? 0) * 1000),
-          this.#abort.signal,
-        );
-      }
-    }
+    const next = await this.#options.refresh(
+      this.credentials,
+      this.#renewal.signal,
+    );
     this.assertActive();
-    if (next === undefined) throw new TransportError('Session renewal failed.');
     const identity = next.identity;
     if (
       next.expiresIn * 1000 <= RENEWAL_LEAD_MS ||
@@ -308,8 +275,7 @@ export class AuthSession {
     this.#credentials = { ...credentials };
     this.#identity = identity;
     this.#expiresAt = Date.now() + expiresIn * 1000;
-    this.#retries = 0;
-    this.#schedule();
+    this.#renewal.schedule(this.#expiresAt);
     for (const listener of this.#listeners) listener(this.credentials);
     // Persistence is advisory. Its failure must not discard adopted credentials,
     // stall sockets or retry a successful refresh. Applications handle storage errors.
@@ -320,39 +286,6 @@ export class AuthSession {
     } catch {
       /* documented policy */
     }
-  }
-  #retryLater(error: Error): void {
-    this.#retries++;
-    const backoff = Math.min(
-      MAX_RETRY_DELAY_MS,
-      1_000 * 2 ** (this.#retries - 1),
-    );
-    const delay = Math.max(backoff, (retryAfterSeconds(error) ?? 0) * 1000);
-    clearTimeout(this.#timer);
-    this.#timer = setNonBlockingTimeout(
-      () => {
-        void this.refresh().catch(() => undefined);
-      },
-      Math.min(2_147_483_647, delay),
-    );
-  }
-  #end(error: Error): void {
-    this.#failure = error;
-    clearTimeout(this.#timer);
-    for (const listener of this.#failureListeners) listener(error);
-  }
-  #schedule(): void {
-    clearTimeout(this.#timer);
-    if (this.#closed || this.#failure !== undefined) return;
-    this.#timer = setNonBlockingTimeout(
-      () => {
-        void this.refresh().catch(() => undefined);
-      },
-      Math.min(
-        2_147_483_647,
-        Math.max(0, this.#expiresAt - Date.now() - RENEWAL_LEAD_MS),
-      ),
-    );
   }
   /** Revokes the refresh session without reopening or persisting a closing client. */
   async logout(revoke: (accessToken: string) => Promise<void>): Promise<void> {
@@ -395,45 +328,7 @@ export class AuthSession {
   }
 
   close(): void {
-    this.#closed = true;
-    this.#retries = 0;
-    clearTimeout(this.#timer);
-    this.#abort.abort();
+    this.#renewal.close();
     this.#listeners.clear();
-    this.#failureListeners.clear();
   }
-}
-
-/** Failures that leave the refresh session usable once the cause clears. */
-function isTransient(error: unknown): boolean {
-  return (
-    error instanceof TransportError ||
-    error instanceof RateLimitError ||
-    (error instanceof RequestRejectedError && error.status >= 500)
-  );
-}
-
-function retryAfterSeconds(error: unknown): number | undefined {
-  return error instanceof RateLimitError ||
-    error instanceof RequestRejectedError
-    ? error.retryAfter
-    : undefined;
-}
-
-function wait(delay: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const abort = () => {
-      clearTimeout(timer);
-      reject(new TransportError('Session renewal stopped.'));
-    };
-    const timer = setNonBlockingTimeout(() => {
-      signal.removeEventListener('abort', abort);
-      resolve();
-    }, delay);
-    signal.addEventListener('abort', abort, { once: true });
-    if (signal.aborted) {
-      signal.removeEventListener('abort', abort);
-      abort();
-    }
-  });
 }

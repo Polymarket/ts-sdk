@@ -7,6 +7,7 @@ import {
   createSecureClient,
   type PublicClient,
   type PublicClientOptions,
+  type RefreshCredentialsError,
   type SecureClient,
   type SecureClientOptions,
 } from './clients';
@@ -81,6 +82,9 @@ it('accepts plain bearer or L2 input and exposes bearer credentials', () => {
   });
   createSecureClient({
     signer,
+    onRefreshFailed(error) {
+      expectTypeOf(error).toEqualTypeOf<RefreshCredentialsError>();
+    },
     async onCredentialsChanged(credentials) {
       expectTypeOf(credentials).toEqualTypeOf<BearerCredentials>();
     },
@@ -97,7 +101,13 @@ it('preserves cookie return types through factories and decorators', async () =>
     credentials: { key: 'k', secret: 's', passphrase: 'p' },
   };
   expectTypeOf(web.migrateCredentials(request)).toEqualTypeOf<Promise<null>>();
-  const client = await createSecureClient({ authMode: 'cookie', signer });
+  const client = await createSecureClient({
+    authMode: 'cookie',
+    signer,
+    async onRefreshFailed(error) {
+      expectTypeOf(error).toEqualTypeOf<RefreshCredentialsError>();
+    },
+  });
   expectTypeOf(client.identity).not.toHaveProperty('clobApiKey');
   expectTypeOf(client.credentials).toEqualTypeOf<null>();
   expectTypeOf(

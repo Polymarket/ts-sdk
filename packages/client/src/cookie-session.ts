@@ -4,67 +4,105 @@ import {
   type IssuedIdentity,
 } from '@polymarket/bindings';
 import { type EvmAddress, isSameEvmAddress } from '@polymarket/types';
-import { TransportError, UnexpectedResponseError } from './errors';
+import { UnexpectedResponseError } from './errors';
 import type { ServiceClient } from './ServiceClient';
+import {
+  RENEWAL_LEAD_MS,
+  type RefreshFailed,
+  SessionRenewal,
+} from './session-renewal';
 
-/** Tracks server-issued browser session metadata. No token is readable by JavaScript. @internal */
+/** Tracks browser session identity and expiry. @internal */
 export class CookieSession {
+  readonly #renewal: SessionRenewal;
+  readonly #auth: ServiceClient;
   #metadata: CookieSessionResponse;
   #pending: Promise<void> = Promise.resolve();
   #refreshing?: Promise<void>;
-  #closed = false;
-  readonly #auth: ServiceClient;
-  constructor(auth: ServiceClient, metadata: CookieSessionResponse) {
+
+  constructor(
+    auth: ServiceClient,
+    metadata: CookieSessionResponse,
+    onRefreshFailed?: RefreshFailed,
+  ) {
     this.#auth = auth;
     this.#metadata = metadata;
+    this.#renewal = new SessionRenewal(() => this.refresh(), onRefreshFailed);
+    this.#renewal.schedule(Date.now() + metadata.expiresIn * 1000);
   }
 
   get identity(): IssuedIdentity {
     return { ...this.#metadata.identity };
   }
 
+  assertActive(): void {
+    this.#renewal.assertActive();
+  }
+
   refresh(): Promise<void> {
-    this.#refreshing ??= this.#update().finally(() => {
+    this.#refreshing ??= this.#enqueue(() =>
+      this.#renewal.run(() => this.#renew()),
+    ).finally(() => {
       this.#refreshing = undefined;
     });
     return this.#refreshing;
   }
 
-  bind(wallet: EvmAddress): Promise<void> {
-    return this.#update(wallet);
+  async #renew(): Promise<void> {
+    const next = await this.#auth.post('/v1/auth/refresh', {
+      schema: CookieSessionResponseSchema,
+    });
+    if (next.expiresIn * 1000 <= RENEWAL_LEAD_MS)
+      throw new UnexpectedResponseError(
+        'Session renewal returned an unusable expiry.',
+      );
+    this.#adopt(next);
   }
 
-  async #update(wallet?: EvmAddress): Promise<void> {
-    // The browser applies Set-Cookie on arrival. Send bind and refresh in order.
-    const update = this.#pending.then(async () => {
-      if (this.#closed)
-        throw new TransportError('The authenticated session is closed.');
-      const next =
-        wallet === undefined
-          ? await this.#auth.post('/v1/auth/refresh', {
-              schema: CookieSessionResponseSchema,
-            })
-          : await this.#auth.post('/v1/auth/bind', {
-              json: { wallet },
-              schema: CookieSessionResponseSchema,
-            });
+  bind(wallet: EvmAddress): Promise<void> {
+    return this.#enqueue(async () => {
+      const next = await this.#auth.post('/v1/auth/bind', {
+        json: { wallet },
+        schema: CookieSessionResponseSchema,
+      });
       if (
-        !isSameEvmAddress(next.identity.signer, this.identity.signer) ||
-        (wallet !== undefined &&
-          (next.identity.wallet === undefined ||
-            !isSameEvmAddress(next.identity.wallet, wallet)))
+        next.identity.wallet === undefined ||
+        !isSameEvmAddress(next.identity.wallet, wallet)
       )
         throw new UnexpectedResponseError(
-          'The session does not match the requested signer and wallet.',
+          'The session does not match the requested wallet.',
         );
-      this.#metadata = next;
+      this.#adopt(next);
+    });
+  }
+
+  #adopt(next: CookieSessionResponse): void {
+    this.#renewal.assertActive();
+    if (!isSameEvmAddress(next.identity.signer, this.identity.signer))
+      throw new UnexpectedResponseError(
+        'The session does not match the requested signer.',
+      );
+    this.#metadata = next;
+    this.#renewal.schedule(Date.now() + next.expiresIn * 1000);
+  }
+
+  // The browser applies Set-Cookie on arrival. Send bind and refresh in order.
+  #enqueue(operation: () => Promise<void>): Promise<void> {
+    const update = this.#pending.then(() => {
+      this.#renewal.assertActive();
+      return operation();
     });
     this.#pending = update.catch(() => undefined);
     return update;
   }
 
+  close(): void {
+    this.#renewal.close();
+  }
+
   async logout(): Promise<void> {
-    this.#closed = true;
+    this.close();
+    // Let the browser apply any in-flight cookie rotation before revoking it.
     await this.#pending;
     await this.#auth.post('/v1/auth/logout', { responseType: 'empty' });
   }

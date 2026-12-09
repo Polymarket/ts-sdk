@@ -6,3 +6,5 @@
 Add cookie-mode public and secure clients. Cookie login, migration, and wallet binding return `null`. Read the signer and bound wallet from `secureClient.identity`. Clients use server-issued identity and expiry for both delivery modes. Order submission reads the optional CLOB key ID from that identity.
 
 The experimental standalone bearer login is now internal. Use `createSecureClient({ signer })` and read `secureClient.credentials` instead.
+
+Pass `onRefreshFailed(error)` to `createSecureClient` to learn when a renewal fails, including a scheduled renewal in a bearer or cookie session. The callback fires once per outage and again if the server rejects the session. `onCredentialsChanged` continues to receive successfully renewed bearer credentials.
