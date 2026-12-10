@@ -8,12 +8,25 @@
     "@polymarket/types": "0.3.0"
   },
   "changesets": [
+    "auth-response-token-type",
+    "bearer-session-gasless",
     "bearer-sessions",
+    "challenge-signer-address",
+    "combo-rfq-bearer-session",
+    "cookie-client-credentials",
     "experimental-auth-surfaces",
     "ownership-challenge-action",
+    "perps-single-leverage-update",
     "platform-application-keys",
+    "platform-key-session-only",
     "predictions-action-routing",
+    "relayer-api-key-noop",
+    "relayer-uppercase-error-codes",
     "remove-direct-credential-auth",
-    "request-retries"
+    "remove-rtds",
+    "request-retries",
+    "service-client-no-content",
+    "session-bind-path",
+    "wallet-migration"
   ]
 }
