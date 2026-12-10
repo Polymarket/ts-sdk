@@ -597,7 +597,10 @@ describe('gateway public authentication boundary', () => {
     expect(changed).not.toHaveBeenCalled();
   });
 
-  it('rejects a restored session that another client rebinds during the deployment lookup', async () => {
+  it.each([
+    'bearer',
+    'cookie',
+  ] as const)('rejects a restored %s session that another client rebinds during the deployment lookup', async (mode) => {
     const depositWallet = deriveBeaconDepositWalletAddress(
       address,
       environment.walletDerivation,
@@ -608,7 +611,12 @@ describe('gateway public authentication boundary', () => {
       const path = new URL(new Request(input, init).url).pathname;
       paths.push(path);
       if (path === '/v1/auth/session') return sessionMetadata(pair);
-      if (path === '/v1/auth/refresh') return Response.json(tokens(2));
+      if (path === '/v1/auth/refresh') {
+        const rebound = tokens(2);
+        return mode === 'cookie'
+          ? sessionMetadata(rebound)
+          : Response.json(rebound);
+      }
       if (path === '/v1/wallets/deployed')
         return paths.length === 2
           ? Response.json({ code: 'expired_access_token' }, { status: 401 })
@@ -621,7 +629,9 @@ describe('gateway public authentication boundary', () => {
         fetch,
         signer: signer(),
         wallet: depositWallet,
-        credentials: saved(pair),
+        ...(mode === 'cookie'
+          ? { authMode: mode }
+          : { credentials: saved(pair) }),
       }),
     ).rejects.toMatchObject({
       name: 'UserInputError',

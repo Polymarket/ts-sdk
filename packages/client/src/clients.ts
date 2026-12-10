@@ -1242,20 +1242,14 @@ export async function createSecureClient(
   const signerAddress = parseUserInput(address, EvmAddressSchema);
   const authMode = parseUserInput(options.authMode, AuthModeSchema);
   const clientConfig = clientConfigFrom(options);
+  const walletSetup = params.walletSetup ?? true;
   if (authMode === 'cookie') {
     if (params.credentials !== undefined || params.nonce !== undefined)
       throw new UserInputError('A cookie session uses browser credentials.');
     const environment = clientConfig.sessionEnvironment;
     const auth = createAuthService(clientConfig, 'session');
     const metadata = await restoreCookieSession(auth, signerAddress);
-    if (
-      metadata.identity.wallet !== undefined &&
-      params.wallet !== undefined &&
-      !isSameEvmAddress(metadata.identity.wallet, params.wallet)
-    )
-      throw new UserInputError(
-        'The browser session is bound to a different wallet.',
-      );
+    assertRequestedWallet(metadata.identity.wallet);
     const wallet =
       metadata.identity.wallet ??
       params.wallet ??
@@ -1283,17 +1277,8 @@ export async function createSecureClient(
     });
     const decorated = secure.extend(allActions);
     try {
-      if (options.walletSetup ?? true) {
-        if (metadata.identity.wallet === undefined)
-          await secure.bindCredentials({
-            wallet: await resolveRequestedWallet(
-              secure,
-              options,
-              signerAddress,
-            ),
-          });
-        await ensureAccountWallet(decorated);
-      }
+      if (walletSetup) await setupRestoredWallet(decorated);
+      assertRequestedWallet(secure.session.identity.wallet);
     } catch (error) {
       secure.closeAuthenticationSession();
       throw error;
@@ -1307,7 +1292,6 @@ export async function createSecureClient(
   let wallet: EvmAddress;
   let account: AccountIdentity;
   let issued: TokenResponse;
-  const walletSetup = params.walletSetup ?? true;
   const restored =
     params.credentials !== undefined && 'accessToken' in params.credentials;
   if (params.credentials !== undefined && 'accessToken' in params.credentials) {
@@ -1374,20 +1358,6 @@ export async function createSecureClient(
     }
     return onCredentialsChanged?.(next);
   };
-  // Another client can bind or rebind a restored session while this call
-  // sets it up. The session must still name the requested wallet when setup
-  // checks the wallet and when the client is returned.
-  function assertRequestedWallet(bound: EvmAddress | undefined): void {
-    if (
-      restored &&
-      bound !== undefined &&
-      params.wallet !== undefined &&
-      !isSameEvmAddress(bound, params.wallet)
-    )
-      throw new UserInputError(
-        `The saved credentials are bound to wallet ${bound}. Omit wallet or pass that wallet.`,
-      );
-  }
   try {
     if (
       !restored &&
@@ -1412,27 +1382,13 @@ export async function createSecureClient(
       session.close();
       throw error;
     }
-    if (!restored) await session.prepare();
-    const boundWallet = session.identity.wallet;
-    assertRequestedWallet(boundWallet);
-    if (restored && walletSetup && boundWallet === undefined) {
-      wallet = await resolveRequestedWallet(
-        secureClient,
-        options,
-        signerAddress,
-      );
-      const currentWallet = session.identity.wallet;
-      assertRequestedWallet(currentWallet);
-      if (currentWallet === undefined)
-        await secureClient.bindCredentials({ wallet });
+    if (restored) {
+      if (walletSetup) await setupRestoredWallet(secureClient);
+      assertRequestedWallet(session.identity.wallet);
+    } else {
+      await session.prepare();
+      if (walletSetup) await ensureAccountWallet(secureClient);
     }
-    // The session's wallet decides the account, including a wallet bound elsewhere.
-    if (walletSetup) {
-      await ensureAccountWallet(secureClient, () =>
-        assertRequestedWallet(session.identity.wallet),
-      );
-    }
-    assertRequestedWallet(session.identity.wallet);
     const initialRotation = pendingCredentials;
     pendingCredentials = undefined;
     publishCredentialChanges = true;
@@ -1464,6 +1420,37 @@ export async function createSecureClient(
       // Cleanup is best effort; retain the failure that prevented client creation.
     }
     throw error;
+  }
+
+  function assertRequestedWallet(bound: EvmAddress | undefined): void {
+    if (
+      bound !== undefined &&
+      params.wallet !== undefined &&
+      !isSameEvmAddress(bound, params.wallet)
+    )
+      throw new UserInputError(
+        `The saved credentials are bound to wallet ${bound}. Omit wallet or pass that wallet.`,
+      );
+  }
+
+  async function setupRestoredWallet(
+    client: SecureClient<PublicActions, SecureActions<AuthMode>, AuthMode>,
+  ): Promise<void> {
+    const { session } = client;
+    const checkBinding = () => assertRequestedWallet(session.identity.wallet);
+    checkBinding();
+    if (session.identity.wallet === undefined) {
+      const wallet = await resolveRequestedWallet(
+        client,
+        options,
+        signerAddress,
+      );
+      // Wallet discovery can refresh the session and reveal a binding made elsewhere.
+      checkBinding();
+      if (session.identity.wallet === undefined)
+        await client.bindCredentials({ wallet });
+    }
+    await ensureAccountWallet(client, checkBinding);
   }
 }
 
