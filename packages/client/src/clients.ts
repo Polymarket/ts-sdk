@@ -588,20 +588,25 @@ class BaseSecureClient<
       fetch,
       onRateLimitUpdate,
     } = clientConfig;
-    const headers = new Headers(environment.predictions.headers);
-    headers.set('POLYMARKET_CLIENT', createClientMetadata());
+    const metadata = createClientMetadata();
     function ownedSecrets(): string[] {
       return Object.values(session.credentials ?? {});
     }
     const predictions = new AuthenticatedServiceClient(
       {
         fetch: protectRequestErrors(fetch, false, ownedSecrets),
-        headers,
+        headers: new Headers(environment.predictions.headers),
         root: environment.predictions.rest,
         onRateLimitUpdate,
         resolveHeaders: async (request) => {
           try {
-            return await gatewayKeyHeaders(clientConfig, request, 'session');
+            const headers = await gatewayKeyHeaders(
+              clientConfig,
+              request,
+              'session',
+            );
+            headers.set('POLYMARKET_CLIENT', metadata);
+            return headers;
           } catch (error) {
             throw redactRequestError(error, ownedSecrets());
           }

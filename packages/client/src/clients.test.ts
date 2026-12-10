@@ -102,11 +102,14 @@ describe('predictions gateway service', () => {
     const expected = `@polymarket/client@${version}:nodejs@${process.versions.node}`;
     const failure = new Error('request headers observed');
     const requests: Request[] = [];
-    const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
-      if (input instanceof Request) requests.push(input);
+    const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      const request = new Request(input, init);
+      if (new URL(request.url).pathname === '/v1/auth/migrate')
+        return Response.json(testTokens(signerAddress));
+      requests.push(request);
       throw failure;
     });
-    const client = createPublicClient({
+    const config = {
       fetch,
       environment: forkEnvironmentConfig({
         name: 'metadata',
@@ -118,40 +121,47 @@ describe('predictions gateway service', () => {
           },
         },
       }),
+    };
+    const publicClient = createPublicClient(config);
+    const secureClient = await createSecureClient({
+      ...config,
+      signer,
+      wallet: signerAddress,
+      credentials,
     });
     try {
       vi.stubGlobal('Bun', { version: '1.2.3' });
-      await expect(
-        client.predictions.get('/metadata', {
-          retries: 0,
-          headers: {
-            POLYMARKET_CLIENT: 'request override',
-            'x-request': 'retained',
-          },
-        }),
-      ).rejects.toMatchObject({
-        name: TransportError.name,
-        cause: failure,
-      });
-      const request = requests.at(-1);
-      expect(request?.headers.get('POLYMARKET_CLIENT')).toBe(expected);
-      expect(request?.headers.get('x-environment')).toBe('retained');
-      expect(request?.headers.get('x-request')).toBe('retained');
-      expect(request?.url).toBe(
-        'https://api-defi-staging.polymarket.dev/metadata',
-      );
-      const extended = client.extend(() => ({
-        predictionService: client.predictions,
+      for (const client of [publicClient, secureClient]) {
+        await expect(
+          client.predictions.get('/metadata', {
+            retries: 0,
+            headers: {
+              POLYMARKET_CLIENT: 'request override',
+              'x-request': 'retained',
+            },
+          }),
+        ).rejects.toBeInstanceOf(TransportError);
+        const request = requests.pop();
+        expect(request?.headers.get('POLYMARKET_CLIENT')).toBe(expected);
+        expect(request?.headers.get('x-environment')).toBe('retained');
+        expect(request?.headers.get('x-request')).toBe('retained');
+        expect(request?.url).toBe(
+          'https://api-defi-staging.polymarket.dev/metadata',
+        );
+      }
+      const extended = publicClient.extend(() => ({
+        predictionService: publicClient.predictions,
       }));
-      expect(extended.predictions).toBe(client.predictions);
-      expect(extended.predictionService).toBe(client.predictions);
+      expect(extended.predictions).toBe(publicClient.predictions);
+      expect(extended.predictionService).toBe(publicClient.predictions);
       await expect(
-        client.perps.get('/direct', { retries: 0 }),
+        publicClient.perps.get('/direct', { retries: 0 }),
       ).rejects.toMatchObject({
         cause: failure,
       });
       expect(requests.at(-1)?.headers.has('POLYMARKET_CLIENT')).toBe(false);
     } finally {
+      secureClient.closeAuthenticationSession();
       vi.unstubAllGlobals();
     }
   });
