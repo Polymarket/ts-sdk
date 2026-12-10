@@ -67,6 +67,7 @@ import type { ServiceRequest } from './ServiceClient';
 import { ServiceClient } from './ServiceClient';
 import {
   type AuthSession,
+  bearerSessionRequests,
   createBearerSession,
   createCookieSession,
 } from './session';
@@ -1407,7 +1408,7 @@ export async function createSecureClient(
 
     const auth = createAuthService(clientConfig, 'session');
     const session = createBearerSession(
-      auth,
+      bearerSessionRequests(auth),
       issued ?? {
         ...credentials,
         identity: { signer: signerAddress },

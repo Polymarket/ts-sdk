@@ -1,4 +1,5 @@
 import {
+  type AccessTokenResponse,
   AccessTokenResponseSchema,
   type BearerCredentials,
   type CookieSessionResponse,
@@ -49,15 +50,55 @@ export interface AuthSession<Credentials extends SessionCredentials> {
   close(): void;
 }
 
+type BearerSessionRequests = {
+  refresh(refreshToken: string, signal: AbortSignal): Promise<TokenResponse>;
+  bind(
+    accessToken: string,
+    wallet: EvmAddress,
+    signal: AbortSignal,
+  ): Promise<AccessTokenResponse>;
+  logout(accessToken: string): Promise<void>;
+};
+
+/** @internal */
+export function bearerSessionRequests(
+  api: ServiceClient,
+): BearerSessionRequests {
+  return {
+    refresh: (refreshToken, signal) =>
+      api.post('/v1/auth/refresh', {
+        json: { refresh_token: refreshToken },
+        schema: TokenResponseSchema,
+        signal,
+      }),
+    bind: (accessToken, wallet, signal) =>
+      api.post('/v1/auth/bind', {
+        headers: bearerHeaders(accessToken),
+        json: { wallet },
+        schema: AccessTokenResponseSchema,
+        signal,
+      }),
+    logout: (accessToken) =>
+      api.post('/v1/auth/logout', {
+        headers: bearerHeaders(accessToken),
+        responseType: 'empty',
+      }),
+  };
+}
+
 /** @internal */
 export function createBearerSession(
-  api: ServiceClient,
+  requests: BearerSessionRequests,
   issued: TokenResponse,
   callbacks?: SessionCallbacks,
 ): AuthSession<BearerCredentials> &
   RequestAuthentication &
   BearerSocketSession {
-  return new Session(api, bearerState(issued), new BearerDelivery(), callbacks);
+  return new Session(
+    bearerState(issued),
+    new BearerDelivery(requests),
+    callbacks,
+  );
 }
 
 /** @internal */
@@ -67,9 +108,8 @@ export function createCookieSession(
   callbacks?: SessionCallbacks,
 ): AuthSession<null> & RequestAuthentication {
   return new Session(
-    api,
     { ...issued, credentials: null },
-    new CookieDelivery(),
+    new CookieDelivery(api),
     callbacks,
   );
 }
@@ -78,22 +118,20 @@ type Prepared = Pick<RequestInit, 'headers' | 'credentials'>;
 interface SessionDelivery<Credentials extends SessionCredentials> {
   prepare(credentials: Credentials): Prepared;
   refresh(
-    api: ServiceClient,
     credentials: Credentials,
     signal: AbortSignal,
   ): Promise<SessionState<Credentials>>;
   bind(
-    api: ServiceClient,
     credentials: Credentials,
     wallet: EvmAddress,
     signal: AbortSignal,
   ): Promise<SessionState<Credentials>>;
+  logout(credentials: Credentials): Promise<void>;
 }
 
 class Session<Credentials extends SessionCredentials>
   implements AuthSession<Credentials>, RequestAuthentication
 {
-  readonly #api: ServiceClient;
   readonly #delivery: SessionDelivery<Credentials>;
   readonly #callbacks?: SessionCallbacks;
   readonly #renewal: SessionRenewal;
@@ -106,12 +144,10 @@ class Session<Credentials extends SessionCredentials>
   #activeWrite?: Promise<SessionState<Credentials>>;
 
   constructor(
-    api: ServiceClient,
     initial: SessionState<Credentials>,
     delivery: SessionDelivery<Credentials>,
     callbacks?: SessionCallbacks,
   ) {
-    this.#api = api;
     this.#state = initial;
     this.#delivery = delivery;
     this.#callbacks = callbacks;
@@ -225,12 +261,7 @@ class Session<Credentials extends SessionCredentials>
     try {
       next = await withAbort(
         this.#trackWrite(
-          this.#delivery.bind(
-            this.#api,
-            this.#state.credentials,
-            wallet,
-            signal,
-          ),
+          this.#delivery.bind(this.#state.credentials, wallet, signal),
         ),
         signal,
       );
@@ -258,11 +289,7 @@ class Session<Credentials extends SessionCredentials>
   }
   async #renew(): Promise<void> {
     const next = await this.#trackWrite(
-      this.#delivery.refresh(
-        this.#api,
-        this.#state.credentials,
-        this.#writes.signal,
-      ),
+      this.#delivery.refresh(this.#state.credentials, this.#writes.signal),
     );
     this.#renewal.assertActive();
     if (
@@ -330,7 +357,6 @@ class Session<Credentials extends SessionCredentials>
     this.#writes.abort();
     const renew = async () => {
       const next = await this.#delivery.refresh(
-        this.#api,
         credentials,
         new AbortController().signal,
       );
@@ -340,14 +366,9 @@ class Session<Credentials extends SessionCredentials>
         );
       credentials = next.credentials;
     };
-    const revoke = () =>
-      this.#api.post('/v1/auth/logout', {
-        headers: this.#delivery.prepare(credentials).headers,
-        responseType: 'empty',
-      });
     if (expired) await renew();
     try {
-      await revoke();
+      await this.#delivery.logout(credentials);
     } catch (error) {
       if (
         !(error instanceof RequestRejectedError) ||
@@ -356,7 +377,7 @@ class Session<Credentials extends SessionCredentials>
       )
         throw error;
       await renew();
-      await revoke();
+      await this.#delivery.logout(credentials);
     }
   }
   close(): void {
@@ -375,61 +396,68 @@ function bearerState({
   return { credentials: { accessToken, refreshToken }, identity, expiresIn };
 }
 
+function bearerHeaders(accessToken: string): HeadersInit {
+  return { Authorization: `Bearer ${accessToken}` };
+}
+
 class BearerDelivery implements SessionDelivery<BearerCredentials> {
-  prepare(credentials: BearerCredentials): Prepared {
-    return { headers: { Authorization: `Bearer ${credentials.accessToken}` } };
+  readonly #requests: BearerSessionRequests;
+
+  constructor(requests: BearerSessionRequests) {
+    this.#requests = requests;
   }
-  async refresh(
-    api: ServiceClient,
-    credentials: BearerCredentials,
-    signal: AbortSignal,
-  ) {
+
+  prepare(credentials: BearerCredentials): Prepared {
+    return { headers: bearerHeaders(credentials.accessToken) };
+  }
+  async refresh(credentials: BearerCredentials, signal: AbortSignal) {
     return bearerState(
-      await api.post('/v1/auth/refresh', {
-        json: { refresh_token: credentials.refreshToken },
-        signal,
-        schema: TokenResponseSchema,
-      }),
+      await this.#requests.refresh(credentials.refreshToken, signal),
     );
   }
   async bind(
-    api: ServiceClient,
     credentials: BearerCredentials,
     wallet: EvmAddress,
     signal: AbortSignal,
   ) {
-    const next = await api.post('/v1/auth/bind', {
-      headers: this.prepare(credentials).headers,
-      json: { wallet },
+    const next = await this.#requests.bind(
+      credentials.accessToken,
+      wallet,
       signal,
-      schema: AccessTokenResponseSchema,
-    });
+    );
     return bearerState({ ...next, refreshToken: credentials.refreshToken });
+  }
+  logout(credentials: BearerCredentials): Promise<void> {
+    return this.#requests.logout(credentials.accessToken);
   }
 }
 
 class CookieDelivery implements SessionDelivery<null> {
+  readonly #api: ServiceClient;
+
+  constructor(api: ServiceClient) {
+    this.#api = api;
+  }
+
   prepare(): Prepared {
     return { credentials: 'include' };
   }
-  async refresh(api: ServiceClient, _credentials: null, signal: AbortSignal) {
-    const next = await api.post('/v1/auth/refresh', {
+  async refresh(_credentials: null, signal: AbortSignal) {
+    const next = await this.#api.post('/v1/auth/refresh', {
       schema: CookieSessionResponseSchema,
       signal,
     });
     return { ...next, credentials: null };
   }
-  async bind(
-    api: ServiceClient,
-    _credentials: null,
-    wallet: EvmAddress,
-    signal: AbortSignal,
-  ) {
-    const next = await api.post('/v1/auth/bind', {
+  async bind(_credentials: null, wallet: EvmAddress, signal: AbortSignal) {
+    const next = await this.#api.post('/v1/auth/bind', {
       json: { wallet },
       schema: CookieSessionResponseSchema,
       signal,
     });
     return { ...next, credentials: null };
+  }
+  logout(): Promise<void> {
+    return this.#api.post('/v1/auth/logout', { responseType: 'empty' });
   }
 }

@@ -1,9 +1,10 @@
 import type { BearerCredentials, TokenResponse } from '@polymarket/bindings';
 import { expectEvmAddress } from '@polymarket/types';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { testBearerSession } from '../../tests/session-fixture';
 import { RequestRejectedError } from '../errors';
+import { createBearerSession } from '../session';
 import { SocketAuthentication } from './authentication';
+import { unusedRequests } from './testing';
 
 const identity = {
   signer: expectEvmAddress('0x0000000000000000000000000000000000000001'),
@@ -21,12 +22,13 @@ describe('acknowledged socket lifecycle', () => {
     vi.useFakeTimers();
     const original = pair();
     const replacement = pair(1);
-    const session = testBearerSession({
-      identity,
-      expiresIn: 60,
-      credentials: original,
-      refresh: async () => ({ ...replacement, identity, expiresIn: 900 }),
-    });
+    const session = createBearerSession(
+      {
+        ...unusedRequests,
+        refresh: async () => ({ ...replacement, identity, expiresIn: 900 }),
+      },
+      { ...original, identity, expiresIn: 60 },
+    );
     const pending = Promise.withResolvers<void>();
     const authenticate = vi.fn(() => pending.promise);
     const fail = vi.fn();
@@ -57,12 +59,17 @@ describe('acknowledged socket lifecycle', () => {
     vi.useFakeTimers();
     const original = pair();
     let sequence = 0;
-    const session = testBearerSession({
-      identity,
-      expiresIn: 60,
-      credentials: original,
-      refresh: async () => ({ ...pair(++sequence), identity, expiresIn: 900 }),
-    });
+    const session = createBearerSession(
+      {
+        ...unusedRequests,
+        refresh: async () => ({
+          ...pair(++sequence),
+          identity,
+          expiresIn: 900,
+        }),
+      },
+      { ...original, identity, expiresIn: 60 },
+    );
     const first = Promise.withResolvers<void>();
     const authenticate = vi.fn(async () => {
       if (authenticate.mock.calls.length === 1) await first.promise;
@@ -90,12 +97,17 @@ describe('acknowledged socket lifecycle', () => {
     vi.useFakeTimers();
     const original = pair();
     let sequence = 0;
-    const session = testBearerSession({
-      identity,
-      expiresIn: 60,
-      credentials: original,
-      refresh: async () => ({ ...pair(++sequence), identity, expiresIn: 900 }),
-    });
+    const session = createBearerSession(
+      {
+        ...unusedRequests,
+        refresh: async () => ({
+          ...pair(++sequence),
+          identity,
+          expiresIn: 900,
+        }),
+      },
+      { ...original, identity, expiresIn: 60 },
+    );
     const first = Promise.withResolvers<void>();
     const authenticate = vi.fn(async () => {
       if (authenticate.mock.calls.length === 1) await first.promise;
@@ -125,12 +137,13 @@ describe('acknowledged socket lifecycle', () => {
   ])('bounds unavailable retries and cancels backoff (stop early: %s)', async (stopEarly) => {
     vi.useFakeTimers();
     const original = pair();
-    const session = testBearerSession({
-      identity,
-      expiresIn: 60,
-      credentials: original,
-      refresh: async () => ({ ...pair(1), identity, expiresIn: 900 }),
-    });
+    const session = createBearerSession(
+      {
+        ...unusedRequests,
+        refresh: async () => ({ ...pair(1), identity, expiresIn: 900 }),
+      },
+      { ...original, identity, expiresIn: 60 },
+    );
     const authenticate = vi.fn(async () => {
       throw new RequestRejectedError('unavailable', {
         status: 503,
@@ -159,12 +172,10 @@ describe('acknowledged socket lifecycle', () => {
     const original = pair();
     const deferred = Promise.withResolvers<TokenResponse>();
     const refresh = vi.fn(() => deferred.promise);
-    const session = testBearerSession({
-      identity,
-      expiresIn: 1,
-      credentials: original,
-      refresh,
-    });
+    const session = createBearerSession(
+      { ...unusedRequests, refresh },
+      { ...original, identity, expiresIn: 1 },
+    );
     const socket = new SocketAuthentication({
       session,
       authenticate: async () => undefined,

@@ -2,12 +2,13 @@ import type { BearerCredentials } from '@polymarket/bindings';
 import { WalletType } from '@polymarket/bindings/gamma';
 import { expectEvmAddress } from '@polymarket/types';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { testBearerSession } from '../../tests/session-fixture';
 import { RequestRejectedError, TransportError } from '../errors';
+import { createBearerSession } from '../session';
 import { SignerType } from '../wallet';
 import { ClobUserWebSocketManager } from './clob/user';
 import { PolyboltConnection } from './realtime/socket';
 import { RfqQuoterWebSocketManager } from './rfq/quoter';
+import { unusedRequests } from './testing';
 
 const address = expectEvmAddress('0x0000000000000000000000000000000000000001');
 const identity = {
@@ -65,7 +66,7 @@ class ControlledSocket extends EventTarget {
   }
 }
 function maker(
-  session: ReturnType<typeof testBearerSession>,
+  session: ReturnType<typeof createBearerSession>,
   signTypedData = vi.fn(),
 ) {
   return new RfqQuoterWebSocketManager({
@@ -103,12 +104,13 @@ describe('bearer socket boundaries', () => {
   it('CLOB subscribes with accessToken only, renews without resubscribing, and reconnects with current credentials', async () => {
     const original = pair();
     const replacement = pair(1);
-    const session = testBearerSession({
-      identity,
-      expiresIn: 900,
-      credentials: original,
-      refresh: async () => ({ ...replacement, identity, expiresIn: 900 }),
-    });
+    const session = createBearerSession(
+      {
+        ...unusedRequests,
+        refresh: async () => ({ ...replacement, identity, expiresIn: 900 }),
+      },
+      { ...original, identity, expiresIn: 900 },
+    );
     const manager = new ClobUserWebSocketManager({
       session,
       url: 'wss://synthetic.invalid/user',
@@ -147,24 +149,30 @@ describe('bearer socket boundaries', () => {
     const initial = pair().accessToken;
     const firstBound = pair(1).accessToken;
     const secondBound = pair(2).accessToken;
-    const session = testBearerSession({
-      identity: { signer: address },
-      expiresIn: 900,
-      credentials: { accessToken: initial, refreshToken: 'synthetic-refresh' },
-      refresh: vi.fn(),
-      bind: async (token) => {
-        const initialBind = token === initial;
-        return {
-          accessToken: initialBind ? firstBound : secondBound,
-          identity: {
-            signer: address,
-            wallet: initialBind ? first : second,
-            walletType: WalletType.DEPOSIT_WALLET,
-          },
-          expiresIn: 900,
-        };
+    const session = createBearerSession(
+      {
+        ...unusedRequests,
+        refresh: vi.fn(),
+        bind: async (token) => {
+          const initialBind = token === initial;
+          return {
+            accessToken: initialBind ? firstBound : secondBound,
+            identity: {
+              signer: address,
+              wallet: initialBind ? first : second,
+              walletType: WalletType.DEPOSIT_WALLET,
+            },
+            expiresIn: 900,
+          };
+        },
       },
-    });
+      {
+        accessToken: initial,
+        refreshToken: 'synthetic-refresh',
+        identity: { signer: address },
+        expiresIn: 900,
+      },
+    );
     const manager = new ClobUserWebSocketManager({
       session,
       url: 'wss://synthetic.invalid/user',
@@ -204,12 +212,13 @@ describe('bearer socket boundaries', () => {
     'restart',
     'none',
   ] as const)('bounds consecutive CLOB authentication failures and resets after %s', async (recovery) => {
-    const session = testBearerSession({
-      identity,
-      expiresIn: 900,
-      credentials: pair(),
-      refresh: async () => ({ ...pair(1), identity, expiresIn: 900 }),
-    });
+    const session = createBearerSession(
+      {
+        ...unusedRequests,
+        refresh: async () => ({ ...pair(1), identity, expiresIn: 900 }),
+      },
+      { ...pair(), identity, expiresIn: 900 },
+    );
     const manager = new ClobUserWebSocketManager({
       session,
       url: 'wss://synthetic.invalid/user',
@@ -274,12 +283,13 @@ describe('bearer socket boundaries', () => {
   it('Polybolt requires its matching fresh rid and keeps subscriptions alive on non-closing rejection', async () => {
     const original = pair();
     const replacement = pair(1);
-    const session = testBearerSession({
-      identity,
-      expiresIn: 900,
-      credentials: original,
-      refresh: async () => ({ ...replacement, identity, expiresIn: 900 }),
-    });
+    const session = createBearerSession(
+      {
+        ...unusedRequests,
+        refresh: async () => ({ ...replacement, identity, expiresIn: 900 }),
+      },
+      { ...original, identity, expiresIn: 900 },
+    );
     const failed = vi.fn();
     const connection = new PolyboltConnection({
       session,
@@ -317,12 +327,13 @@ describe('bearer socket boundaries', () => {
   });
 
   it('Combos sends no CLOB API-key credentials, renews on the same connection, and cleans up', async () => {
-    const session = testBearerSession({
-      identity,
-      expiresIn: 900,
-      credentials: pair(),
-      refresh: async () => ({ ...pair(1), identity, expiresIn: 900 }),
-    });
+    const session = createBearerSession(
+      {
+        ...unusedRequests,
+        refresh: async () => ({ ...pair(1), identity, expiresIn: 900 }),
+      },
+      { ...pair(), identity, expiresIn: 900 },
+    );
     const manager = maker(session);
     const rfq = await manager.connect();
     await session.refresh();
@@ -343,12 +354,13 @@ describe('bearer socket boundaries', () => {
 it('keeps the CLOB handle across idle expiry after rejected renewal', async () => {
   const expiring = pair();
   const replacement = pair(1);
-  const session = testBearerSession({
-    identity,
-    expiresIn: 60,
-    credentials: expiring,
-    refresh: async () => ({ ...replacement, identity, expiresIn: 900 }),
-  });
+  const session = createBearerSession(
+    {
+      ...unusedRequests,
+      refresh: async () => ({ ...replacement, identity, expiresIn: 900 }),
+    },
+    { ...expiring, identity, expiresIn: 60 },
+  );
   const manager = new ClobUserWebSocketManager({
     session,
     url: 'wss://synthetic.invalid/user',
@@ -369,18 +381,19 @@ it('keeps the CLOB handle across idle expiry after rejected renewal', async () =
   expect(vi.getTimerCount()).toBe(0);
 });
 
-function endingSession(): ReturnType<typeof testBearerSession> {
-  return testBearerSession({
-    identity,
-    expiresIn: 900,
-    credentials: pair(),
-    refresh: async () => {
-      throw new RequestRejectedError('Session renewal rejected.', {
-        status: 401,
-        code: 'invalid_refresh_token',
-      });
+function endingSession(): ReturnType<typeof createBearerSession> {
+  return createBearerSession(
+    {
+      ...unusedRequests,
+      refresh: async () => {
+        throw new RequestRejectedError('Session renewal rejected.', {
+          status: 401,
+          code: 'invalid_refresh_token',
+        });
+      },
     },
-  });
+    { ...pair(), identity, expiresIn: 900 },
+  );
 }
 
 it('ends CLOB handles when the session ends while the socket is down', async () => {
@@ -421,12 +434,13 @@ it('ends a maker session when the session ends while the socket is down', async 
 });
 
 it('rejects a maker session when the quoter rejects the access token', async () => {
-  const session = testBearerSession({
-    identity,
-    expiresIn: 900,
-    credentials: pair(),
-    refresh: async () => ({ ...pair(1), identity, expiresIn: 900 }),
-  });
+  const session = createBearerSession(
+    {
+      ...unusedRequests,
+      refresh: async () => ({ ...pair(1), identity, expiresIn: 900 }),
+    },
+    { ...pair(), identity, expiresIn: 900 },
+  );
   const manager = maker(session);
   ControlledSocket.accept = false;
   const connecting = manager.connect();
@@ -452,12 +466,13 @@ it.each([
   'close',
   'disconnect',
 ])('Polybolt ignores an initial ACK invalidated by %s before its continuation', async (stop) => {
-  const session = testBearerSession({
-    identity,
-    expiresIn: 900,
-    credentials: pair(),
-    refresh: async () => ({ ...pair(1), identity, expiresIn: 900 }),
-  });
+  const session = createBearerSession(
+    {
+      ...unusedRequests,
+      refresh: async () => ({ ...pair(1), identity, expiresIn: 900 }),
+    },
+    { ...pair(), identity, expiresIn: 900 },
+  );
   const sessionTimers = vi.getTimerCount();
   const changes = vi.spyOn(session, 'onChange');
   const connection = new PolyboltConnection({
@@ -498,12 +513,13 @@ it.each([
   'shutdown',
   'disconnect',
 ])('RFQ ignores an initial ACK invalidated by %s before its continuation', async (stop) => {
-  const session = testBearerSession({
-    identity,
-    expiresIn: 900,
-    credentials: pair(),
-    refresh: async () => ({ ...pair(1), identity, expiresIn: 900 }),
-  });
+  const session = createBearerSession(
+    {
+      ...unusedRequests,
+      refresh: async () => ({ ...pair(1), identity, expiresIn: 900 }),
+    },
+    { ...pair(), identity, expiresIn: 900 },
+  );
   const sessionTimers = vi.getTimerCount();
   const changes = vi.spyOn(session, 'onChange');
   const manager = maker(session);

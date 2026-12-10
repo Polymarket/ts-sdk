@@ -2,8 +2,13 @@ import { expectEvmAddress } from '@polymarket/types';
 import type { WebSocketLink } from 'msw';
 import type { SetupServerApi } from 'msw/node';
 import { expect, vi } from 'vitest';
-import { testBearerSession } from '../../tests/session-fixture';
 import { TransportError } from '../errors';
+import { createBearerSession } from '../session';
+
+export const unusedRequests = {
+  bind: () => expect.unreachable('Unexpected wallet bind'),
+  logout: () => expect.unreachable('Unexpected logout'),
+};
 
 export type CapturedConnection = {
   close(): Promise<void>;
@@ -123,17 +128,20 @@ export async function expectDropsUnknownFrame<TEvent>(
 }
 
 /** A bearer session for socket tests. */
-export function testSession(): ReturnType<typeof testBearerSession> {
-  return testBearerSession({
-    identity: {
-      signer: expectEvmAddress('0x0000000000000000000000000000000000000001'),
+export function testSession(): ReturnType<typeof createBearerSession> {
+  return createBearerSession(
+    {
+      ...unusedRequests,
+      refresh: () =>
+        Promise.reject(new TransportError('Renewal is not used in this test.')),
     },
-    credentials: {
+    {
       accessToken: 'test-access',
       refreshToken: 'test-refresh',
+      identity: {
+        signer: expectEvmAddress('0x0000000000000000000000000000000000000001'),
+      },
+      expiresIn: 900,
     },
-    expiresIn: 900,
-    refresh: () =>
-      Promise.reject(new TransportError('Renewal is not used in this test.')),
-  });
+  );
 }
