@@ -917,6 +917,24 @@ describe('ServiceClient', () => {
       await expect(client.get('/transform')).resolves.toEqual({ count: '42' });
     });
 
+    it('treats HTTP 204 as undefined before validating the response schema', async () => {
+      server.use(
+        http.post(
+          `${root}/empty`,
+          () => new HttpResponse(null, { status: 204 }),
+        ),
+      );
+      const client = new ServiceClient({ root });
+
+      await expect(client.post('/empty')).resolves.toBeUndefined();
+      await expect(
+        client.post('/empty', { schema: z.string() }),
+      ).rejects.toMatchObject({
+        name: 'UnexpectedResponseError',
+        cause: expect.any(z.ZodError),
+      });
+    });
+
     it('owns binary, text, empty and raw response consumption', async () => {
       server.use(
         http.get(`${root}/bytes`, () => HttpResponse.text('download')),

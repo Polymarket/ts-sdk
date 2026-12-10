@@ -106,6 +106,7 @@ export type ServiceClientResponse<TResponse extends ServiceClientResponseType> =
 
 /** @experimental See {@link ServiceClient}. */
 export type ServiceClientJsonResponseOptions<T = unknown> = {
+  /** Defaults to JSON. A 204 No Content response is passed to the schema as `undefined`. */
   responseType?: 'json';
   schema?: z.ZodType<T>;
 };
@@ -600,7 +601,10 @@ export class ServiceClient {
           value = undefined;
           break;
         case 'json':
-          value = await withAbort(response.json(), options.signal);
+          value =
+            response.status === 204
+              ? undefined
+              : await withAbort(response.json(), options.signal);
           break;
       }
     } catch (error) {
