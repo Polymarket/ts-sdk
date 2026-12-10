@@ -19,13 +19,9 @@ import {
   planSplit,
 } from '../actions/collateral-return';
 import {
-  type MergeDirectionalWorkflow,
+  type MergeDirectionalRequest,
   mergeDirectional,
-  type PrepareMergeDirectionalRequest,
-  type PrepareSplitDirectionalRequest,
-  prepareMergeDirectional,
-  prepareSplitDirectional,
-  type SplitDirectionalWorkflow,
+  type SplitDirectionalRequest,
   splitDirectional,
 } from '../actions/directional';
 import {
@@ -431,16 +427,6 @@ export type SecureWalletActions = {
     options?: RequestOptions,
   ): Promise<DirectionalCollateralReturnPlanResponse>;
   /**
-   * Prepares the signing steps for {@link SecureWalletActions.splitDirectional | splitDirectional}.
-   * Does not submit until the workflow is advanced.
-   *
-   * @throws {@link PrepareSplitDirectionalError}
-   * Thrown on failure.
-   */
-  prepareSplitDirectional(
-    request: PrepareSplitDirectionalRequest,
-  ): Promise<SplitDirectionalWorkflow>;
-  /**
    * Splits pUSD and the YES positions of every bucket between two threshold
    * lines into ABOVE at the lower line and BELOW at the higher line.
    *
@@ -460,18 +446,8 @@ export type SecureWalletActions = {
    * ```
    */
   splitDirectional(
-    request: PrepareSplitDirectionalRequest,
+    request: SplitDirectionalRequest,
   ): Promise<TransactionHandle>;
-  /**
-   * Prepares the signing steps for {@link SecureWalletActions.mergeDirectional | mergeDirectional}.
-   * Does not submit until the workflow is advanced.
-   *
-   * @throws {@link PrepareMergeDirectionalError}
-   * Thrown on failure.
-   */
-  prepareMergeDirectional(
-    request: PrepareMergeDirectionalRequest,
-  ): Promise<MergeDirectionalWorkflow>;
   /**
    * Merges ABOVE at the lower line and BELOW at the higher line into pUSD and
    * the YES positions of every bucket between them.
@@ -491,7 +467,7 @@ export type SecureWalletActions = {
    * ```
    */
   mergeDirectional(
-    request: PrepareMergeDirectionalRequest,
+    request: MergeDirectionalRequest,
   ): Promise<TransactionHandle>;
   /**
    * Executes a collateral return plan for the authenticated account.
@@ -566,9 +542,7 @@ export function walletActions(
       client,
     ),
     planSplit: planSplit.bind(null, client),
-    prepareSplitDirectional: prepareSplitDirectional.bind(null, client),
     splitDirectional: splitDirectional.bind(null, client),
-    prepareMergeDirectional: prepareMergeDirectional.bind(null, client),
     mergeDirectional: mergeDirectional.bind(null, client),
     executeCollateralReturnPlan: executeCollateralReturnPlan.bind(null, client),
   };
@@ -612,15 +586,11 @@ export {
   PlanSplitError,
 } from '../actions/collateral-return';
 export type {
-  MergeDirectionalWorkflow,
-  PrepareMergeDirectionalRequest,
-  PrepareSplitDirectionalRequest,
-  SplitDirectionalWorkflow,
+  MergeDirectionalRequest,
+  SplitDirectionalRequest,
 } from '../actions/directional';
 export {
   MergeDirectionalError,
-  PrepareMergeDirectionalError,
-  PrepareSplitDirectionalError,
   SplitDirectionalError,
 } from '../actions/directional';
 export type {

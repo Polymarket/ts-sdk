@@ -108,18 +108,18 @@ function expectThreshold(
     : undefined;
 }
 
-export type SplitDirectionalWorkflowRequest =
+type SplitDirectionalWorkflowRequest =
   | GaslessWorkflowRequest
   | SendSplitDirectionalTransactionRequest;
 
-export type SplitDirectionalWorkflow = AsyncGenerator<
+type SplitDirectionalWorkflow = AsyncGenerator<
   SplitDirectionalWorkflowRequest,
   TransactionHandle,
   EvmAddress | EvmSignature | TransactionHandle
 >;
 
 /** Parameters for splitting into a directional threshold pair. */
-export type PrepareSplitDirectionalRequest = {
+export type SplitDirectionalRequest = {
   /** ABOVE position at the lower threshold line. */
   abovePositionId: string;
   /** BELOW position at a higher threshold line of the same event. */
@@ -133,34 +133,9 @@ export type PrepareSplitDirectionalRequest = {
   metadata?: string;
 };
 
-export type PrepareSplitDirectionalError =
-  | RateLimitError
-  | RequestRejectedError
-  | TransportError
-  | UnexpectedResponseError
-  | UserInputError;
-export const PrepareSplitDirectionalError = makeErrorGuard(
-  RateLimitError,
-  RequestRejectedError,
-  TransportError,
-  UnexpectedResponseError,
-  UserInputError,
-);
-
-/**
- * Prepares a workflow that splits pUSD and the YES positions of every bucket
- * between two threshold lines into ABOVE at the lower line and BELOW at the
- * higher line.
- *
- * @remarks
- * This is a low-level function. Most SDK consumers should prefer the client instance API.
- *
- * @throws {@link PrepareSplitDirectionalError}
- * Thrown on failure.
- */
-export async function prepareSplitDirectional(
+async function prepareSplitDirectional(
   client: BaseSecureClient,
-  request: PrepareSplitDirectionalRequest,
+  request: SplitDirectionalRequest,
 ): Promise<SplitDirectionalWorkflow> {
   const params = parseUserInput(request, DirectionalPairSchema);
   const bucketIds: PositionId[] = [];
@@ -243,25 +218,25 @@ export const SplitDirectionalError = makeErrorGuard(
  */
 export function splitDirectional(
   client: BaseSecureClient,
-  request: PrepareSplitDirectionalRequest,
+  request: SplitDirectionalRequest,
 ): Promise<TransactionHandle> {
   return prepareSplitDirectional(client, request).then(
     completeWith(client.signer),
   );
 }
 
-export type MergeDirectionalWorkflowRequest =
+type MergeDirectionalWorkflowRequest =
   | GaslessWorkflowRequest
   | SendMergeDirectionalTransactionRequest;
 
-export type MergeDirectionalWorkflow = AsyncGenerator<
+type MergeDirectionalWorkflow = AsyncGenerator<
   MergeDirectionalWorkflowRequest,
   TransactionHandle,
   EvmAddress | EvmSignature | TransactionHandle
 >;
 
 /** Parameters for merging a directional threshold pair. */
-export type PrepareMergeDirectionalRequest = {
+export type MergeDirectionalRequest = {
   /** ABOVE position at the lower threshold line. */
   abovePositionId: string;
   /** BELOW position at a higher threshold line of the same event. */
@@ -275,33 +250,9 @@ export type PrepareMergeDirectionalRequest = {
   metadata?: string;
 };
 
-export type PrepareMergeDirectionalError =
-  | RateLimitError
-  | RequestRejectedError
-  | TransportError
-  | UnexpectedResponseError
-  | UserInputError;
-export const PrepareMergeDirectionalError = makeErrorGuard(
-  RateLimitError,
-  RequestRejectedError,
-  TransportError,
-  UnexpectedResponseError,
-  UserInputError,
-);
-
-/**
- * Prepares a workflow that merges ABOVE at the lower line and BELOW at the
- * higher line into pUSD and the YES positions of every bucket between them.
- *
- * @remarks
- * This is a low-level function. Most SDK consumers should prefer the client instance API.
- *
- * @throws {@link PrepareMergeDirectionalError}
- * Thrown on failure.
- */
-export async function prepareMergeDirectional(
+async function prepareMergeDirectional(
   client: BaseSecureClient,
-  request: PrepareMergeDirectionalRequest,
+  request: MergeDirectionalRequest,
 ): Promise<MergeDirectionalWorkflow> {
   const params = parseUserInput(request, DirectionalPairSchema);
   const [aboveBalance = 0n, belowBalance = 0n] = await readPositionBalances(
@@ -370,7 +321,7 @@ export const MergeDirectionalError = makeErrorGuard(
  */
 export function mergeDirectional(
   client: BaseSecureClient,
-  request: PrepareMergeDirectionalRequest,
+  request: MergeDirectionalRequest,
 ): Promise<TransactionHandle> {
   return prepareMergeDirectional(client, request).then(
     completeWith(client.signer),
