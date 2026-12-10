@@ -15,11 +15,7 @@ import {
   toDirectionalCollateralReturnPlanRequestBody,
 } from '@polymarket/bindings/combos';
 import { WalletType } from '@polymarket/bindings/gamma';
-import {
-  DirectionalConditionIdSchema,
-  DirectionalEventIdSchema,
-  directionalEventIdOf,
-} from '@polymarket/bindings/protocol';
+import { DirectionalConditionIdSchema } from '@polymarket/bindings/protocol';
 import {
   type RelayerDepositWalletExecuteRequest,
   RelayerExecuteResponseSchema,
@@ -48,6 +44,7 @@ import {
   UserInputError,
 } from '../errors';
 import { parseUserInput } from '../input';
+import { directionalEventIdOf } from '../protocol';
 import type { RequestOptions } from '../request-options';
 import type { TransactionCall, TransactionHandle } from '../types';
 import { completeWith } from '../workflow';
@@ -155,52 +152,35 @@ export async function planDirectionalCollateralReturn(
 }
 
 /** Parameters for planning directional splits. */
-export type PlanDirectionalSplitRequest =
-  | {
-      /** Maximum pUSD to spend, in decimal units. Digits past the sixth decimal are dropped. */
-      maxSpend: number;
-      /**
-       * Condition ID of any market in a directional event (`bytes31`, or
-       * `bytes32` with a zero final byte). Limits the plan to the event
-       * containing that condition.
-       */
-      conditionId?: string;
-      eventId?: never;
-    }
-  | {
-      /** Maximum pUSD to spend, in decimal units. Digits past the sixth decimal are dropped. */
-      maxSpend: number;
-      conditionId?: never;
-      /**
-       * Event ID from a directional plan operation or activity row. Limits the
-       * plan to that event.
-       */
-      eventId?: string;
-    };
+export type PlanDirectionalSplitRequest = {
+  /** Maximum pUSD to spend, in decimal units with at most six decimal places. */
+  maxSpend: number;
+  /**
+   * Condition ID of any market in a directional event (`bytes31`, or `bytes32`
+   * with a zero final byte). Limits the plan to the event containing that
+   * condition.
+   */
+  conditionId?: string;
+};
 
 // Above this, a JavaScript number no longer holds six-decimal precision.
 const MAX_SPEND_LIMIT = 1_000_000_000;
 
-const PlanDirectionalSplitRequestSchema = z
-  .strictObject({
-    maxSpend: PositiveDecimalNumberSchema.refine(
-      (value) => value >= 0.000001,
-      'Expected at least 0.000001 pUSD',
-    ).refine(
+const PlanDirectionalSplitRequestSchema = z.strictObject({
+  maxSpend: PositiveDecimalNumberSchema.refine(
+    (value) => value >= 0.000001,
+    'Expected at least 0.000001 pUSD',
+  )
+    .refine(
       (value) => value <= MAX_SPEND_LIMIT,
       `Expected at most ${MAX_SPEND_LIMIT} pUSD`,
+    )
+    .refine(
+      (value) => Number(value.toFixed(6)) === value,
+      'Expected at most six decimal places',
     ),
-    conditionId: DirectionalConditionIdSchema.optional(),
-    eventId: DirectionalEventIdSchema.optional(),
-  })
-  .refine(
-    (request) =>
-      request.conditionId === undefined || request.eventId === undefined,
-    {
-      path: ['eventId'],
-      message: 'Expected at most one of conditionId or eventId',
-    },
-  );
+  conditionId: DirectionalConditionIdSchema.optional(),
+});
 
 export type PlanDirectionalSplitError =
   | RateLimitError
@@ -245,7 +225,7 @@ export async function planDirectionalSplit(
       maxSpend: params.maxSpend,
       eventId:
         params.conditionId === undefined
-          ? params.eventId
+          ? undefined
           : directionalEventIdOf(params.conditionId),
     },
     options,
@@ -269,7 +249,7 @@ function requestDirectionalPlan(
 }
 
 /** Parameters for executing a collateral return or directional plan. */
-export type ExecuteCollateralReturnPlanRequest = {
+export type ExecutePlanRequest = {
   plan:
     | {
         planHash: string;
@@ -294,7 +274,10 @@ type ExecutablePlan = {
   routerCalls: CollateralReturnRouterCall[];
 };
 
-const ExecuteCollateralReturnPlanRequestSchema = z.object({
+/** @deprecated Use {@link ExecutePlanRequest}. */
+export type ExecuteCollateralReturnPlanRequest = ExecutePlanRequest;
+
+const ExecutePlanRequestSchema = z.object({
   plan: z
     .union([
       DirectionalCollateralReturnPlanSchema.transform(
@@ -359,12 +342,9 @@ export const PrepareCollateralReturnExecutionError = makeErrorGuard(
  */
 export async function prepareCollateralReturnExecution(
   client: BaseSecureClient,
-  request: ExecuteCollateralReturnPlanRequest,
+  request: ExecutePlanRequest,
 ): Promise<CollateralReturnExecutionWorkflow> {
-  const { plan } = parseUserInput(
-    request,
-    ExecuteCollateralReturnPlanRequestSchema,
-  );
+  const { plan } = parseUserInput(request, ExecutePlanRequestSchema);
 
   invariant(
     client.supportsGasless,
@@ -470,7 +450,7 @@ export async function prepareCollateralReturnExecution(
   }.call(null);
 }
 
-export type ExecuteCollateralReturnPlanError =
+export type ExecutePlanError =
   | RateLimitError
   | RequestRejectedError
   | TransportError
@@ -478,7 +458,7 @@ export type ExecuteCollateralReturnPlanError =
   | UserInputError
   | CancelledSigningError
   | SigningError;
-export const ExecuteCollateralReturnPlanError = makeErrorGuard(
+export const ExecutePlanError = makeErrorGuard(
   CancelledSigningError,
   RateLimitError,
   RequestRejectedError,
@@ -487,23 +467,43 @@ export const ExecuteCollateralReturnPlanError = makeErrorGuard(
   UnexpectedResponseError,
   UserInputError,
 );
+/** @deprecated Use {@link ExecutePlanError}. */
+export type ExecuteCollateralReturnPlanError = ExecutePlanError;
+/** @deprecated Use {@link ExecutePlanError}. */
+export const ExecuteCollateralReturnPlanError = ExecutePlanError;
 
 /**
- * Executes a collateral return plan for the authenticated account.
+ * Executes a collateral return, directional collateral return or directional
+ * split plan for the authenticated account.
  *
  * @remarks
  * This is a low-level function. Most SDK consumers should prefer the client instance API.
  *
- * @throws {@link ExecuteCollateralReturnPlanError}
+ * @throws {@link ExecutePlanError}
  * Thrown on failure.
  */
-export function executeCollateralReturnPlan(
+export function executePlan(
   client: BaseSecureClient,
-  request: ExecuteCollateralReturnPlanRequest,
+  request: ExecutePlanRequest,
 ): Promise<TransactionHandle> {
   return prepareCollateralReturnExecution(client, request).then(
     completeWith(client.signer),
   );
+}
+
+/**
+ * Executes a collateral return plan for the authenticated account.
+ *
+ * @deprecated Use {@link executePlan}, which accepts the same request.
+ *
+ * @throws {@link ExecutePlanError}
+ * Thrown on failure.
+ */
+export function executeCollateralReturnPlan(
+  client: BaseSecureClient,
+  request: ExecutePlanRequest,
+): Promise<TransactionHandle> {
+  return executePlan(client, request);
 }
 
 function assertCollateralReturnAccount(client: BaseSecureClient): void {

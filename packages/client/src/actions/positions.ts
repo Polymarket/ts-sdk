@@ -13,7 +13,6 @@ import {
 import { WalletType } from '@polymarket/bindings/gamma';
 import {
   DirectionalConditionIdSchema,
-  deriveOutcomePositionId,
   isDirectionalConditionId,
 } from '@polymarket/bindings/protocol';
 import {
@@ -53,6 +52,7 @@ import {
   canonicalizeComboLegs,
   decodeV2OutcomePositionId,
   deriveComboPositionContext,
+  deriveOutcomePositionId,
 } from '../protocol';
 import {
   expectTransactionHandle,

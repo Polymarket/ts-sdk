@@ -1,11 +1,5 @@
-import type { PositionId } from '@polymarket/bindings';
+import { type PositionId, toPositionId } from '@polymarket/bindings';
 import { WalletType } from '@polymarket/bindings/gamma';
-import {
-  type DecodedDirectionalPositionId,
-  DirectionalPositionIdSchema,
-  decodeDirectionalPositionId,
-  deriveBucketYesPositionId,
-} from '@polymarket/bindings/protocol';
 import type { EvmAddress, EvmSignature } from '@polymarket/types';
 import { z } from 'zod';
 import {
@@ -29,6 +23,12 @@ import {
 } from '../errors';
 import { parseUserInput } from '../input';
 import {
+  type DecodedDirectionalPositionId,
+  decodeDirectionalPositionId,
+  deriveBucketYesPositionId,
+  isDirectionalPositionId,
+} from '../protocol';
+import {
   expectTransactionHandle,
   type SignerTransactionRequest,
   type TransactionHandle,
@@ -47,6 +47,12 @@ import {
 } from './gasless';
 
 const UINT256_MAX = (1n << 256n) - 1n;
+
+const DirectionalPositionIdSchema = z
+  .string()
+  .regex(/^(?:0|[1-9][0-9]{0,77})$/)
+  .refine(isDirectionalPositionId, 'Expected a directional position ID')
+  .transform(toPositionId);
 
 const PairAmountSchema = z.bigint().positive().max(UINT256_MAX);
 

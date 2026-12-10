@@ -11,8 +11,9 @@ import {
 import {
   type CollateralReturnPlanResponse,
   type DirectionalCollateralReturnPlanResponse,
-  type ExecuteCollateralReturnPlanRequest,
+  type ExecutePlanRequest,
   executeCollateralReturnPlan,
+  executePlan,
   type PlanDirectionalSplitRequest,
   planCollateralReturn,
   planDirectionalCollateralReturn,
@@ -352,7 +353,7 @@ export type SecureWalletActions = {
    * The returned plan is an inspectable artifact: review the collateral it
    * releases, the inputs it consumes, and the residual-position impact, and
    * apply any application-specific limits before executing it with
-   * {@link SecureWalletActions.executeCollateralReturnPlan | executeCollateralReturnPlan}.
+   * {@link SecureWalletActions.executePlan | executePlan}.
    * A truncated plan is one executable chunk of a larger return; execute and
    * confirm it before requesting the next plan.
    *
@@ -368,7 +369,7 @@ export type SecureWalletActions = {
    *
    *   // Inspect the return and residual-position impact, and apply any
    *   // application-specific limits before signing.
-   *   const handle = await client.executeCollateralReturnPlan({ plan });
+   *   const handle = await client.executePlan({ plan });
    *   await handle.wait();
    * } while (plan.truncated);
    * ```
@@ -478,7 +479,8 @@ export type SecureWalletActions = {
     request: MergeDirectionalRequest,
   ): Promise<TransactionHandle>;
   /**
-   * Executes a collateral return plan for the authenticated account.
+   * Executes a plan for the authenticated account. Accepts collateral return,
+   * directional collateral return and directional split plans.
    *
    * Execution signs and submits the exact calls carried by the plan, as one
    * wallet transaction; nothing is recomputed on the client, and no approval
@@ -488,43 +490,40 @@ export type SecureWalletActions = {
    * If wallet state changed since the plan was created, the service rejects
    * the submission; request a fresh plan and execute that instead.
    *
-   * @throws {@link ExecuteCollateralReturnPlanError}
+   * @throws {@link ExecutePlanError}
    * Thrown on failure.
    *
    * @example
    * ```ts
    * const plan = await client.planCollateralReturn();
    *
-   * const handle = await client.executeCollateralReturnPlan({ plan });
+   * const handle = await client.executePlan({ plan });
    * const outcome = await handle.wait();
    *
    * // outcome.transactionHash: TxHash
    * ```
    */
-  executeCollateralReturnPlan(
-    request: ExecuteCollateralReturnPlanRequest,
-  ): Promise<TransactionHandle> /**
-   * Executes a plan for the authenticated account. Alias of
-   * {@link SecureWalletActions.executeCollateralReturnPlan | executeCollateralReturnPlan}:
-   * it accepts collateral return, directional collateral return and
-   * directional split plans, and signs the plan's calls as one wallet
-   * transaction.
+  executePlan(request: ExecutePlanRequest): Promise<TransactionHandle>;
+  /**
+   * Executes a collateral return plan for the authenticated account.
    *
-   * @throws {@link ExecuteCollateralReturnPlanError}
-   * Thrown on failure.
+   * @deprecated Use {@link SecureWalletActions.executePlan | executePlan}. It
+   * takes the same request and also executes directional plans.
    *
    * @example
    * ```ts
-   * const plan = await client.planDirectionalCollateralReturn();
+   * // Before
+   * const handle = await client.executeCollateralReturnPlan({ plan });
    *
-   * if (plan.routerCalls.length > 0) {
-   *   const handle = await client.executePlan({ plan });
-   *   await handle.wait();
-   * }
+   * // After
+   * const handle = await client.executePlan({ plan });
    * ```
-   */;
-  executePlan(
-    request: ExecuteCollateralReturnPlanRequest,
+   *
+   * @throws {@link ExecutePlanError}
+   * Thrown on failure.
+   */
+  executeCollateralReturnPlan(
+    request: ExecutePlanRequest,
   ): Promise<TransactionHandle>;
 };
 
@@ -575,7 +574,7 @@ export function walletActions(
     splitDirectional: splitDirectional.bind(null, client),
     mergeDirectional: mergeDirectional.bind(null, client),
     executeCollateralReturnPlan: executeCollateralReturnPlan.bind(null, client),
-    executePlan: executeCollateralReturnPlan.bind(null, client),
+    executePlan: executePlan.bind(null, client),
   };
 }
 
@@ -606,12 +605,14 @@ export type {
   DirectionalCollateralReturnOperation,
   DirectionalCollateralReturnPlanResponse,
   ExecuteCollateralReturnPlanRequest,
+  ExecutePlanRequest,
   PlanDirectionalSplitRequest,
 } from '../actions/collateral-return';
 export {
   CollateralReturnKnownOperationKind,
   CollateralReturnScope,
   ExecuteCollateralReturnPlanError,
+  ExecutePlanError,
   PlanCollateralReturnError,
   PlanDirectionalCollateralReturnError,
   PlanDirectionalSplitError,

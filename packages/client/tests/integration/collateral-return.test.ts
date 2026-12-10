@@ -52,9 +52,11 @@ describe('Collateral return', () => {
     expect(plan.wallet.toLowerCase()).toBe(client.account.wallet.toLowerCase());
     expect(plan.routerCalls).toHaveLength(plan.operationCount);
 
+    // Any condition of the event scopes the plan: use threshold line 1.
+    const eventId = process.env.POLYMARKET_DCR_EVENT_ID?.slice(0, 60);
     const split = await client.planDirectionalSplit({
       maxSpend: 1,
-      eventId: process.env.POLYMARKET_DCR_EVENT_ID,
+      conditionId: eventId === undefined ? undefined : `${eventId}8001`,
     });
     expect(split.scope).toBe(CollateralReturnScope.DirectionalSplit);
     expect(split.routerCalls).toHaveLength(split.operationCount);
@@ -143,9 +145,9 @@ describe('Collateral return', () => {
 
       // A plan that returns no collateral is re-validated and rejected by the
       // service at submission.
-      await expect(
-        secureClient.executeCollateralReturnPlan({ plan }),
-      ).rejects.toThrow(RequestRejectedError);
+      await expect(secureClient.executePlan({ plan })).rejects.toThrow(
+        RequestRejectedError,
+      );
     },
     300_000,
   );
@@ -167,7 +169,7 @@ describe('Collateral return', () => {
       };
 
       await expect(
-        secureClient.executeCollateralReturnPlan({ plan: tampered }),
+        secureClient.executePlan({ plan: tampered }),
       ).rejects.toThrow(RequestRejectedError);
     },
     300_000,
@@ -247,7 +249,7 @@ async function seedAndExecuteCollateralReturn(
 
   for (;;) {
     try {
-      const handle = await secureClient.executeCollateralReturnPlan({
+      const handle = await secureClient.executePlan({
         plan,
       });
       const outcome = await handle.wait();
@@ -291,7 +293,7 @@ async function seedAndExecuteCollateralReturn(
   // must be rejected in favor of a fresh plan.
   if (executedPlan !== undefined) {
     await expect(
-      secureClient.executeCollateralReturnPlan({ plan: executedPlan }),
+      secureClient.executePlan({ plan: executedPlan }),
     ).rejects.toThrow(RequestRejectedError);
   }
 }

@@ -53,6 +53,11 @@ export type EnvironmentContracts = {
   positionManager: EvmAddress;
   autoRedeemOperator: EvmAddress;
   safeMultisend: EvmAddress;
+  /**
+   * Safe MultiSendCallOnly contract. Directional plans for Safe Wallet
+   * accounts batch their calls through it. Set it in a custom environment
+   * that executes directional plans for Safe Wallet accounts.
+   */
   safeMultisendCallOnly?: EvmAddress;
   relayHub: EvmAddress;
   perpsDepositContract: EvmAddress;

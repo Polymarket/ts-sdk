@@ -8,8 +8,8 @@ import {
   toPositionId,
 } from '@polymarket/bindings';
 import {
-  DIRECTIONAL_MODULE_ID,
-  DirectionalPositionIdSchema,
+  type DirectionalEventId,
+  isDirectionalConditionId,
 } from '@polymarket/bindings/protocol';
 import type { Tagged } from '@polymarket/types';
 import * as AbiParameters from 'ox/AbiParameters';
@@ -20,6 +20,7 @@ const UINT256_BYTE_LENGTH = 32;
 const BINARY_MODULE_ID = 1n;
 const NEG_RISK_MODULE_ID = 2n;
 const COMBINATORIAL_MODULE_ID = 3n;
+const DIRECTIONAL_MODULE_ID = 4n;
 const MAX_COMBO_LEGS = 50;
 const UINT256_MAX = (1n << 256n) - 1n;
 const V2_RESERVED_BITS_MASK = ((1n << 64n) - 1n) << 40n;
@@ -166,7 +167,7 @@ export function decodeV2OutcomePositionId(
     moduleId !== BINARY_MODULE_ID &&
     moduleId !== NEG_RISK_MODULE_ID &&
     moduleId !== COMBINATORIAL_MODULE_ID &&
-    moduleId !== BigInt(DIRECTIONAL_MODULE_ID)
+    moduleId !== DIRECTIONAL_MODULE_ID
   ) {
     throw new UserInputError(
       'Position ID must use a supported protocol v2 module',
@@ -180,8 +181,8 @@ export function decodeV2OutcomePositionId(
   }
 
   if (
-    moduleId === BigInt(DIRECTIONAL_MODULE_ID) &&
-    !DirectionalPositionIdSchema.safeParse(value.toString()).success
+    moduleId === DIRECTIONAL_MODULE_ID &&
+    !isDirectionalConditionId(`0x${hex.slice(0, -2)}`)
   ) {
     throw new UserInputError(
       'Position ID must use a supported directional condition descriptor',
@@ -213,4 +214,81 @@ function parsePositionId(positionId: string): bigint {
   }
 
   return parsed;
+}
+
+const THRESHOLD_FLAG = 0x8000;
+const THRESHOLD_INDEX_MASK = 0x7fff;
+
+export type DecodedDirectionalPositionId = {
+  eventId: DirectionalEventId;
+  conditionId: ConditionId;
+  /** Ordinal threshold line; absent for bucket and Void positions. */
+  line?: number;
+  /** 0 is YES or ABOVE; 1 is NO or BELOW. */
+  outcomeIndex: 0 | 1;
+};
+
+/**
+ * Decodes a directional bucket, Void, or threshold position ID.
+ *
+ * @throws {@link UserInputError}
+ * Thrown when the position ID is not a directional YES/NO position ID.
+ */
+export function decodeDirectionalPositionId(
+  positionId: PositionId,
+): DecodedDirectionalPositionId {
+  const { conditionId, outcomeIndex } = decodeV2OutcomePositionId(positionId);
+  if (!isDirectionalConditionId(conditionId)) {
+    throw new UserInputError('Expected a directional position ID');
+  }
+  const descriptor = Number.parseInt(conditionId.slice(-4), 16);
+  return {
+    eventId: directionalEventIdOf(conditionId),
+    conditionId,
+    ...((descriptor & THRESHOLD_FLAG) === 0
+      ? {}
+      : { line: descriptor & THRESHOLD_INDEX_MASK }),
+    outcomeIndex: outcomeIndex === 0 ? 0 : 1,
+  };
+}
+
+/** Returns whether a decimal string is a directional YES/NO position ID. */
+export function isDirectionalPositionId(value: string): boolean {
+  try {
+    decodeDirectionalPositionId(toPositionId(value));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Returns the event containing a validated bytes31 directional condition. */
+export function directionalEventIdOf(
+  conditionId: ConditionId,
+): DirectionalEventId {
+  return conditionId.slice(0, 60) as DirectionalEventId;
+}
+
+/** Derives the YES position of a real bucket at a validated index. */
+export function deriveBucketYesPositionId(
+  eventId: DirectionalEventId,
+  bucketIndex: number,
+): PositionId {
+  return deriveOutcomePositionId(
+    toConditionId(`${eventId}${bucketIndex.toString(16).padStart(4, '0')}`),
+    0,
+  );
+}
+
+/**
+ * Derives one outcome of a validated bytes31 directional condition. Outcome 0
+ * is YES or ABOVE; outcome 1 is NO or BELOW.
+ */
+export function deriveOutcomePositionId(
+  conditionId: ConditionId,
+  outcomeIndex: 0 | 1,
+): PositionId {
+  return toPositionId(
+    (BigInt(`${conditionId}00`) | BigInt(outcomeIndex)).toString(),
+  );
 }

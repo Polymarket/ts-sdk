@@ -8,10 +8,7 @@ import { RequestRejectedError, UserInputError } from '../errors';
 import { ServiceClient } from '../ServiceClient';
 import type { Signer } from '../types';
 import { SignerType } from '../wallet';
-import {
-  executeCollateralReturnPlan,
-  planCollateralReturn,
-} from './collateral-return';
+import { executePlan, planCollateralReturn } from './collateral-return';
 
 const SIGNER = expectEvmAddress('0x1111111111111111111111111111111111111111');
 const WALLET = expectEvmAddress('0x2222222222222222222222222222222222222222');
@@ -124,12 +121,12 @@ describe('planCollateralReturn', () => {
   });
 });
 
-describe('executeCollateralReturnPlan', () => {
+describe('executePlan', () => {
   it('signs and submits the planned router call', async () => {
     const { client, collateralReturnPost, signTypedData } = createClient();
     const plan = await planCollateralReturn(client);
 
-    const handle = await executeCollateralReturnPlan(client, { plan });
+    const handle = await executePlan(client, { plan });
 
     expect(handle.transactionId).toBe('tx-1');
     expect(signTypedData).toHaveBeenCalledTimes(1);
@@ -155,9 +152,9 @@ describe('executeCollateralReturnPlan', () => {
     const plan = await planCollateralReturn(client);
     const { client: eoaClient } = createClient({ walletType: WalletType.EOA });
 
-    await expect(
-      executeCollateralReturnPlan(eoaClient, { plan }),
-    ).rejects.toThrow(/Deposit Wallet, Safe Wallet, and Proxy Wallet accounts/);
+    await expect(executePlan(eoaClient, { plan })).rejects.toThrow(
+      /Deposit Wallet, Safe Wallet, and Proxy Wallet accounts/,
+    );
   });
 
   it('submits a Safe envelope carrying the router call for Safe accounts', async () => {
@@ -166,7 +163,7 @@ describe('executeCollateralReturnPlan', () => {
     });
     const plan = await planCollateralReturn(client);
 
-    const handle = await executeCollateralReturnPlan(client, { plan });
+    const handle = await executePlan(client, { plan });
 
     expect(handle.transactionId).toBe('tx-1');
     expect(signMessage).toHaveBeenCalledTimes(1);
@@ -186,7 +183,7 @@ describe('executeCollateralReturnPlan', () => {
     });
     const plan = await planCollateralReturn(client);
 
-    const handle = await executeCollateralReturnPlan(client, { plan });
+    const handle = await executePlan(client, { plan });
 
     expect(handle.transactionId).toBe('tx-1');
     expect(signMessage).toHaveBeenCalledTimes(1);
@@ -210,7 +207,7 @@ describe('executeCollateralReturnPlan', () => {
     const plan = await planCollateralReturn(client);
 
     await expect(
-      executeCollateralReturnPlan(client, {
+      executePlan(client, {
         plan: { ...plan, wallet: SIGNER },
       }),
     ).rejects.toThrow(UserInputError);
@@ -221,7 +218,7 @@ describe('executeCollateralReturnPlan', () => {
     const plan = await planCollateralReturn(client);
 
     await expect(
-      executeCollateralReturnPlan(client, {
+      executePlan(client, {
         plan: { ...plan, chainId: 80002 },
       }),
     ).rejects.toThrow(UserInputError);
@@ -238,7 +235,7 @@ describe('executeCollateralReturnPlan', () => {
     });
     const plan = await planCollateralReturn(client);
 
-    await expect(executeCollateralReturnPlan(client, { plan })).rejects.toThrow(
+    await expect(executePlan(client, { plan })).rejects.toThrow(
       RequestRejectedError,
     );
     expect(countSubmitCalls(collateralReturnPost)).toBe(1);
@@ -256,7 +253,7 @@ describe('executeCollateralReturnPlan', () => {
     });
     const plan = await planCollateralReturn(client);
 
-    const handle = await executeCollateralReturnPlan(client, { plan });
+    const handle = await executePlan(client, { plan });
 
     expect(handle.transactionId).toBe('tx-1');
     expect(signTypedData).toHaveBeenCalledTimes(2);
@@ -275,7 +272,7 @@ describe('executeCollateralReturnPlan', () => {
     });
     const plan = await planCollateralReturn(client);
 
-    const handle = await executeCollateralReturnPlan(client, { plan });
+    const handle = await executePlan(client, { plan });
 
     expect(handle.transactionId).toBe('tx-1');
     const payloads = submitPayloads(collateralReturnPost);
