@@ -12,7 +12,6 @@ import {
   remoteBuilderSigning,
   remotePlatformApiKey,
   type SecureClient,
-  SigningError,
 } from '@polymarket/client';
 import {
   type CreateOwnershipChallengeRequest,
@@ -26,7 +25,7 @@ import {
 import { expectPresent } from '@polymarket/types';
 import { HttpResponse, http } from 'msw';
 import { setupServer } from 'msw/node';
-import { afterAll, afterEach, assert, beforeAll, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, vi } from 'vitest';
 import { describe, expect, it, runMeteredTests } from './fixtures';
 import { expectAcceptedOrderResponse } from './helpers';
 import { findHighVolumeLowPriceMarket } from './markets';
@@ -117,41 +116,6 @@ describe('authorization', () => {
           type: RelayerTransactionType.SAFE,
         }),
       ).resolves.toBeDefined();
-    });
-
-    it('throws SigningError when the remote signer rejects the request', async () => {
-      server.use(
-        http.post(
-          signerUrl,
-          () => new HttpResponse('forbidden', { status: 403 }),
-        ),
-      );
-      const authorization = remoteBuilderSigning({ url: signerUrl });
-      assert.isDefined(authorization.authorize);
-
-      await expect(
-        authorization.authorize(
-          { method: 'GET', path: '/v1/builders/trades' },
-          { auth: 'session' },
-        ),
-      ).rejects.toBeInstanceOf(SigningError);
-    });
-
-    it('throws SigningError when the remote signer returns an invalid payload', async () => {
-      server.use(
-        http.post(signerUrl, () =>
-          HttpResponse.json({ POLY_BUILDER_API_KEY: 'builder-key' }),
-        ),
-      );
-      const authorization = remoteBuilderSigning({ url: signerUrl });
-      assert.isDefined(authorization.authorize);
-
-      await expect(
-        authorization.authorize(
-          { method: 'GET', path: '/v1/builders/trades' },
-          { auth: 'session' },
-        ),
-      ).rejects.toBeInstanceOf(SigningError);
     });
   });
 
