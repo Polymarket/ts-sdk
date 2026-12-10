@@ -708,7 +708,7 @@ class BaseSecureClient<
    * API credentials for the authenticated session.
    *
    * @remarks
-   * Contains the access and refresh tokens for bearer authentication.
+   * Returns the bearer token pair by default, or `null` in cookie mode.
    * These credentials are sensitive. Store them securely if you want to create
    * another secure client later without requiring a new authentication signature
    * while the credentials remain valid.
@@ -1026,7 +1026,7 @@ export type Client<
   | SecureClient<TPublicActions, TSecureActions, Mode>;
 
 export type PublicClientOptions<Mode extends AuthMode = 'bearer'> = {
-  /** How the SDK expects the browser or bearer session to be delivered. Defaults to bearer. */
+  /** Session credential delivery. Defaults to `bearer`. */
   authMode?: Mode;
   /**
    * Fetch-compatible implementation for SDK-owned HTTP requests. Defaults to native fetch.
@@ -1202,7 +1202,6 @@ export const CreateSecureClientError = makeErrorGuard(
  * before the client is returned, and credentials without a wallet are bound to
  * the requested wallet. The returned client always has an account wallet.
  * Pass `walletSetup: false` to skip wallet discovery, binding and deployment.
- * In cookie mode, a 401 from the session lookup triggers one refresh and a second lookup.
  *
  * @example
  * ```ts

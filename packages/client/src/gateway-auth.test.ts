@@ -235,7 +235,6 @@ describe('gateway public authentication boundary', () => {
         credentials: l2Credentials,
       }),
     ).resolves.toBeNull();
-    // The next visit starts with only the refresh cookie.
     accessExpired = true;
     const onCredentialsChanged = vi.fn();
     const onRefreshFailed = vi.fn();

@@ -38,7 +38,7 @@ export type SessionIdentity = Pick<
   'signer' | 'wallet' | 'walletType'
 >;
 
-/** A browser session response contains metadata only. Reject bearer delivery in cookie mode. */
+/** Identity and remaining lifetime of a browser-managed session. */
 export const CookieSessionResponseSchema = z
   .object({
     identity: IssuedIdentitySchema,
