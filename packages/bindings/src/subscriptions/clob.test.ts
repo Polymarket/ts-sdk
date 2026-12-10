@@ -68,10 +68,49 @@ describe('UserEventSchema', () => {
       payload: {
         assetId: '1',
         conditionId: CONDITION_ID,
+        matchedAtMicros: undefined,
         status: TradeStatus.Confirmed,
         tokenId: '1',
       },
       topic: 'user',
+      type: 'trade',
+    });
+  });
+
+  it.each([
+    ['MATCHED', TradeStatus.Matched],
+    ['CONFIRMED', TradeStatus.Confirmed],
+  ])('preserves match_time_micro on a %s trade as matchedAtMicros', (status, expectedStatus) => {
+    const result = UserEventSchema.safeParse({
+      asset_id: '1',
+      event_type: 'trade',
+      fee_rate_bps: '0',
+      id: 'trade-micro',
+      last_update: '1710000001',
+      market: CONDITION_ID,
+      match_time: '1710000000',
+      match_time_micro: '9223372036854775',
+      owner: 'owner-1',
+      price: '0.5',
+      side: 'BUY',
+      size: '1',
+      status,
+      taker_order_id: 'order-micro',
+      timestamp: '1710000000000',
+      type: 'TRADE',
+    });
+
+    if (!result.success) {
+      throw result.error;
+    }
+
+    expect(result.data).toMatchObject({
+      payload: {
+        matchedAt: '2024-03-09T16:00:00.000Z',
+        matchedAtMicros: '9223372036854775',
+        status: expectedStatus,
+        updatedAt: '2024-03-09T16:00:01.000Z',
+      },
       type: 'trade',
     });
   });

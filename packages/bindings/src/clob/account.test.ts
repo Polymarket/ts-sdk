@@ -122,6 +122,20 @@ describe('ClobTradeSchema', () => {
     expect(trade).not.toHaveProperty('market');
     expect(trade.matchedAt).toBe('2026-05-05T16:00:29.000Z');
     expect(trade.updatedAt).toBe('2026-05-05T16:00:40.000Z');
+    expect(trade.matchedAtMicros).toBeUndefined();
+  });
+
+  it('preserves the exact match_time_micro digits as matchedAtMicros', () => {
+    const trade = ClobTradeSchema.parse({
+      ...baseTrade,
+      match_time: '1777996829',
+      match_time_micro: '9223372036854775',
+      last_update: '1777996840',
+    });
+
+    expect(trade.matchedAtMicros).toBe('9223372036854775');
+    expect(trade.matchedAt).toBe('2026-05-05T16:00:29.000Z');
+    expect(trade.updatedAt).toBe('2026-05-05T16:00:40.000Z');
   });
 
   it('normalizes empty maker fee_rate_bps to null', () => {

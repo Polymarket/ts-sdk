@@ -733,6 +733,7 @@ export const UserTradeEventSchema = z
     status: TradeStatusSchema,
     match_time: EpochSecondsStringToIsoDateTimeStringSchema.nullish(),
     matchtime: EpochSecondsStringToIsoDateTimeStringSchema.nullish(),
+    match_time_micro: z.string().nullish(),
     last_update: EpochSecondsStringToIsoDateTimeStringSchema.nullish(),
     outcome: z.string().nullish(),
     owner: z.string(),
@@ -753,6 +754,7 @@ export const UserTradeEventSchema = z
       fee_rate_bps,
       match_time,
       matchtime,
+      match_time_micro,
       last_update,
       trade_owner,
       maker_address,
@@ -775,6 +777,7 @@ export const UserTradeEventSchema = z
           tokenId: asset_id,
           feeRateBps: fee_rate_bps,
           matchedAt: match_time ?? matchtime,
+          matchedAtMicros: match_time_micro,
           updatedAt: last_update,
           tradeOwner: trade_owner,
           makerAddress: maker_address,
@@ -805,6 +808,7 @@ export type UserTradeEvent = {
     price: DecimalString;
     status: TradeStatus;
     matchedAt: IsoDateTimeString | null | undefined;
+    matchedAtMicros: string | null | undefined;
     updatedAt: IsoDateTimeString | null | undefined;
     outcome?: string | null;
     owner: string;
