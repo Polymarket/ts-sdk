@@ -116,17 +116,17 @@ it.each([
   expect(fetch).toHaveBeenCalledTimes(stage === 'headers' ? 0 : 1);
 });
 
-it('propagates a rejection from the plain refresh transport', async () => {
+it.each([
+  ['json', 401, 'invalid_refresh_token'],
+  ['raw', 401, 'invalid_refresh_token'],
+  ['json', 401, 'invalid_api_key'],
+  ['json', 503, 'identity_provider_unavailable'],
+] as const)('preserves the access rejection only for an invalid refresh token (%s, %s, %s)', async (responseType, status, code) => {
+  const original = { code: 'expired_access_token', message: 'Access expired' };
   const fetch = vi.fn(async (input: RequestInfo | URL) =>
-    Response.json(
-      {
-        code: new Request(input).url.endsWith('/v1/auth/refresh')
-          ? 'invalid_refresh_token'
-          : 'expired_access_token',
-        message: 'Refresh rejected',
-      },
-      { status: 401 },
-    ),
+    new Request(input).url.endsWith('/v1/auth/refresh')
+      ? Response.json({ code, message: 'Refresh rejected' }, { status })
+      : Response.json(original, { status: 401 }),
   );
   const authApi = new ServiceClient({ root, fetch });
   const refreshToken = vi.fn(async () => {
@@ -138,10 +138,16 @@ it('propagates a rejection from the plain refresh transport', async () => {
     { root, fetch },
     { prepare, refresh: refreshToken },
   );
-  await expect(service.get('/private')).rejects.toMatchObject({
-    status: 401,
-    code: 'invalid_refresh_token',
-  });
+  if (responseType === 'raw') {
+    const response = await service.get('/private', { responseType });
+    expect(response.status).toBe(401);
+    await expect(response.json()).resolves.toEqual(original);
+  } else {
+    await expect(service.get('/private')).rejects.toMatchObject({
+      status,
+      code: code === 'invalid_refresh_token' ? original.code : code,
+    });
+  }
   expect(refreshToken).toHaveBeenCalledTimes(1);
   expect(fetch).toHaveBeenCalledTimes(2);
 });

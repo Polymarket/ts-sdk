@@ -24,6 +24,7 @@ import {
 import { DEFAULT_REQUEST_TIMEOUT_MS, withAbort } from './request-options';
 import type { ServiceClient } from './ServiceClient';
 import {
+  isInvalidRefreshToken,
   RENEWAL_LEAD_MS,
   type RefreshFailed,
   SessionRenewal,
@@ -164,7 +165,7 @@ async function restoreSession<C extends SessionCredentials>(
     metadata = await lookup(credentials);
   } catch (error) {
     if (!canRefreshLookup(error, credentials)) throw error;
-    renewed = await delivery.refresh(credentials);
+    renewed = await refreshForReplay(delivery.refresh(credentials), error);
     metadata = await lookup(renewed.credentials, 0);
   }
 
@@ -178,10 +179,22 @@ async function restoreSession<C extends SessionCredentials>(
   return { ...metadata, credentials: renewed?.credentials ?? credentials };
 }
 
+async function refreshForReplay<T>(
+  refresh: Promise<T>,
+  accessError: RequestRejectedError,
+): Promise<T> {
+  try {
+    return await refresh;
+  } catch (refreshError) {
+    if (isInvalidRefreshToken(refreshError)) throw accessError;
+    throw refreshError;
+  }
+}
+
 function canRefreshLookup(
   error: unknown,
   credentials: SessionCredentials,
-): boolean {
+): error is RequestRejectedError {
   if (!(error instanceof RequestRejectedError) || error.status !== 401)
     return false;
   // A browser that dropped its expired access cookie receives invalid_access_token.
@@ -449,7 +462,7 @@ class Session<Credentials extends SessionCredentials>
         error.code !== 'expired_access_token'
       )
         throw error;
-      await renew();
+      await refreshForReplay(renew(), error);
       await this.#delivery.logout(credentials);
     }
   }
