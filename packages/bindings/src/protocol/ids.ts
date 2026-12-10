@@ -91,6 +91,13 @@ export function isDirectionalConditionId(value: string): boolean {
   return DirectionalConditionIdSchema.safeParse(value).success;
 }
 
+/** Returns the event containing a validated bytes31 directional condition. */
+export function directionalEventIdOf(
+  conditionId: ConditionId,
+): DirectionalEventId {
+  return conditionId.slice(0, 60) as DirectionalEventId;
+}
+
 /** Validates a decimal directional bucket, Void, or threshold position ID. */
 export const DirectionalPositionIdSchema = z
   .string()

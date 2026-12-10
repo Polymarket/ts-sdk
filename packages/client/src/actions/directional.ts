@@ -33,10 +33,11 @@ import {
   type SignerTransactionRequest,
   type TransactionHandle,
 } from '../types';
+import { SignerType } from '../wallet';
 import {
   completeWith,
-  type SendMergeDirectionalTransactionRequest,
-  type SendSplitDirectionalTransactionRequest,
+  type SendMergePositionsTransactionRequest,
+  type SendSplitPositionTransactionRequest,
   signerTransactionRequest,
 } from '../workflow';
 import {
@@ -45,56 +46,71 @@ import {
   prepareGaslessTransaction,
 } from './gasless';
 
-const DirectionalPairSchema = z
+const UINT256_MAX = (1n << 256n) - 1n;
+
+const PairAmountSchema = z.bigint().positive().max(UINT256_MAX);
+
+const SplitDirectionalRequestSchema = z
   .object({
     abovePositionId: DirectionalPositionIdSchema,
     belowPositionId: DirectionalPositionIdSchema,
-    amount: z
-      .union([
-        z
-          .bigint()
-          .positive()
-          .max((1n << 256n) - 1n),
-        z.literal('max'),
-      ])
-      .default('max'),
+    amount: PairAmountSchema,
     metadata: GaslessTransactionMetadataSchema.optional(),
   })
-  .transform((params, ctx) => {
-    const above = expectThreshold(params.abovePositionId, 0);
-    const below = expectThreshold(params.belowPositionId, 1);
-    if (above === undefined) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['abovePositionId'],
-        message: 'Expected an ABOVE threshold position',
-      });
-    }
-    if (below === undefined) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['belowPositionId'],
-        message: 'Expected a BELOW threshold position',
-      });
-    }
-    if (above === undefined || below === undefined) return z.NEVER;
-    if (above.eventId !== below.eventId || above.line >= below.line) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['belowPositionId'],
-        message:
-          'Expected BELOW on a higher line than ABOVE in the same directional event',
-      });
-      return z.NEVER;
-    }
+  .transform(resolveThresholdPair);
 
-    return {
-      ...params,
-      eventId: above.eventId,
-      lowLine: above.line,
-      highLine: below.line,
-    };
-  });
+const MergeDirectionalRequestSchema = z
+  .object({
+    abovePositionId: DirectionalPositionIdSchema,
+    belowPositionId: DirectionalPositionIdSchema,
+    amount: z.union([PairAmountSchema, z.literal('max')]).default('max'),
+    metadata: GaslessTransactionMetadataSchema.optional(),
+  })
+  .transform(resolveThresholdPair);
+
+type ThresholdPairIds = {
+  abovePositionId: PositionId;
+  belowPositionId: PositionId;
+};
+
+function resolveThresholdPair<TParams extends ThresholdPairIds>(
+  params: TParams,
+  ctx: z.RefinementCtx,
+) {
+  const above = expectThreshold(params.abovePositionId, 0);
+  const below = expectThreshold(params.belowPositionId, 1);
+  if (above === undefined) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['abovePositionId'],
+      message: 'Expected an ABOVE threshold position',
+    });
+  }
+  if (below === undefined) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['belowPositionId'],
+      message: 'Expected a BELOW threshold position',
+    });
+  }
+  if (above === undefined || below === undefined) return z.NEVER;
+  if (above.eventId !== below.eventId || above.line >= below.line) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['belowPositionId'],
+      message:
+        'Expected BELOW on a higher line than ABOVE in the same directional event',
+    });
+    return z.NEVER;
+  }
+
+  return {
+    ...params,
+    eventId: above.eventId,
+    lowLine: above.line,
+    highLine: below.line,
+  };
+}
 
 type ThresholdPosition = DecodedDirectionalPositionId & { line: number };
 
@@ -110,7 +126,7 @@ function expectThreshold(
 
 type SplitDirectionalWorkflowRequest =
   | GaslessWorkflowRequest
-  | SendSplitDirectionalTransactionRequest;
+  | SendSplitPositionTransactionRequest;
 
 type SplitDirectionalWorkflow = AsyncGenerator<
   SplitDirectionalWorkflowRequest,
@@ -125,10 +141,10 @@ export type SplitDirectionalRequest = {
   /** BELOW position at a higher threshold line of the same event. */
   belowPositionId: string;
   /**
-   * Pairs to split, in six-decimal base units. Defaults to `'max'`: the
-   * smallest of the pUSD balance and every middle-bucket YES balance.
+   * Pairs to split, in six-decimal base units. Each pair spends one pUSD
+   * base unit and one YES base unit of every bucket between the two lines.
    */
-  amount?: bigint | 'max';
+  amount: bigint;
   /** Optional transaction metadata. */
   metadata?: string;
 };
@@ -137,7 +153,8 @@ async function prepareSplitDirectional(
   client: BaseSecureClient,
   request: SplitDirectionalRequest,
 ): Promise<SplitDirectionalWorkflow> {
-  const params = parseUserInput(request, DirectionalPairSchema);
+  const params = parseUserInput(request, SplitDirectionalRequestSchema);
+  assertSplitSigner(client);
   const bucketIds: PositionId[] = [];
   for (let index = params.lowLine; index < params.highLine; index += 1) {
     bucketIds.push(deriveBucketYesPositionId(params.eventId, index));
@@ -227,7 +244,7 @@ export function splitDirectional(
 
 type MergeDirectionalWorkflowRequest =
   | GaslessWorkflowRequest
-  | SendMergeDirectionalTransactionRequest;
+  | SendMergePositionsTransactionRequest;
 
 type MergeDirectionalWorkflow = AsyncGenerator<
   MergeDirectionalWorkflowRequest,
@@ -254,7 +271,7 @@ async function prepareMergeDirectional(
   client: BaseSecureClient,
   request: MergeDirectionalRequest,
 ): Promise<MergeDirectionalWorkflow> {
-  const params = parseUserInput(request, DirectionalPairSchema);
+  const params = parseUserInput(request, MergeDirectionalRequestSchema);
   const [aboveBalance = 0n, belowBalance = 0n] = await readPositionBalances(
     client,
     [params.abovePositionId, params.belowPositionId],
@@ -328,6 +345,16 @@ export function mergeDirectional(
   );
 }
 
+/**
+ * Rejects session keys, which cannot spend the pUSD every split consumes.
+ * @internal
+ */
+export function assertSplitSigner(client: BaseSecureClient): void {
+  if (client.account.signerType === SignerType.SESSION_KEY) {
+    throw new UserInputError('Directional splits require an owner signer.');
+  }
+}
+
 // Bounds each eth_call for events with many buckets.
 const BALANCE_BATCH_SIZE = 200;
 
@@ -384,12 +411,12 @@ function resolveDirectionalAmount(
 
 function sendSplitDirectionalTransaction(
   request: SignerTransactionRequest,
-): SendSplitDirectionalTransactionRequest {
-  return { kind: 'sendSplitDirectionalTransaction', request };
+): SendSplitPositionTransactionRequest {
+  return { kind: 'sendSplitPositionTransaction', request };
 }
 
 function sendMergeDirectionalTransaction(
   request: SignerTransactionRequest,
-): SendMergeDirectionalTransactionRequest {
-  return { kind: 'sendMergeDirectionalTransaction', request };
+): SendMergePositionsTransactionRequest {
+  return { kind: 'sendMergePositionsTransaction', request };
 }

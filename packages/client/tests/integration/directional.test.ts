@@ -89,9 +89,12 @@ describe('Directional staging round trip', () => {
 
     // Execute a server-planned split: the event's only splittable range is
     // the pair just merged, so the plan rebuilds it from pUSD and bucket YES.
-    const plan = await client.planSplit({ maxSpend: 1, eventId });
+    const plan = await client.planDirectionalSplit({
+      maxSpend: 1,
+      conditionId: low,
+    });
     expect(plan.routerCalls.length).toBeGreaterThan(0);
-    const execution = await client.executeCollateralReturnPlan({ plan });
+    const execution = await client.executePlan({ plan });
     annotate(`Split plan: ${(await execution.wait()).transactionHash}`);
     expect(await balances(client, ids)).toEqual([
       amount,
@@ -105,7 +108,11 @@ describe('Directional staging round trip', () => {
     expect(await balances(client, ids)).toEqual([0n, amount, amount, 0n]);
 
     await (
-      await client.splitDirectional({ abovePositionId, belowPositionId })
+      await client.splitDirectional({
+        abovePositionId,
+        belowPositionId,
+        amount,
+      })
     ).wait();
     expect(await balances(client, ids)).toEqual([
       amount,

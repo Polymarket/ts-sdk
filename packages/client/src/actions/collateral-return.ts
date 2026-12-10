@@ -15,7 +15,11 @@ import {
   toDirectionalCollateralReturnPlanRequestBody,
 } from '@polymarket/bindings/combos';
 import { WalletType } from '@polymarket/bindings/gamma';
-import { DirectionalEventIdSchema } from '@polymarket/bindings/protocol';
+import {
+  DirectionalConditionIdSchema,
+  DirectionalEventIdSchema,
+  directionalEventIdOf,
+} from '@polymarket/bindings/protocol';
 import {
   type RelayerDepositWalletExecuteRequest,
   RelayerExecuteResponseSchema,
@@ -46,8 +50,8 @@ import {
 import { parseUserInput } from '../input';
 import type { RequestOptions } from '../request-options';
 import type { TransactionCall, TransactionHandle } from '../types';
-import { SignerType } from '../wallet';
 import { completeWith } from '../workflow';
+import { assertSplitSigner } from './directional';
 import {
   buildDepositWalletExecuteRequest,
   buildProxyWalletExecuteRequest,
@@ -151,29 +155,61 @@ export async function planDirectionalCollateralReturn(
 }
 
 /** Parameters for planning directional splits. */
-export type PlanSplitRequest = {
-  /** Maximum pUSD to spend, in decimal units. Digits past the sixth decimal are dropped. */
-  maxSpend: number;
-  /** Protocol event ID that limits the plan to one directional event. */
-  eventId?: string;
-};
+export type PlanDirectionalSplitRequest =
+  | {
+      /** Maximum pUSD to spend, in decimal units. Digits past the sixth decimal are dropped. */
+      maxSpend: number;
+      /**
+       * Condition ID of any market in a directional event (`bytes31`, or
+       * `bytes32` with a zero final byte). Limits the plan to the event
+       * containing that condition.
+       */
+      conditionId?: string;
+      eventId?: never;
+    }
+  | {
+      /** Maximum pUSD to spend, in decimal units. Digits past the sixth decimal are dropped. */
+      maxSpend: number;
+      conditionId?: never;
+      /**
+       * Event ID from a directional plan operation or activity row. Limits the
+       * plan to that event.
+       */
+      eventId?: string;
+    };
 
-const PlanSplitRequestSchema = z.strictObject({
-  maxSpend: PositiveDecimalNumberSchema.refine(
-    (value) => value >= 0.000001,
-    'Expected at least 0.000001 pUSD',
-  ),
-  eventId: DirectionalEventIdSchema.optional(),
-});
+// Above this, a JavaScript number no longer holds six-decimal precision.
+const MAX_SPEND_LIMIT = 1_000_000_000;
 
-export type PlanSplitError =
+const PlanDirectionalSplitRequestSchema = z
+  .strictObject({
+    maxSpend: PositiveDecimalNumberSchema.refine(
+      (value) => value >= 0.000001,
+      'Expected at least 0.000001 pUSD',
+    ).refine(
+      (value) => value <= MAX_SPEND_LIMIT,
+      `Expected at most ${MAX_SPEND_LIMIT} pUSD`,
+    ),
+    conditionId: DirectionalConditionIdSchema.optional(),
+    eventId: DirectionalEventIdSchema.optional(),
+  })
+  .refine(
+    (request) =>
+      request.conditionId === undefined || request.eventId === undefined,
+    {
+      path: ['eventId'],
+      message: 'Expected at most one of conditionId or eventId',
+    },
+  );
+
+export type PlanDirectionalSplitError =
   | RateLimitError
   | RequestAbortedError
   | RequestRejectedError
   | TransportError
   | UnexpectedResponseError
   | UserInputError;
-export const PlanSplitError = makeErrorGuard(
+export const PlanDirectionalSplitError = makeErrorGuard(
   RateLimitError,
   RequestAbortedError,
   RequestRejectedError,
@@ -189,15 +225,15 @@ export const PlanSplitError = makeErrorGuard(
  * @remarks
  * This is a low-level function. Most SDK consumers should prefer the client instance API.
  *
- * @throws {@link PlanSplitError}
+ * @throws {@link PlanDirectionalSplitError}
  * Thrown on failure.
  */
-export async function planSplit(
+export async function planDirectionalSplit(
   client: BaseSecureClient,
-  request: PlanSplitRequest,
+  request: PlanDirectionalSplitRequest,
   options?: RequestOptions,
 ): Promise<DirectionalCollateralReturnPlanResponse> {
-  const params = parseUserInput(request, PlanSplitRequestSchema);
+  const params = parseUserInput(request, PlanDirectionalSplitRequestSchema);
   assertCollateralReturnAccount(client);
   assertSplitSigner(client);
 
@@ -207,7 +243,10 @@ export async function planSplit(
       wallet: client.account.wallet,
       scope: CollateralReturnScope.DirectionalSplit,
       maxSpend: params.maxSpend,
-      eventId: params.eventId,
+      eventId:
+        params.conditionId === undefined
+          ? params.eventId
+          : directionalEventIdOf(params.conditionId),
     },
     options,
   );
@@ -256,25 +295,30 @@ type ExecutablePlan = {
 };
 
 const ExecuteCollateralReturnPlanRequestSchema = z.object({
-  plan: z.union([
-    DirectionalCollateralReturnPlanSchema.transform(
-      (plan): ExecutablePlan => ({
-        planHash: plan.planHash,
-        chainId: plan.chainId,
-        wallet: plan.wallet,
-        scope: plan.scope,
-        routerCalls: plan.routerCalls,
-      }),
-    ),
-    CollateralReturnPlanSchema.transform(
-      (plan): ExecutablePlan => ({
-        planHash: plan.planHash,
-        chainId: plan.chainId,
-        wallet: plan.wallet,
-        routerCalls: [plan.routerCall],
-      }),
-    ),
-  ]),
+  plan: z
+    .union([
+      DirectionalCollateralReturnPlanSchema.transform(
+        (plan): ExecutablePlan => ({
+          planHash: plan.planHash,
+          chainId: plan.chainId,
+          wallet: plan.wallet,
+          scope: plan.scope,
+          routerCalls: plan.routerCalls,
+        }),
+      ),
+      CollateralReturnPlanSchema.transform(
+        (plan): ExecutablePlan => ({
+          planHash: plan.planHash,
+          chainId: plan.chainId,
+          wallet: plan.wallet,
+          routerCalls: [plan.routerCall],
+        }),
+      ),
+    ])
+    .refine((plan) => plan.routerCalls.length > 0, {
+      path: ['routerCalls'],
+      message: 'Expected at least one call to execute',
+    }),
 });
 
 export type CollateralReturnExecutionWorkflow = AsyncGenerator<
@@ -342,11 +386,7 @@ export async function prepareCollateralReturnExecution(
 
   const { scope } = plan;
   const [first, ...rest] = plan.routerCalls;
-  if (first === undefined) {
-    throw new UserInputError(
-      'The collateral return plan has no calls to execute.',
-    );
-  }
+  invariant(first !== undefined, 'Expected a plan with at least one call');
   const calls: NonEmptyArray<TransactionCall> = [
     { ...first, value: 0n },
     ...rest.map((call) => ({ ...call, value: 0n })),
@@ -473,13 +513,6 @@ function assertCollateralReturnAccount(client: BaseSecureClient): void {
       client.account.walletType === WalletType.POLY_PROXY,
     'Collateral return supports Deposit Wallet, Safe Wallet, and Proxy Wallet accounts',
   );
-}
-
-// Session keys cannot spend pUSD, which every split consumes.
-function assertSplitSigner(client: BaseSecureClient): void {
-  if (client.account.signerType === SignerType.SESSION_KEY) {
-    throw new UserInputError('Directional splits require an owner signer.');
-  }
 }
 
 type CollateralReturnEnvelope =

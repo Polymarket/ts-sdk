@@ -52,7 +52,7 @@ describe('Collateral return', () => {
     expect(plan.wallet.toLowerCase()).toBe(client.account.wallet.toLowerCase());
     expect(plan.routerCalls).toHaveLength(plan.operationCount);
 
-    const split = await client.planSplit({
+    const split = await client.planDirectionalSplit({
       maxSpend: 1,
       eventId: process.env.POLYMARKET_DCR_EVENT_ID,
     });

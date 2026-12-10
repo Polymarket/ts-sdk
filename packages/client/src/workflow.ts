@@ -80,18 +80,6 @@ export type SendRedeemPositionsTransactionRequest = {
   request: SignerTransactionRequest;
 };
 
-/** Request to submit an atomic splitDirectional transaction. */
-export type SendSplitDirectionalTransactionRequest = {
-  kind: 'sendSplitDirectionalTransaction';
-  request: SignerTransactionRequest;
-};
-
-/** Request to submit an atomic mergeDirectional transaction. */
-export type SendMergeDirectionalTransactionRequest = {
-  kind: 'sendMergeDirectionalTransaction';
-  request: SignerTransactionRequest;
-};
-
 export type SignOrderRequest = {
   kind: 'signOrder';
   payload: TypedDataPayload;
@@ -136,8 +124,6 @@ export type CompleteWorkflowRequest =
   | SendSplitPositionTransactionRequest
   | SendMergePositionsTransactionRequest
   | SendRedeemPositionsTransactionRequest
-  | SendSplitDirectionalTransactionRequest
-  | SendMergeDirectionalTransactionRequest
   | SignOrderRequest;
 
 export type CompleteWorkflowNext =
@@ -210,8 +196,6 @@ export function completeWith(signer: Signer): CompleteWith {
           case 'sendHorizontalSplitTransaction':
           case 'sendHorizontalMergeTransaction':
           case 'sendSplitPositionTransaction':
-          case 'sendSplitDirectionalTransaction':
-          case 'sendMergeDirectionalTransaction':
             result = await workflow.next(
               await signer.sendTransaction(result.value.request),
             );
