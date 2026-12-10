@@ -108,7 +108,7 @@ it('preserves cookie return types through factories and decorators', async () =>
       expectTypeOf(error).toEqualTypeOf<RefreshCredentialsError>();
     },
   });
-  expectTypeOf(client.identity).not.toHaveProperty('clobApiKey');
+  expectTypeOf(client.account).not.toHaveProperty('clobApiKey');
   expectTypeOf(client.credentials).toEqualTypeOf<null>();
   expectTypeOf(
     client.bindCredentials({ wallet: request.signerAddress }),

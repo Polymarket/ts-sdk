@@ -3,7 +3,7 @@
 "@polymarket/client": minor
 ---
 
-Use `createSecureClient({ signer })` to sign in and read the bearer pair from `secureClient.credentials`. Read the signer and bound wallet from `secureClient.identity`. The experimental standalone bearer login is now internal.
+Use `createSecureClient({ signer })` to sign in and read the bearer pair from `secureClient.credentials`. Read the signer and active wallet from `secureClient.account`. The experimental standalone bearer login is now internal.
 
 Pass `onRefreshFailed` to receive renewal errors, including scheduled renewals. `onCredentialsChanged` continues to receive new bearer pairs.
 

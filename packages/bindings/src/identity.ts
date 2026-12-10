@@ -33,10 +33,6 @@ const IssuedIdentitySchema = z
       : { walletType: walletTypeBySignatureType[signatureType] }),
   }));
 export type IssuedIdentity = z.infer<typeof IssuedIdentitySchema>;
-export type SessionIdentity = Pick<
-  IssuedIdentity,
-  'signer' | 'wallet' | 'walletType'
->;
 
 /** Identity and remaining lifetime of a browser-managed session. */
 export const CookieSessionResponseSchema = z

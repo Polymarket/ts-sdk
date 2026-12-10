@@ -175,7 +175,7 @@ function createSendOrderPayload(client: BaseSecureClient, order: SignedOrder) {
 }
 
 function orderOwner(client: BaseSecureClient): string {
-  const owner = client.issuedIdentity.clobApiKey;
+  const owner = client.session.identity.clobApiKey;
   if (!owner)
     throw new UserInputError(
       'This session has no trading identity. Sign in again to place orders.',

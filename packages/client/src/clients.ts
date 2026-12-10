@@ -2,8 +2,6 @@ import {
   type BearerCredentials,
   CookieSessionResponseSchema,
   EvmAddressSchema,
-  type IssuedIdentity,
-  type SessionIdentity,
   type TokenResponse,
   TokenResponseSchema,
 } from '@polymarket/bindings';
@@ -782,7 +780,7 @@ class BaseSecureClient<
     resolveAccountIdentity(environment, this.account.signer, wallet);
     if (this.#binding)
       throw new UserInputError('A wallet bind is already in progress.');
-    const bound = this.identity.wallet;
+    const bound = session.identity.wallet;
     if (bound !== undefined && isSameEvmAddress(bound, wallet))
       return this.credentials;
     this.#binding = true;
@@ -807,21 +805,11 @@ class BaseSecureClient<
   }
 
   /**
-   * The authenticated account identity associated with this client, including the signer and wallet addresses and wallet type.
+   * The signer and active wallet used for SDK operations. Before the session
+   * binds a wallet, this can be the derived deposit wallet.
    */
   get account(): AccountIdentity {
     return this.context.account;
-  }
-
-  /** The signer and, when bound to this session, its wallet and wallet type. */
-  get identity(): SessionIdentity {
-    const { signer, wallet, walletType } = this.issuedIdentity;
-    return wallet === undefined ? { signer } : { signer, wallet, walletType };
-  }
-
-  /** @internal Session metadata used to construct authenticated requests. */
-  get issuedIdentity(): IssuedIdentity {
-    return this.context.session.identity;
   }
 
   /** @internal */

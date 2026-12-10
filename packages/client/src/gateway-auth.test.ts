@@ -247,9 +247,8 @@ describe('gateway public authentication boundary', () => {
       walletSetup: false,
     });
     expect(secure.credentials).toBeNull();
-    expect(secure.identity).toEqual(signerOnly.identity);
+    expect(secure.account.wallet).toBe(wallet);
     await expect(secure.bindCredentials({ wallet })).resolves.toBeNull();
-    expect(secure.identity).toEqual({ signer: address, wallet, walletType: 3 });
     await expect(secure.bindCredentials({ wallet })).resolves.toBeNull();
     await expect(secure.refreshCredentials()).resolves.toBeNull();
     await expect(secure.predictions.get('/v1/orders')).resolves.toEqual([]);
@@ -356,11 +355,6 @@ describe('gateway public authentication boundary', () => {
       );
       clobApiKey = 'key-one';
       await client.refreshCredentials();
-      expect(client.identity).toEqual({
-        signer: address,
-        wallet: address,
-        walletType: 0,
-      });
       await client.postOrder(order);
       clobApiKey = 'key-two';
       await client.refreshCredentials();
