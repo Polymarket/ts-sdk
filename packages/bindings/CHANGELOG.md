@@ -1,5 +1,50 @@
 # @polymarket/bindings
 
+## 0.20.0
+
+### Minor Changes
+
+- 48ed825: - Make the order book `hash` optional. It is a 40-character lowercase hex `OrderBookHash` when present; a missing, empty, `null` or unrecognized hash parses as `undefined` on the order book, `book` events and price changes.
+  - Add `OrderResponseErrorCode.CANCELED`: an order the venue canceled at placement without filling, for example by self-trade prevention, is now rejected with the `canceled` code instead of an unknown failure.
+  - Add `sequence` to market `book` events and price changes. Compare it across updates for each asset to detect missed book updates. The order book `hash` is legacy; use `sequence` instead.
+  - Ignore a 404 from the balance and allowance refresh during order auto-approval.
+
+## 0.19.0
+
+### Minor Changes
+
+- d9d105e: **Breaking:** Remove the legacy `comments`, `prices.crypto.binance`, `prices.crypto.chainlink`, `prices.crypto.chainlink.twap`, and `prices.equity.pyth` subscription topics, along with their subscription, event, and event-type exports such as `CommentsSubscription`, `CommentsEvent`, `CryptoPricesSubscription`, `CryptoPricesEvent`, `CryptoPricesChainlinkTwapSubscription`, `CryptoPricesChainlinkTwapEvent`, `EquityPricesSubscription`, and `EquityPricesEvent`. The deprecated `rtds` environment endpoint and fork option are also removed. Use `prices.crypto`, `prices.crypto.twap`, and `prices.equity` with a secure client; 30-second TWAP has no replacement. Use `listComments()` to read comments; live comment and reaction events are no longer available. See the [migration guide](https://docs.polymarket.com/api-reference/live-data/migrating-from-rtds#migrate-sdks-to-polybolt).
+
+## 0.18.2
+
+### Patch Changes
+
+- d53c77b: `fetchOrder` now throws `RequestRejectedError` with status `404` when the order is not found, instead of `UnexpectedResponseError`.
+
+## 0.18.1
+
+### Patch Changes
+
+- 39d458b: Prepare for the December 14 order-query changes. Open-order queries filtered by `assetId` or the deprecated `tokenId` alias now require a nonblank market condition ID in `market`; invalid queries throw `UserInputError` before sending a request. Unfiltered and market-only queries remain supported.
+
+  Accept order responses without the deprecated `associate_trades` field, defaulting `associateTrades` to an empty array while preserving legacy values. Track cumulative fills with `sizeMatched` or individual fills with `listAccountTrades()`, matching `takerOrderId` or `makerOrders[].orderId` to the order ID. An empty `associateTrades` array does not mean an order has no fills.
+
+## 0.18.0
+
+### Minor Changes
+
+- 0a59fc2: Add the optional `providerApiKey` price subscription option, used when `provider` is `PriceProvider.Chainlink`.
+
+## 0.17.0
+
+### Minor Changes
+
+- cec0d2f: Add `listWalletOpenOrders` to list open orders across a Deposit Wallet, including orders placed by its session keys. Each order reports the `signerAddress` that placed it and a nullable `owner`. Filter by `market`, `assetId`, or 1 to 50 `signerAddresses`.
+
+  Add `cancelWalletOrders({ orderIds })` and `cancelAllWalletOrders()` so the Deposit Wallet owner can cancel orders placed by any of its signers. `listOpenOrders`, `cancelOrder`, `cancelOrders`, and `cancelAll` still cover only orders placed with the client's own credentials.
+
+  Allow session-key authorization with `relayerApiKey` as well as `builderApiKey` and `remoteBuilderSigning`. Account credentials alone remain insufficient for session-key authorization and revocation.
+
 ## 0.16.0
 
 ### Minor Changes

@@ -53,6 +53,11 @@ export enum OrderResponseErrorCode {
   POST_ONLY_MODE = 'post_only_mode',
   FOK_NOT_FILLED = 'fok_not_filled',
   FAK_NOT_FILLED = 'fak_not_filled',
+  /**
+   * The venue canceled the order at placement without filling it, for example
+   * by self-trade prevention. Nothing rests on the book.
+   */
+  CANCELED = 'canceled',
   UNKNOWN = 'unknown',
 }
 
@@ -168,9 +173,15 @@ function normalizeOrderResponse(response: OrderResponsePayload): OrderResponse {
 
   return RejectedOrderResponseSchema.parse({
     code: inferOrderResponseErrorCode(response),
-    message: response.errorMsg || 'Unknown order failure',
+    message: response.errorMsg || defaultRejectionMessage(response),
     ok: false,
   });
+}
+
+function defaultRejectionMessage(response: OrderResponsePayload): string {
+  return response.status === 'canceled'
+    ? 'Order canceled at placement'
+    : 'Unknown order failure';
 }
 
 function inferOrderResponseErrorCode(
@@ -204,6 +215,10 @@ function inferOrderResponseErrorCode(
   // allowance failures, so expose a combined structured code here.
   if (response.errorMsg.includes('not enough balance / allowance')) {
     return OrderResponseErrorCode.INSUFFICIENT_BALANCE_OR_ALLOWANCE;
+  }
+
+  if (response.status === 'canceled') {
+    return OrderResponseErrorCode.CANCELED;
   }
 
   return OrderResponseErrorCode.UNKNOWN;
