@@ -73,7 +73,6 @@ export {
   createSecureClient,
   EndAuthenticationError,
   RefreshCredentialsError,
-  UpgradeCredentialsError,
 } from './clients';
 export type { ClientCredentials } from './credentials';
 export * from './decorators';
@@ -91,7 +90,7 @@ export type { Fetch, RequestOptions } from './request-options';
 /**
  * Service client returned by the experimental `predictions` getter.
  *
- * @experimental For the polymarket.com UI. External consumers should not adopt this API. Breaking changes may occur in any release, including patch releases.
+ * @experimental Use the typed SDK methods for application integrations. This API may change in any release, including patches.
  */
 export type ServiceClient = ServiceClientInstance;
 

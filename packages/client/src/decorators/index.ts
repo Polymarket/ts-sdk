@@ -1,8 +1,10 @@
 import type { Prettify } from '@polymarket/types';
 import type {
+  AuthMode,
   BaseClient,
   BasePublicClient,
   BaseSecureClient,
+  ClientActions,
 } from '../clients';
 import {
   accountActions,
@@ -47,7 +49,7 @@ export type PublicActions = Prettify<
     PublicWalletActions
 >;
 
-export type SecureActions = Prettify<
+export type SecureActions<Mode extends AuthMode = 'bearer'> = Prettify<
   DiscoveryActions &
     DataActions &
     AnalyticsActions &
@@ -57,13 +59,17 @@ export type SecureActions = Prettify<
     SecureRfqActions &
     SessionKeyActions &
     SecureSubscriptionsActions &
-    SecureWalletActions &
+    SecureWalletActions<Mode> &
     SecureTradingActions
 >;
 
 export function allActions(client: BasePublicClient): PublicActions;
-export function allActions(client: BaseSecureClient): SecureActions;
-export function allActions(client: BaseClient): PublicActions | SecureActions {
+export function allActions<Mode extends AuthMode>(
+  client: BaseSecureClient<ClientActions, ClientActions, Mode>,
+): SecureActions<Mode>;
+export function allActions(
+  client: BaseClient,
+): PublicActions | SecureActions<AuthMode> {
   if (client.isSecureClient()) {
     return {
       ...accountActions(client),

@@ -1,10 +1,20 @@
 import { createHmac } from 'node:crypto';
 import { inspect } from 'node:util';
-import type { BearerCredentials } from '@polymarket/bindings';
-import { expectEvmAddress, expectEvmSignature } from '@polymarket/types';
+import {
+  type BearerCredentials,
+  OrderSide,
+  OrderType,
+  TokenIdSchema,
+} from '@polymarket/bindings';
+import type { SignatureType } from '@polymarket/bindings/clob';
+import {
+  type EvmAddress,
+  expectEvmAddress,
+  expectEvmSignature,
+  expectHexString,
+} from '@polymarket/types';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AuthenticatedServiceClient } from './AuthenticatedServiceClient';
-import { login, migrateCredentials } from './actions';
+import { login, migrateCredentials } from './actions/identity';
 import {
   BasePublicClient,
   BaseSecureClient,
@@ -15,9 +25,8 @@ import type { ClientCredentials } from './credentials';
 import { forkEnvironmentConfig } from './environments';
 import { RequestRejectedError, TransportError } from './errors';
 // biome-ignore lint/style/noRestrictedImports: This test sends requests through the server-only platform key adapter.
-import { platformApiKey } from './node';
+import { builderApiKey, platformApiKey } from './node';
 import { protectRequestErrors } from './request-errors';
-import { AuthSession } from './session';
 import type { Signer } from './types';
 import { deriveBeaconDepositWalletAddress } from './wallet';
 
@@ -59,13 +68,40 @@ function clobAuthTypedData(signerAddress: string, chainId: number) {
   };
 }
 const typedData = clobAuthTypedData(address, environment.chainId);
-function tokens(sequence = 0, seconds = 900) {
+function tokens(
+  sequence = 0,
+  seconds = 900,
+  identity: {
+    signer: EvmAddress;
+    wallet?: EvmAddress;
+    signatureType?: SignatureType;
+    clobApiKey?: string;
+  } = {
+    signer: address,
+    wallet: address,
+    signatureType: 0,
+    clobApiKey: l2Credentials.key,
+  },
+) {
   return {
-    accessToken: `test.${btoa(JSON.stringify({ sub: address, wallet: address, signature_type: 0, client_id: 'synthetic-client', clob_api_key: l2Credentials.key, exp: Math.floor(Date.now() / 1000) + seconds, jti: sequence }))}.test`,
+    identity,
+    accessToken: `access-${sequence}`,
     refreshToken: `synthetic-refresh-${sequence}`,
     expiresIn: seconds,
     refreshExpiresIn: 3600,
   };
+}
+function sessionMetadata<T>({
+  identity,
+  expiresIn,
+}: {
+  identity: T;
+  expiresIn: number;
+}) {
+  return Response.json({ identity, expiresIn });
+}
+function expiredAccessToken() {
+  return Response.json({ code: 'expired_access_token' }, { status: 401 });
 }
 function saved(pair: BearerCredentials): ClientCredentials {
   return {
@@ -87,7 +123,7 @@ afterEach(() => {
 });
 
 describe('gateway public authentication boundary', () => {
-  it('signs the served challenge, sends wallet/verification on challenge only and logs in directly', async () => {
+  it('signs the served challenge, sends wallet on challenge only and logs in directly', async () => {
     const walletSigner = signer();
     const loginTokens = tokens();
     const requests: Request[] = [];
@@ -108,7 +144,6 @@ describe('gateway public authentication boundary', () => {
     const pair = await login(createPublicClient({ environment, fetch }), {
       signer: walletSigner,
       wallet: address,
-      verificationToken: 'synthetic-verification',
     });
     expect(pair).toEqual({
       accessToken: loginTokens.accessToken,
@@ -120,7 +155,6 @@ describe('gateway public authentication boundary', () => {
     expect(await requests[0]?.json()).toEqual({
       signer: address,
       wallet: address,
-      verification_token: 'synthetic-verification',
     });
     expect(await requests[1]?.json()).toEqual({
       ownership: {
@@ -134,6 +168,248 @@ describe('gateway public authentication boundary', () => {
     ]);
   });
 
+  it('delivers cookie login, migration and wallet binding without exposing a credential pair', async () => {
+    vi.useFakeTimers();
+    const walletSigner = signer();
+    let revoked = false;
+    let accessExpired = false;
+    const calls: string[] = [];
+    const signerOnly = { identity: { signer: address }, expiresIn: 300 };
+    let metadata = signerOnly;
+    const wallet = deriveBeaconDepositWalletAddress(
+      address,
+      environment.walletDerivation,
+    );
+    const bound = {
+      identity: { signer: address, wallet, signatureType: 3 },
+      expiresIn: 300,
+    };
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      expect(request.credentials).toBe('include');
+      expect(request.headers.has('authorization')).toBe(false);
+      expect(request.headers.has('x-api-key')).toBe(false);
+      const path = new URL(request.url).pathname;
+      calls.push(path);
+      if (request.body !== null) {
+        const body = await request.json();
+        expect(body).not.toHaveProperty('authMode');
+        if (path === '/v1/auth/challenge')
+          expect(body).toEqual({ signer: address });
+      }
+      switch (path) {
+        case '/v1/events':
+          return Response.json({ events: [] });
+        case '/v1/auth/challenge':
+          return Response.json({
+            challengeId: '00000000-0000-4000-8000-000000000001',
+            typedData,
+            expiresAt: new Date(Date.now() + 90000).toISOString(),
+          });
+        case '/v1/auth/migrate':
+        case '/v1/auth/login':
+          return Response.json(signerOnly);
+        case '/v1/auth/session':
+          return accessExpired
+            ? Response.json({ code: 'invalid_access_token' }, { status: 401 })
+            : Response.json(metadata);
+        case '/v1/auth/refresh':
+          expect(request.method).toBe('POST');
+          expect(request.body).toBeNull();
+          expect(request.headers.has('content-type')).toBe(false);
+          if (revoked)
+            return Response.json(
+              { code: 'invalid_refresh_token' },
+              { status: 401 },
+            );
+          accessExpired = false;
+          return Response.json(metadata);
+        case '/v1/auth/bind':
+          metadata = bound;
+          return Response.json(metadata);
+        case '/v1/orders':
+          return Response.json([]);
+        case '/v1/auth/logout':
+          return new Response(null, { status: 204 });
+        default:
+          throw new Error(`Unexpected route ${path}`);
+      }
+    };
+    const options = { authMode: 'cookie' as const, environment, fetch };
+    const web = createPublicClient(options);
+    await expect(web.predictions.get('/v1/events')).resolves.toEqual({
+      events: [],
+    });
+    await expect(web.login({ signer: walletSigner })).resolves.toBeNull();
+    await expect(
+      web.migrateCredentials({
+        signerAddress: address,
+        credentials: l2Credentials,
+      }),
+    ).resolves.toBeNull();
+    accessExpired = true;
+    const onCredentialsChanged = vi.fn();
+    const onRefreshFailed = vi.fn();
+    const secure = await createSecureClient({
+      ...options,
+      apiKey: platformApiKey('synthetic-platform-key'),
+      onCredentialsChanged,
+      onRefreshFailed,
+      signer: walletSigner,
+      walletSetup: false,
+    });
+    expect(secure.credentials).toBeNull();
+    expect(secure.account.wallet).toBe(wallet);
+    await expect(secure.bindCredentials({ wallet })).resolves.toBeNull();
+    await expect(secure.bindCredentials({ wallet })).resolves.toBeNull();
+    await expect(secure.refreshCredentials()).resolves.toBeNull();
+    await expect(secure.predictions.get('/v1/orders')).resolves.toEqual([]);
+    expect(onRefreshFailed).not.toHaveBeenCalled();
+    revoked = true;
+    await vi.advanceTimersByTimeAsync(270_000);
+    expect(onRefreshFailed).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ code: 'invalid_refresh_token' }),
+    );
+    await expect(secure.predictions.get('/v1/orders')).rejects.toMatchObject({
+      code: 'invalid_refresh_token',
+    });
+    const predictions = secure.predictions;
+    const loggedOut = await secure.endAuthentication();
+    await expect(predictions.get('/v1/auth/session')).rejects.toThrow();
+    expect(loggedOut.login).toBeTypeOf('function');
+    expect(onCredentialsChanged).not.toHaveBeenCalled();
+    expect(calls).toEqual([
+      '/v1/events',
+      '/v1/auth/challenge',
+      '/v1/auth/login',
+      '/v1/auth/migrate',
+      '/v1/auth/session',
+      '/v1/auth/refresh',
+      '/v1/auth/session',
+      '/v1/auth/bind',
+      '/v1/auth/refresh',
+      '/v1/orders',
+      '/v1/auth/refresh',
+      '/v1/auth/logout',
+    ]);
+  });
+
+  it.each([
+    'cookie',
+    'bearer',
+  ] as const)('uses the %s session’s current CLOB key ID for single and batch orders', async (mode) => {
+    const identity = {
+      signer: address,
+      wallet: address,
+      signatureType: 0,
+    } as const;
+    let clobApiKey: string | undefined;
+    const owners: string[] = [];
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const path = new URL(request.url).pathname;
+      const metadata = {
+        identity: { ...identity, clobApiKey },
+        expiresIn: 900,
+      };
+      if (path === '/v1/auth/session') return Response.json(metadata);
+      if (path === '/v1/auth/refresh')
+        return Response.json(
+          mode === 'cookie' ? metadata : { ...tokens(), ...metadata },
+        );
+      if (path === '/v1/orders' || path === '/v1/orders/batch') {
+        const payload = await request.json();
+        for (const order of Array.isArray(payload) ? payload : [payload])
+          owners.push(order.owner);
+        const result = {
+          success: true,
+          orderID: 'order-1',
+          errorMsg: '',
+          status: 'live',
+          makingAmount: '',
+          takingAmount: '',
+        };
+        return Response.json(Array.isArray(payload) ? [result] : result);
+      }
+      throw new Error(`Unexpected route: ${path}`);
+    };
+    const options = {
+      signer: signer(),
+      walletSetup: false,
+      environment,
+      fetch,
+    };
+    const client =
+      mode === 'cookie'
+        ? await createSecureClient({ ...options, authMode: 'cookie' })
+        : await createSecureClient({
+            ...options,
+            credentials: saved(tokens()),
+          });
+    const order = {
+      builder: expectHexString('0x00'),
+      expiration: 0,
+      maker: address,
+      makerAmount: '1',
+      metadata: expectHexString('0x00'),
+      orderType: OrderType.GTC,
+      salt: '1',
+      side: OrderSide.BUY,
+      signature,
+      signatureType: 0 as const,
+      signer: address,
+      takerAmount: '2',
+      timestamp: '1',
+      tokenId: TokenIdSchema.parse('1'),
+    };
+    try {
+      await expect(client.postOrder(order)).rejects.toThrow(
+        'no trading identity',
+      );
+      clobApiKey = 'key-one';
+      await client.refreshCredentials();
+      await client.postOrder(order);
+      clobApiKey = 'key-two';
+      await client.refreshCredentials();
+      await client.postOrders([order]);
+      expect(owners).toEqual(['key-one', 'key-two']);
+    } finally {
+      client.closeAuthenticationSession();
+      await client.closeSubscriptions();
+    }
+  });
+
+  it('rejects bearer delivery or an incomplete wallet identity in cookie mode', async () => {
+    for (const response of [
+      tokens(),
+      { ...tokens(), identity: { signer: address } },
+      { identity: { signer: address, wallet: address }, expiresIn: 300 },
+    ]) {
+      const web = createPublicClient({
+        environment,
+        authMode: 'cookie',
+        fetch: async () => Response.json(response),
+      });
+      await expect(
+        web.migrateCredentials({
+          signerAddress: address,
+          credentials: l2Credentials,
+        }),
+      ).rejects.toMatchObject({ name: 'UnexpectedResponseError' });
+    }
+    const bearer = createPublicClient({
+      environment,
+      fetch: async () =>
+        Response.json({ identity: { signer: address }, expiresIn: 300 }),
+    });
+    await expect(
+      bearer.migrateCredentials({
+        signerAddress: address,
+        credentials: l2Credentials,
+      }),
+    ).rejects.toMatchObject({ name: 'UnexpectedResponseError' });
+  });
+
   it('migrates with canonical seconds/HMAC proof without transmitting the secret or asking for a signature', async () => {
     vi.useFakeTimers({ now: new Date('2026-10-19T12:00:00Z') });
     const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
@@ -143,7 +419,6 @@ describe('gateway public authentication boundary', () => {
       expect(body).toEqual({
         signer: address,
         wallet: address,
-        verification_token: 'synthetic-verification',
         timestamp: '1792411200',
         clob_api_key: l2Credentials.key,
         clob_passphrase: l2Credentials.passphrase,
@@ -165,7 +440,6 @@ describe('gateway public authentication boundary', () => {
         signerAddress: address,
         wallet: address,
         credentials: l2Credentials,
-        verificationToken: 'synthetic-verification',
       }),
     ).resolves.toHaveProperty('refreshToken');
   });
@@ -221,20 +495,20 @@ describe('gateway public authentication boundary', () => {
   });
 
   it('binds saved credentials without a wallet to the requested wallet without signing again', async () => {
-    const pair = tokens();
-    const payload = JSON.parse(atob(pair.accessToken.split('.')[1] ?? ''));
-    delete payload.wallet;
-    delete payload.signature_type;
-    pair.accessToken = `test.${btoa(JSON.stringify(payload))}.test`;
+    const pair = tokens(0, 900, { signer: address });
     const bound = tokens(1);
     const paths: string[] = [];
     const changed = vi.fn();
     const walletSigner = signer();
+    const apiKey = platformApiKey('synthetic-platform-key');
+    const resolvePlatformKey = vi.spyOn(apiKey, 'authorize');
     const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
       const request = new Request(input, init);
+      expect(request.headers.has('x-api-key')).toBe(false);
+      expect(request.headers.get('x-test-environment')).toBe('retained');
       const path = new URL(request.url).pathname;
       paths.push(path);
-      if (path === '/v1/auth/refresh') return Response.json(pair);
+      if (path === '/v1/auth/session') return sessionMetadata(pair);
       if (path === '/v1/auth/bind') {
         expect(request.headers.get('authorization')).toBe(
           `Bearer ${pair.accessToken}`,
@@ -242,13 +516,26 @@ describe('gateway public authentication boundary', () => {
         expect(await request.json()).toEqual({ wallet: address });
         return Response.json({
           accessToken: bound.accessToken,
+          identity: bound.identity,
           expiresIn: 900,
         });
       }
       throw new Error(`Unexpected route: ${path}`);
     });
     const client = await createSecureClient({
-      environment,
+      apiKey,
+      environment: forkEnvironmentConfig(
+        {
+          name: 'session-headers',
+          predictions: {
+            headers: {
+              'X-API-Key': 'synthetic-default-key',
+              'X-Test-Environment': 'retained',
+            },
+          },
+        },
+        environment,
+      ),
       fetch,
       signer: walletSigner,
       wallet: address,
@@ -256,7 +543,17 @@ describe('gateway public authentication boundary', () => {
       onCredentialsChanged: changed,
     });
     try {
-      expect(paths).toEqual(['/v1/auth/refresh', '/v1/auth/bind']);
+      expect(paths).toEqual(['/v1/auth/session', '/v1/auth/bind']);
+      expect(
+        resolvePlatformKey.mock.calls.map(([request, context]) => [
+          request.path,
+          request.body,
+          context.auth,
+        ]),
+      ).toEqual([
+        ['/v1/auth/session', undefined, 'session'],
+        ['/v1/auth/bind', undefined, 'session'],
+      ]);
       expect(client.account.wallet).toBe(address);
       expect(client.credentials).toEqual({
         accessToken: bound.accessToken,
@@ -270,7 +567,7 @@ describe('gateway public authentication boundary', () => {
     }
   });
 
-  it('rejects restored credentials that another client rebound to a wallet other than the requested one', async () => {
+  it('rejects saved credentials for a different wallet without refreshing', async () => {
     const depositWallet = deriveBeaconDepositWalletAddress(
       address,
       environment.walletDerivation,
@@ -279,7 +576,7 @@ describe('gateway public authentication boundary', () => {
     const changed = vi.fn();
     const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
       const path = new URL(new Request(input, init).url).pathname;
-      if (path === '/v1/auth/refresh') return Response.json(rebound);
+      if (path === '/v1/auth/session') return sessionMetadata(rebound);
       throw new Error(`Unexpected route: ${path}`);
     });
     await expect(
@@ -288,7 +585,7 @@ describe('gateway public authentication boundary', () => {
         fetch,
         signer: signer(),
         wallet: address,
-        credentials: saved(tokens()),
+        credentials: saved(rebound),
         walletSetup: false,
         onCredentialsChanged: changed,
       }),
@@ -297,11 +594,13 @@ describe('gateway public authentication boundary', () => {
       message: expect.stringContaining(depositWallet),
     });
     expect(fetch).toHaveBeenCalledOnce();
-    // The renewal itself succeeded, so the caller can still save the pair.
-    expect(changed).toHaveBeenCalledExactlyOnceWith(saved(rebound));
+    expect(changed).not.toHaveBeenCalled();
   });
 
-  it('rejects a restored session that another client rebinds during the deployment lookup', async () => {
+  it.each([
+    'bearer',
+    'cookie',
+  ] as const)('rejects a restored %s session that another client rebinds during the deployment lookup', async (mode) => {
     const depositWallet = deriveBeaconDepositWalletAddress(
       address,
       environment.walletDerivation,
@@ -311,11 +610,13 @@ describe('gateway public authentication boundary', () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
       const path = new URL(new Request(input, init).url).pathname;
       paths.push(path);
-      if (path === '/v1/auth/refresh')
-        // The second renewal names the wallet that another client bound.
-        return Response.json(
-          paths.length === 1 ? walletPair(depositWallet, 1) : tokens(2),
-        );
+      if (path === '/v1/auth/session') return sessionMetadata(pair);
+      if (path === '/v1/auth/refresh') {
+        const rebound = tokens(2);
+        return mode === 'cookie'
+          ? sessionMetadata(rebound)
+          : Response.json(rebound);
+      }
       if (path === '/v1/wallets/deployed')
         return paths.length === 2
           ? Response.json({ code: 'expired_access_token' }, { status: 401 })
@@ -328,14 +629,16 @@ describe('gateway public authentication boundary', () => {
         fetch,
         signer: signer(),
         wallet: depositWallet,
-        credentials: saved(pair),
+        ...(mode === 'cookie'
+          ? { authMode: mode }
+          : { credentials: saved(pair) }),
       }),
     ).rejects.toMatchObject({
       name: 'UserInputError',
       message: expect.stringContaining(address),
     });
     expect(paths).toEqual([
-      '/v1/auth/refresh',
+      '/v1/auth/session',
       '/v1/wallets/deployed',
       '/v1/auth/refresh',
       '/v1/wallets/deployed',
@@ -360,7 +663,7 @@ describe('gateway public authentication boundary', () => {
       );
       const client = createPublicClient({ environment, fetch });
       await expect(
-        client.login({ signer: walletSigner, wallet: address }),
+        login(client, { signer: walletSigner, wallet: address }),
       ).rejects.toMatchObject({ name: 'UnexpectedResponseError' });
       expect(walletSigner.signTypedData).not.toHaveBeenCalled();
       expect(fetch).toHaveBeenCalledOnce();
@@ -375,6 +678,13 @@ describe('gateway public authentication boundary', () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
       const request = new Request(input, init);
       requests.push(request.clone());
+      if (request.url.endsWith('/session')) {
+        const access = request.headers.get('authorization');
+        if (access === `Bearer ${restored.accessToken}`)
+          return expiredAccessToken();
+        expect(access).toBe(`Bearer ${updated.accessToken}`);
+        return sessionMetadata(updated);
+      }
       if (request.url.endsWith('/refresh')) {
         expect(await request.json()).toEqual({
           refresh_token: restored.refreshToken,
@@ -411,66 +721,206 @@ describe('gateway public authentication boundary', () => {
     expect(publicClient.isPublicClient()).toBe(true);
     await expect(retainedTransport.get('/private')).rejects.toThrow('closed');
     expect(requests.map((r) => new URL(r.url).pathname)).toEqual([
+      '/v1/auth/session',
       '/v1/auth/refresh',
+      '/v1/auth/session',
       '/v1/auth/logout',
     ]);
   });
 
-  it('never returns an authenticated client for an irrecoverable restoration', async () => {
-    const changed = vi.fn();
-    const fetch = vi.fn<typeof globalThis.fetch>(async () =>
-      Response.json({ code: 'invalid_refresh_token' }, { status: 401 }),
-    );
+  describe.each([
+    'bearer',
+    'cookie',
+  ] as const)('%s session restoration', (mode) => {
+    it.each([
+      false,
+      true,
+    ])('rejects a different signer without reporting a refresh failure (expired=%s)', async (expired) => {
+      const paths: string[] = [];
+      const other = tokens(1, 900, {
+        signer: expectEvmAddress('0x0000000000000000000000000000000000000002'),
+      });
+      const onRefreshFailed = vi.fn();
+      const onCredentialsChanged = vi.fn();
+      const fetch: typeof globalThis.fetch = async (input, init) => {
+        const request = new Request(input, init);
+        const path = new URL(request.url).pathname;
+        paths.push(path);
+        if (path.endsWith('/session')) {
+          if (expired && paths.length === 1) return expiredAccessToken();
+          return sessionMetadata(other);
+        }
+        if (path.endsWith('/refresh'))
+          return mode === 'cookie'
+            ? sessionMetadata(other)
+            : Response.json(other);
+        throw new Error(`Unexpected route: ${path}`);
+      };
+      const options = {
+        signer: signer(),
+        environment,
+        fetch,
+        onRefreshFailed,
+        onCredentialsChanged,
+      };
+      await expect(
+        mode === 'cookie'
+          ? createSecureClient({ ...options, authMode: 'cookie' })
+          : createSecureClient({ ...options, credentials: saved(tokens()) }),
+      ).rejects.toMatchObject({ name: 'UserInputError' });
+      expect(paths).toEqual(
+        expired
+          ? ['/v1/auth/session', '/v1/auth/refresh', '/v1/auth/session']
+          : ['/v1/auth/session'],
+      );
+      expect(onRefreshFailed).not.toHaveBeenCalled();
+      expect(onCredentialsChanged).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { status: 401, code: 'invalid_refresh_token' },
+      { status: 503, code: 'identity_provider_unavailable' },
+    ])('rejects creation without notifying when refresh returns $status', async ({
+      status,
+      code,
+    }) => {
+      const onCredentialsChanged = vi.fn();
+      const onRefreshFailed = vi.fn();
+      const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+        const path = new URL(new Request(input, init).url).pathname;
+        if (path === '/v1/auth/session')
+          return mode === 'cookie'
+            ? Response.json({ code: 'invalid_access_token' }, { status: 401 })
+            : expiredAccessToken();
+        expect(path).toBe('/v1/auth/refresh');
+        return Response.json({ code }, { status });
+      });
+      const options = {
+        environment,
+        fetch,
+        signer: signer(),
+        onCredentialsChanged,
+        onRefreshFailed,
+      };
+      await expect(
+        mode === 'cookie'
+          ? createSecureClient({ ...options, authMode: 'cookie' })
+          : createSecureClient({ ...options, credentials: saved(tokens()) }),
+      ).rejects.toMatchObject({ name: 'RequestRejectedError', status, code });
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(onRefreshFailed).not.toHaveBeenCalled();
+      expect(onCredentialsChanged).not.toHaveBeenCalled();
+    });
+  });
+
+  it('stops after a recovered access token is also rejected by the session lookup', async () => {
+    const paths: string[] = [];
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const path = new URL(new Request(input, init).url).pathname;
+      paths.push(path);
+      return path.endsWith('/refresh')
+        ? Response.json(tokens(1))
+        : expiredAccessToken();
+    };
     await expect(
       createSecureClient({
         environment,
         fetch,
         signer: signer(),
-        wallet: address,
-        credentials: saved(tokens(0, -1)),
-        onCredentialsChanged: changed,
+        credentials: saved(tokens()),
       }),
-    ).rejects.toBeInstanceOf(RequestRejectedError);
-    expect(fetch).toHaveBeenCalledTimes(1);
-    expect(changed).not.toHaveBeenCalled();
+    ).rejects.toMatchObject({ code: 'expired_access_token' });
+    expect(paths).toEqual([
+      '/v1/auth/session',
+      '/v1/auth/refresh',
+      '/v1/auth/session',
+    ]);
   });
 });
 
-describe('expired-token HTTP recovery', () => {
-  it('uses a newer pair for a stale in-flight 401 without refreshing twice', async () => {
-    const first = Promise.withResolvers<Response>();
-    const started = Promise.withResolvers<void>();
-    const refresh = vi.fn(async () => tokens(1));
-    const session = new AuthSession({ credentials: tokens(), refresh });
-    const fetch = vi.fn<typeof globalThis.fetch>(async () => {
-      if (fetch.mock.calls.length === 1) {
-        started.resolve();
-        return first.promise;
+it.each([
+  'expired response',
+  'near expiry',
+] as const)('renews a cookie session on %s before completing a data request', async (trigger) => {
+  const paths: string[] = [];
+  const onCredentialsChanged = vi.fn();
+  const metadata = { identity: { signer: address }, expiresIn: 900 };
+  const client = await createSecureClient({
+    environment,
+    signer: signer(),
+    walletSetup: false,
+    authMode: 'cookie',
+    onCredentialsChanged,
+    fetch: async (input, init) => {
+      const request = new Request(input, init);
+      const path = new URL(request.url).pathname;
+      paths.push(path);
+      expect(request.credentials).toBe('include');
+      expect(request.headers.has('authorization')).toBe(false);
+      if (path.endsWith('/session'))
+        return Response.json({
+          ...metadata,
+          expiresIn: trigger === 'near expiry' ? 20 : 900,
+        });
+      if (path.endsWith('/refresh')) {
+        expect(await request.text()).toBe('');
+        return Response.json(metadata);
       }
-      return Response.json({ ok: true });
-    });
-    let sentToken = session.credentials.accessToken;
-    const pending = new AuthenticatedServiceClient({
-      root,
-      fetch,
-      resolveHeaders: async (request) => {
-        sentToken = (await session.ready(request.signal)).accessToken;
-        return { Authorization: `Bearer ${sentToken}` };
-      },
-      refreshToken: async (signal) => {
-        await session.recover(sentToken, signal);
-        return true;
-      },
-    }).post('/protected', { json: { one: 1 } });
-    await started.promise;
-    await session.refresh();
-    first.resolve(
-      Response.json({ code: 'expired_access_token' }, { status: 401 }),
-    );
-    await expect(pending).resolves.toEqual({ ok: true });
-    expect(refresh).toHaveBeenCalledTimes(1);
-    session.close();
+      if (trigger === 'expired response' && paths.length === 2)
+        return Response.json({ code: 'expired_access_token' }, { status: 401 });
+      return Response.json('accepted');
+    },
   });
+  try {
+    await expect(client.predictions.get('/private')).resolves.toBe('accepted');
+    expect(paths).toEqual([
+      '/v1/auth/session',
+      ...(trigger === 'expired response' ? ['/private'] : []),
+      '/v1/auth/refresh',
+      '/private',
+    ]);
+    expect(client.credentials).toBeNull();
+    expect(onCredentialsChanged).not.toHaveBeenCalled();
+  } finally {
+    client.closeAuthenticationSession();
+  }
+});
+
+it('waits for an in-flight cookie rotation before sending logout', async () => {
+  const metadata = { identity: { signer: address }, expiresIn: 900 };
+  const started = Promise.withResolvers<void>();
+  const rotated = Promise.withResolvers<void>();
+  const paths: string[] = [];
+  const client = await createSecureClient({
+    environment,
+    signer: signer(),
+    walletSetup: false,
+    authMode: 'cookie',
+    fetch: async (input, init) => {
+      const request = new Request(input, init);
+      const path = new URL(request.url).pathname;
+      paths.push(path);
+      if (path.endsWith('/refresh')) {
+        started.resolve();
+        await rotated.promise;
+        expect(request.signal.aborted).toBe(false);
+      }
+      if (path.endsWith('/logout')) return new Response(null, { status: 204 });
+      return Response.json(metadata);
+    },
+  });
+  const refreshing = client.refreshCredentials();
+  await started.promise;
+  const closing = client.endAuthentication();
+  const closed = expect(refreshing).rejects.toThrow('closed');
+  expect(paths).toEqual(['/v1/auth/session', '/v1/auth/refresh']);
+  rotated.resolve();
+  await Promise.all([closing, closed]);
+  expect(paths).toEqual([
+    '/v1/auth/session',
+    '/v1/auth/refresh',
+    '/v1/auth/logout',
+  ]);
 });
 
 describe('logout revocation', () => {
@@ -595,7 +1045,7 @@ describe('logout revocation', () => {
     });
     expect(() => secure.credentials).toThrow('ended authentication');
     await expect(transport.get('/private')).rejects.toThrow('closed');
-    expect(() => session.assertActive()).toThrow('closed');
+    await expect(async () => session.refresh()).rejects.toThrow('closed');
     expect(closing).toHaveBeenCalledTimes(1);
     expect(refreshRequests).toBe(1);
     expect(logoutRequests).toBe(failure === 'refresh' ? 0 : 1);
@@ -675,9 +1125,10 @@ it.each([
   const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
     const request = new Request(input, init);
     const path = new URL(request.url).pathname;
+    if (path === '/v1/auth/session') return sessionMetadata(pair);
     if (path === '/v1/auth/refresh') {
       refreshRequests++;
-      return Response.json(refreshRequests === 1 ? pair : rotated);
+      return Response.json(rotated);
     }
     if (path === '/v1/auth/logout') return new Response(null, { status: 204 });
     if (path === '/private') {
@@ -707,7 +1158,7 @@ it.each([
       accessToken: attempts === 2 ? rotated.accessToken : pair.accessToken,
       refreshToken: attempts === 2 ? rotated.refreshToken : pair.refreshToken,
     });
-    expect(refreshRequests).toBe(attempts);
+    expect(refreshRequests).toBe(attempts - 1);
     expect(privateRequests).toBe(attempts);
   } finally {
     client.closeAuthenticationSession();
@@ -726,14 +1177,18 @@ it.each([
     signer: signer(),
     wallet: address,
     credentials: saved(pair),
-    apiKey: {
-      isBuilderKey: true,
-      authorize: async () =>
-        new Headers({ [header]: 'synthetic-application-key' }),
-    },
+    apiKey: builderApiKey({
+      key: 'synthetic-application-key',
+      secret: 'c3ludGhldGlj',
+      passphrase: 'synthetic-passphrase',
+    }),
     fetch: async (input, init) => {
       const request = new Request(input, init);
-      if (request.url.endsWith('/refresh')) return Response.json(pair);
+      if (request.url.endsWith('/session')) {
+        expect(request.headers.has(header)).toBe(false);
+        return sessionMetadata(pair);
+      }
+      expect(request.headers.get('POLY_BUILDER_SIGNATURE')).toBeTruthy();
       expect(request.headers.get('authorization')).toBe(
         `Bearer ${pair.accessToken}`,
       );
@@ -749,7 +1204,46 @@ it.each([
   }
 });
 
-it('sends predictions PUT requests with the session, application key and body, and replays them after renewal', async () => {
+it.each([
+  ['endpoint defaults', undefined, 'default-key'],
+  ['platform adapter', platformApiKey('adapter-key'), 'adapter-key'],
+] as const)('sends the key from %s on raw public requests regardless of path', async (_source, apiKey, expectedKey) => {
+  const requests: Request[] = [];
+  const client = createPublicClient({
+    apiKey,
+    environment: forkEnvironmentConfig(
+      {
+        name: 'key-headers',
+        predictions: {
+          headers: {
+            'x-Api-Key': 'default-key',
+            'X-Test-Environment': 'retained',
+          },
+        },
+      },
+      environment,
+    ),
+    fetch: async (input, init) => {
+      requests.push(new Request(input, init));
+      return Response.json({});
+    },
+  });
+  await client.predictions.get('/v1/events');
+  await client.predictions.post('/v1/auth/refresh');
+  await client.predictions.post('/v1/auth/logout');
+  expect(requests.map(({ headers }) => headers.get('x-api-key'))).toEqual([
+    expectedKey,
+    expectedKey,
+    expectedKey,
+  ]);
+  expect(
+    requests.every(
+      ({ headers }) => headers.get('x-test-environment') === 'retained',
+    ),
+  ).toBe(true);
+});
+
+it('sends predictions PUT requests with the session and body, and replays them after renewal', async () => {
   const platformKey = 'pm_sk_synthetic-server-only';
   const pair = tokens();
   const rotated = tokens(1);
@@ -759,9 +1253,10 @@ it('sends predictions PUT requests with the session, application key and body, a
   const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
     const request = new Request(input, init);
     const path = new URL(request.url).pathname;
+    if (path === '/v1/auth/session') return sessionMetadata(pair);
     if (path === '/v1/auth/refresh') {
       refreshRequests++;
-      return Response.json(refreshRequests === 1 ? pair : rotated);
+      return Response.json(rotated);
     }
     if (path === '/v1/auth/logout') return new Response(null, { status: 204 });
     if (path === '/v1/me/preferences') {
@@ -787,7 +1282,7 @@ it('sends predictions PUT requests with the session, application key and body, a
     ).resolves.toEqual({ saved: true });
 
     // The rejected PUT is replayed once, unchanged, with the renewed token.
-    expect(refreshRequests).toBe(2);
+    expect(refreshRequests).toBe(1);
     expect(puts.map((request) => request.headers.get('authorization'))).toEqual(
       [`Bearer ${pair.accessToken}`, `Bearer ${rotated.accessToken}`],
     );
@@ -916,9 +1411,9 @@ describe('failed secure-client creation owns newly issued sessions', () => {
     'migrated',
   ])('revokes a %s session rejected before client construction and preserves the identity error if logout fails', async (mode) => {
     const pair = tokens();
-    const payload = JSON.parse(atob(pair.accessToken.split('.')[1] ?? ''));
-    payload.sub = '0x0000000000000000000000000000000000000002';
-    pair.accessToken = `test.${btoa(JSON.stringify(payload))}.test`;
+    pair.identity.signer = expectEvmAddress(
+      '0x0000000000000000000000000000000000000002',
+    );
     const paths: string[] = [];
     const changed = vi.fn();
     const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
@@ -992,7 +1487,7 @@ describe('failed secure-client creation owns newly issued sessions', () => {
     'restored',
   ])('cleans up a %s session when initial readiness fails', async (mode) => {
     const paths: string[] = [];
-    const closed = vi.spyOn(AuthSession.prototype, 'close');
+    vi.useFakeTimers();
     const changed = vi.fn();
     const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
       const request = new Request(input, init);
@@ -1004,6 +1499,7 @@ describe('failed secure-client creation owns newly issued sessions', () => {
           typedData,
           expiresAt: new Date(Date.now() + 90_000).toISOString(),
         });
+      if (path.endsWith('/session')) return expiredAccessToken();
       if (path.endsWith('/refresh'))
         return Response.json(
           { code: 'refresh_rejected', message: 'Refresh rejected' },
@@ -1029,7 +1525,7 @@ describe('failed secure-client creation owns newly issued sessions', () => {
     expect(paths.filter((path) => path.endsWith('/logout'))).toHaveLength(
       mode === 'restored' ? 0 : 1,
     );
-    expect(closed).toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
     expect(changed).not.toHaveBeenCalled();
   });
 
@@ -1046,7 +1542,7 @@ describe('failed secure-client creation owns newly issued sessions', () => {
     const rotated = walletPair(wallet, 1);
     const paths: string[] = [];
     const changed = vi.fn();
-    const closed = vi.spyOn(AuthSession.prototype, 'close');
+    vi.useFakeTimers();
     const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
       const request = new Request(input, init);
       const path = new URL(request.url).pathname;
@@ -1057,6 +1553,11 @@ describe('failed secure-client creation owns newly issued sessions', () => {
           typedData,
           expiresAt: new Date(Date.now() + 90_000).toISOString(),
         });
+      if (path.endsWith('/session'))
+        return request.headers.get('authorization') ===
+          `Bearer ${initial.accessToken}`
+          ? expiredAccessToken()
+          : sessionMetadata(rotated);
       if (path.endsWith('/refresh')) return Response.json(rotated);
       if (path.endsWith('/deployed'))
         return Response.json(
@@ -1088,7 +1589,7 @@ describe('failed secure-client creation owns newly issued sessions', () => {
     expect(paths.filter((path) => path.endsWith('/logout'))).toHaveLength(
       mode === 'restored' ? 0 : 1,
     );
-    expect(closed).toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
     if (mode === 'restored')
       expect(changed).toHaveBeenCalledExactlyOnceWith(saved(rotated));
     else expect(changed).not.toHaveBeenCalled();
@@ -1202,10 +1703,6 @@ describe('failed secure-client creation owns newly issued sessions', () => {
         signer: signer(),
         wallet,
         credentials: l2Credentials,
-        apiKey: {
-          isBuilderKey: false,
-          authorize: async () => ({}),
-        },
       }),
     ).rejects.toMatchObject({ status: 401, code: 'deployment_rejected' });
     expect(paths).toContain('/v1/wallets/transactions');
@@ -1224,6 +1721,7 @@ describe('failed secure-client creation owns newly issued sessions', () => {
     ).mockRejectedValue(new Error('cleanup failed'));
     const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
       const request = new Request(input, init);
+      if (request.url.endsWith('/session')) return expiredAccessToken();
       if (request.url.endsWith('/refresh'))
         return Response.json(
           { code: 'refresh_rejected', message: 'Refresh rejected' },
@@ -1277,12 +1775,12 @@ describe('failed secure-client creation owns newly issued sessions', () => {
 });
 
 function walletPair(wallet: string, sequence: number, seconds = 900) {
-  const pair = tokens(sequence, seconds);
-  const claims = JSON.parse(atob(pair.accessToken.split('.')[1] ?? ''));
-  claims.wallet = wallet;
-  claims.signature_type = 3;
-  pair.accessToken = `test.${btoa(JSON.stringify(claims))}.test`;
-  return pair;
+  return tokens(sequence, seconds, {
+    signer: address,
+    wallet: expectEvmAddress(wallet),
+    signatureType: 3,
+    clobApiKey: l2Credentials.key,
+  });
 }
 
 it('observes failed local cleanup immediately while remote logout is pending', async () => {

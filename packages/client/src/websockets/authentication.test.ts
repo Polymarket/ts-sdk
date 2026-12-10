@@ -1,13 +1,18 @@
 import type { BearerCredentials, TokenResponse } from '@polymarket/bindings';
+import { expectEvmAddress } from '@polymarket/types';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RequestRejectedError } from '../errors';
-import { AuthSession } from '../session';
+import { createBearerSession } from '../session';
 import { SocketAuthentication } from './authentication';
+import { unusedRequests } from './testing';
 
-function pair(sequence = 0, seconds = 900): BearerCredentials {
+const identity = {
+  signer: expectEvmAddress('0x0000000000000000000000000000000000000001'),
+};
+function pair(sequence = 0): BearerCredentials {
   return {
-    accessToken: `test.${btoa(JSON.stringify({ sub: '0x0000000000000000000000000000000000000001', client_id: 'synthetic-client', exp: Math.floor(Date.now() / 1000) + seconds, jti: sequence }))}.test`,
-    refreshToken: `synthetic-refresh-${sequence}`,
+    accessToken: `access-${sequence}`,
+    refreshToken: `refresh-${sequence}`,
   };
 }
 afterEach(() => vi.useRealTimers());
@@ -15,12 +20,15 @@ afterEach(() => vi.useRealTimers());
 describe('acknowledged socket lifecycle', () => {
   it('does not extend the accepted deadline before acknowledgement or after rejection', async () => {
     vi.useFakeTimers();
-    const original = pair(0, 60);
+    const original = pair();
     const replacement = pair(1);
-    const session = new AuthSession({
-      credentials: original,
-      refresh: async () => ({ ...replacement, expiresIn: 900 }),
-    });
+    const session = createBearerSession(
+      {
+        ...unusedRequests,
+        refresh: async () => ({ ...replacement, identity, expiresIn: 900 }),
+      },
+      { ...original, identity, expiresIn: 60 },
+    );
     const pending = Promise.withResolvers<void>();
     const authenticate = vi.fn(() => pending.promise);
     const fail = vi.fn();
@@ -49,12 +57,19 @@ describe('acknowledged socket lifecycle', () => {
 
   it('sends a newer pair queued while a rejected renewal was pending', async () => {
     vi.useFakeTimers();
-    const original = pair(0, 60);
+    const original = pair();
     let sequence = 0;
-    const session = new AuthSession({
-      credentials: original,
-      refresh: async () => ({ ...pair(++sequence), expiresIn: 900 }),
-    });
+    const session = createBearerSession(
+      {
+        ...unusedRequests,
+        refresh: async () => ({
+          ...pair(++sequence),
+          identity,
+          expiresIn: 900,
+        }),
+      },
+      { ...original, identity, expiresIn: 60 },
+    );
     const first = Promise.withResolvers<void>();
     const authenticate = vi.fn(async () => {
       if (authenticate.mock.calls.length === 1) await first.promise;
@@ -80,12 +95,19 @@ describe('acknowledged socket lifecycle', () => {
 
   it('adopts acknowledged renewal without changing subscriptions and renews again when a newer pair arrives during ack', async () => {
     vi.useFakeTimers();
-    const original = pair(0, 60);
+    const original = pair();
     let sequence = 0;
-    const session = new AuthSession({
-      credentials: original,
-      refresh: async () => ({ ...pair(++sequence), expiresIn: 900 }),
-    });
+    const session = createBearerSession(
+      {
+        ...unusedRequests,
+        refresh: async () => ({
+          ...pair(++sequence),
+          identity,
+          expiresIn: 900,
+        }),
+      },
+      { ...original, identity, expiresIn: 60 },
+    );
     const first = Promise.withResolvers<void>();
     const authenticate = vi.fn(async () => {
       if (authenticate.mock.calls.length === 1) await first.promise;
@@ -114,11 +136,14 @@ describe('acknowledged socket lifecycle', () => {
     true,
   ])('bounds unavailable retries and cancels backoff (stop early: %s)', async (stopEarly) => {
     vi.useFakeTimers();
-    const original = pair(0, 60);
-    const session = new AuthSession({
-      credentials: original,
-      refresh: async () => ({ ...pair(1), expiresIn: 900 }),
-    });
+    const original = pair();
+    const session = createBearerSession(
+      {
+        ...unusedRequests,
+        refresh: async () => ({ ...pair(1), identity, expiresIn: 900 }),
+      },
+      { ...original, identity, expiresIn: 60 },
+    );
     const authenticate = vi.fn(async () => {
       throw new RequestRejectedError('unavailable', {
         status: 503,
@@ -144,10 +169,13 @@ describe('acknowledged socket lifecycle', () => {
   });
 
   it('reconnect preparation joins the same proactive refresh as HTTP', async () => {
-    const original = pair(0, 1);
+    const original = pair();
     const deferred = Promise.withResolvers<TokenResponse>();
     const refresh = vi.fn(() => deferred.promise);
-    const session = new AuthSession({ credentials: original, refresh });
+    const session = createBearerSession(
+      { ...unusedRequests, refresh },
+      { ...original, identity, expiresIn: 1 },
+    );
     const socket = new SocketAuthentication({
       session,
       authenticate: async () => undefined,
@@ -155,11 +183,13 @@ describe('acknowledged socket lifecycle', () => {
       expired: vi.fn(),
     });
     const connecting = socket.prepare();
-    const http = session.ready();
+    const http = session.prepare();
     const updated = pair(1);
-    deferred.resolve({ ...updated, expiresIn: 900 });
+    deferred.resolve({ ...updated, identity, expiresIn: 900 });
     await expect(connecting).resolves.toEqual(updated);
-    await expect(http).resolves.toEqual(updated);
+    await expect(http).resolves.toEqual({
+      headers: { Authorization: `Bearer ${updated.accessToken}` },
+    });
     expect(refresh).toHaveBeenCalledTimes(1);
     socket.stop();
     session.close();

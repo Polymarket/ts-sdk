@@ -105,14 +105,13 @@ remote signing; it does not configure a wallet provider's own network requests.
 
 ## Experimental service requests
 
-`PublicClient.predictions` and `SecureClient.predictions` send requests to the
-endpoint used by the polymarket.com UI. This getter is experimental and is not
-intended for external consumers, who should use the high-level SDK actions.
-Breaking changes may occur in any release, including patch releases.
+Use the typed SDK methods for application integrations. The experimental
+`predictions` getter provides direct HTTP access and can change in any release,
+including patches.
 
 Production requests go to `https://api.defi.polymarket.com`. Environment forks
 can override `predictions.rest` and `predictions.headers`. On a secure client,
-`predictions` attaches the session's access token and renews it. On a public
+`predictions` handles authentication and renewal. On a public
 client, callers supply any headers the endpoint requires.
 
 Prediction POST, PUT, PATCH, and DELETE requests are sent once, including when a
@@ -131,9 +130,7 @@ Prediction requests include `POLYMARKET_CLIENT` with the installed SDK package
 version and locally detected runtime/version. This value is sampled when the
 client is constructed and overrides configured or per-request values of that
 header. Detection is best-effort, with no network or high-entropy browser probes.
-Direct service requests do not receive generated metadata. Gateway parsing and
-CORS support landed in [gateway #777](https://github.com/Polymarket/defi-api-gateway/pull/777);
-verify that support is deployed before releasing browser clients with this header.
+Direct service requests do not receive generated metadata.
 
 ```ts
 const result = await client.predictions.get("/v1/markets", {

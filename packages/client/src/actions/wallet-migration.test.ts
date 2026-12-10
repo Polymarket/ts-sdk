@@ -29,21 +29,6 @@ const depositWallet = deriveBeaconDepositWalletAddress(
   environment.walletDerivation,
 );
 
-function accessToken(
-  sequence: number,
-  wallet: EvmAddress | undefined,
-  signatureType: number,
-): string {
-  const claims = {
-    sub: signerAddress,
-    client_id: 'synthetic-client',
-    ...(wallet === undefined ? {} : { wallet, signature_type: signatureType }),
-    exp: Math.floor(Date.now() / 1000) + 900,
-    jti: sequence,
-  };
-  return `test.${btoa(JSON.stringify(claims))}.test`;
-}
-
 function signer(): Signer {
   return {
     getAddress: vi.fn(async () => signerAddress),
@@ -61,7 +46,7 @@ async function migrationClient(
   routes: Record<string, Route>,
 ): Promise<{ client: SecureClient; paths: string[] }> {
   const credentials = {
-    accessToken: accessToken(0, wallet, wallet === proxyWallet ? 1 : 3),
+    accessToken: 'access-0',
     refreshToken: 'synthetic-refresh',
   };
   const paths: string[] = [];
@@ -69,12 +54,17 @@ async function migrationClient(
     const request = new Request(input, init);
     const path = new URL(request.url).pathname;
     paths.push(path);
-    if (path === '/v1/auth/refresh')
+    if (path === '/v1/auth/session')
       return Response.json({
-        ...credentials,
-        tokenType: 'Bearer',
+        identity:
+          wallet === undefined
+            ? { signer: signerAddress }
+            : {
+                signer: signerAddress,
+                wallet,
+                signatureType: wallet === proxyWallet ? 1 : 3,
+              },
         expiresIn: 900,
-        refreshExpiresIn: 3600,
       });
     const route = routes[path];
     if (route === undefined) throw new Error(`Unexpected route: ${path}`);
@@ -102,11 +92,16 @@ afterEach(() => {
 
 describe('wallet migration methods', () => {
   it('binds the Deposit Wallet after the migration completes', async () => {
-    const bound = accessToken(1, depositWallet, 3);
+    const bound = 'access-1';
     async function bind(request: Request): Promise<Response> {
       expect(await request.json()).toEqual({ wallet: depositWallet });
       return Response.json({
         accessToken: bound,
+        identity: {
+          signer: signerAddress,
+          wallet: depositWallet,
+          signatureType: 3,
+        },
         tokenType: 'Bearer',
         expiresIn: 900,
       });

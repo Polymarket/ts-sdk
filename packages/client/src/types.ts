@@ -71,11 +71,21 @@ export type ApiKeyAuthorizationOptions = {
   signal?: AbortSignal;
 };
 
+/** @internal */
+export type ApiKeyRequestAuth = 'public' | 'session';
+
+/** @internal */
+export type ApiKeyRequestContext = ApiKeyAuthorizationOptions & {
+  /** Session requests use existing bearer or cookie credentials. */
+  auth: ApiKeyRequestAuth;
+};
+
 export interface ApiKeyAuthorization {
-  /** Application-key headers for gateway requests only. @internal */
-  authorizeGateway?(
-    options?: ApiKeyAuthorizationOptions,
-  ): Promise<Record<string, string>>;
+  /** Contributes headers for this Gateway request. Session credentials are never passed to the adapter. @internal */
+  authorize?(
+    request: ApiKeyAuthorizationRequest,
+    context: ApiKeyRequestContext,
+  ): HeadersInit | Promise<HeadersInit>;
 
   /** Optional challenge-only proxy; signatures and session tokens never enter this hook. @internal */
   createChallenge?(
@@ -83,14 +93,8 @@ export interface ApiKeyAuthorization {
     options?: ApiKeyAuthorizationOptions,
   ): Promise<OwnershipChallenge>;
 
-  /** @internal */
-  get isBuilderKey(): boolean;
-
-  /** @internal */
-  authorize(
-    request: ApiKeyAuthorizationRequest,
-    options?: ApiKeyAuthorizationOptions,
-  ): Promise<HeadersInit>;
+  /** Selects the builder RFQ endpoint. @internal */
+  readonly isBuilderKey?: boolean;
 }
 
 export type TransactionOutcome = {
