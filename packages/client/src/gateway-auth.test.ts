@@ -766,6 +766,41 @@ describe('gateway public authentication boundary', () => {
       expect(onRefreshFailed).not.toHaveBeenCalled();
       expect(onCredentialsChanged).not.toHaveBeenCalled();
     });
+
+    it.each([
+      { status: 401, code: 'invalid_refresh_token' },
+      { status: 503, code: 'identity_provider_unavailable' },
+    ])('rejects creation without notifying when refresh returns $status', async ({
+      status,
+      code,
+    }) => {
+      const onCredentialsChanged = vi.fn();
+      const onRefreshFailed = vi.fn();
+      const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+        const path = new URL(new Request(input, init).url).pathname;
+        if (path === '/v1/auth/session')
+          return mode === 'cookie'
+            ? Response.json({ code: 'invalid_access_token' }, { status: 401 })
+            : expiredAccessToken();
+        expect(path).toBe('/v1/auth/refresh');
+        return Response.json({ code }, { status });
+      });
+      const options = {
+        environment,
+        fetch,
+        signer: signer(),
+        onCredentialsChanged,
+        onRefreshFailed,
+      };
+      await expect(
+        mode === 'cookie'
+          ? createSecureClient({ ...options, authMode: 'cookie' })
+          : createSecureClient({ ...options, credentials: saved(tokens()) }),
+      ).rejects.toMatchObject({ name: 'RequestRejectedError', status, code });
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(onRefreshFailed).not.toHaveBeenCalled();
+      expect(onCredentialsChanged).not.toHaveBeenCalled();
+    });
   });
 
   it('stops after a recovered access token is also rejected by the session lookup', async () => {
@@ -790,34 +825,6 @@ describe('gateway public authentication boundary', () => {
       '/v1/auth/refresh',
       '/v1/auth/session',
     ]);
-  });
-
-  it('never returns an authenticated client for an irrecoverable restoration', async () => {
-    const changed = vi.fn();
-    const onRefreshFailed = vi.fn();
-    const fetch = vi.fn<typeof globalThis.fetch>(async (input) =>
-      new URL(
-        input instanceof Request ? input.url : String(input),
-      ).pathname.endsWith('/session')
-        ? expiredAccessToken()
-        : Response.json({ code: 'invalid_refresh_token' }, { status: 401 }),
-    );
-    await expect(
-      createSecureClient({
-        environment,
-        fetch,
-        signer: signer(),
-        wallet: address,
-        credentials: saved(tokens(0, -1)),
-        onCredentialsChanged: changed,
-        onRefreshFailed,
-      }),
-    ).rejects.toBeInstanceOf(RequestRejectedError);
-    expect(fetch).toHaveBeenCalledTimes(2);
-    expect(changed).not.toHaveBeenCalled();
-    expect(onRefreshFailed).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ code: 'invalid_refresh_token' }),
-    );
   });
 });
 

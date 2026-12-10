@@ -26,13 +26,11 @@ export type RefreshFailed = (
   error: RefreshCredentialsError,
 ) => void | Promise<void>;
 
-/** Listener failures must not delay renewal or replace the error returned to callers. @internal */
-export function notifyRefreshFailed(
+function notifyRefreshFailed(
   listener: RefreshFailed | undefined,
-  cause: unknown,
+  error: RefreshCredentialsError,
 ): void {
   if (listener === undefined) return;
-  const error = asRefreshError(cause);
   try {
     void Promise.resolve(listener(error)).catch(() => undefined);
   } catch {

@@ -1242,7 +1242,7 @@ export async function createSecureClient(
       throw new UserInputError('A cookie session uses browser credentials.');
     const environment = clientConfig.sessionEnvironment;
     const auth = createAuthService(clientConfig, 'session');
-    const metadata = await restoreCookieSession(auth, signerAddress, params);
+    const metadata = await restoreCookieSession(auth, signerAddress);
     if (
       metadata.identity.wallet !== undefined &&
       params.wallet !== undefined &&
@@ -1310,7 +1310,7 @@ export async function createSecureClient(
       auth,
       signerAddress,
       params.credentials,
-      params,
+      params.onCredentialsChanged,
     );
     wallet =
       issued.identity.wallet ??

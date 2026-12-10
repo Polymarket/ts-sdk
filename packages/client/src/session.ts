@@ -24,7 +24,6 @@ import {
 import { DEFAULT_REQUEST_TIMEOUT_MS, withAbort } from './request-options';
 import type { ServiceClient } from './ServiceClient';
 import {
-  notifyRefreshFailed,
   RENEWAL_LEAD_MS,
   type RefreshFailed,
   SessionRenewal,
@@ -121,14 +120,14 @@ export async function restoreBearerSession(
   api: ServiceClient,
   signer: EvmAddress,
   credentials: BearerCredentials,
-  callbacks: SessionCallbacks,
+  onCredentialsChanged?: CredentialsChanged,
 ): Promise<TokenResponse> {
   const state = await restoreSession(
     api,
     signer,
     credentials,
     new BearerDelivery(bearerSessionRequests(api)),
-    callbacks,
+    onCredentialsChanged,
   );
   return {
     ...state.credentials,
@@ -141,9 +140,8 @@ export async function restoreBearerSession(
 export function restoreCookieSession(
   api: ServiceClient,
   signer: EvmAddress,
-  callbacks: SessionCallbacks,
 ): Promise<SessionMetadata> {
-  return restoreSession(api, signer, null, new CookieDelivery(api), callbacks);
+  return restoreSession(api, signer, null, new CookieDelivery(api));
 }
 
 async function restoreSession<C extends SessionCredentials>(
@@ -151,7 +149,7 @@ async function restoreSession<C extends SessionCredentials>(
   signer: EvmAddress,
   credentials: C,
   delivery: SessionDelivery<C>,
-  callbacks: SessionCallbacks,
+  onCredentialsChanged?: CredentialsChanged,
 ): Promise<SessionState<C>> {
   const lookup = (current: C, retries?: number) =>
     api.get('/v1/auth/session', {
@@ -166,12 +164,7 @@ async function restoreSession<C extends SessionCredentials>(
     metadata = await lookup(credentials);
   } catch (error) {
     if (!canRefreshLookup(error, credentials)) throw error;
-    try {
-      renewed = await delivery.refresh(credentials);
-    } catch (error) {
-      notifyRefreshFailed(callbacks.onRefreshFailed, error);
-      throw error;
-    }
+    renewed = await delivery.refresh(credentials);
     metadata = await lookup(renewed.credentials, 0);
   }
 
@@ -181,10 +174,7 @@ async function restoreSession<C extends SessionCredentials>(
     );
 
   if (renewed?.credentials)
-    notifyCredentialsChanged(
-      callbacks.onCredentialsChanged,
-      renewed.credentials,
-    );
+    notifyCredentialsChanged(onCredentialsChanged, renewed.credentials);
   return { ...metadata, credentials: renewed?.credentials ?? credentials };
 }
 
