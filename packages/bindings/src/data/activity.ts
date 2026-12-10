@@ -1,12 +1,6 @@
 import type { EvmAddress } from '@polymarket/types';
 import { z } from 'zod';
-import {
-  DirectionalConditionIdSchema,
-  type DirectionalEventId,
-  DirectionalEventIdSchema,
-  decodeDirectionalConditionId,
-  ThresholdSide,
-} from '../protocol';
+import { type DirectionalEventId, DirectionalEventIdSchema } from '../protocol';
 import {
   ClobAssetIdSchema,
   type ComboActivityId,
@@ -325,12 +319,8 @@ export type TipActivity = ActivityBase & {
  * not one market.
  */
 export type DirectionalSplitActivity = ActivityBase & {
-  /** Protocol event identity, when supplied and recognized. */
+  /** Protocol event ID of the range event, when supplied. */
   eventId?: DirectionalEventId;
-  /** Number of threshold pairs, in shares. */
-  pairs: DecimalString;
-  /** Event slug supplied with this activity. */
-  slug?: string;
   /** A range-event directional split. */
   type: 'DIRECTIONAL_SPLIT';
   /** The collateral amount in USD. */
@@ -349,12 +339,8 @@ export type DirectionalSplitActivity = ActivityBase & {
  * event, not one market.
  */
 export type DirectionalMergeActivity = ActivityBase & {
-  /** Protocol event identity, when supplied and recognized. */
+  /** Protocol event ID of the range event, when supplied. */
   eventId?: DirectionalEventId;
-  /** Number of threshold pairs, in shares. */
-  pairs: DecimalString;
-  /** Event slug supplied with this activity. */
-  slug?: string;
   /** A range-event directional merge. */
   type: 'DIRECTIONAL_MERGE';
   /** The collateral amount in USD. */
@@ -372,12 +358,6 @@ export type DirectionalMergeActivity = ActivityBase & {
  * the row reports shares instead of a USD amount.
  */
 export type ThresholdComposeActivity = ActivityBase & {
-  /** Protocol event identity, when the line condition is recognized. */
-  eventId?: DirectionalEventId;
-  /** Ordinal line boundary, when the condition is recognized. */
-  line?: number;
-  /** Threshold side, when the condition and outcome index are recognized. */
-  side?: ThresholdSide;
   /** A range-event threshold compose. */
   type: 'THRESHOLD_COMPOSE';
   /** Condition id of the line's market. */
@@ -403,12 +383,6 @@ export type ThresholdComposeActivity = ActivityBase & {
  * moves, so the row reports shares instead of a USD amount.
  */
 export type ThresholdDecomposeActivity = ActivityBase & {
-  /** Protocol event identity, when the line condition is recognized. */
-  eventId?: DirectionalEventId;
-  /** Ordinal line boundary, when the condition is recognized. */
-  line?: number;
-  /** Threshold side, when the condition and outcome index are recognized. */
-  side?: ThresholdSide;
   /** A range-event threshold decompose. */
   type: 'THRESHOLD_DECOMPOSE';
   /** Condition id of the line's market. */
@@ -428,13 +402,6 @@ export type ThresholdDecomposeActivity = ActivityBase & {
   /** Index of the line side in the market's outcome list, when known. */
   outcomeIndex?: number;
 };
-
-export type DirectionalActivity =
-  | DirectionalSplitActivity
-  | DirectionalMergeActivity;
-export type ThresholdActivity =
-  | ThresholdComposeActivity
-  | ThresholdDecomposeActivity;
 
 /**
  * Wallet account history. New activity types can appear before this SDK
@@ -635,14 +602,27 @@ export const TradeSchema = z
     transactionHash: trade.transaction_hash,
   })) satisfies z.ZodType<Trade>;
 
-const RawActivitySchema = z
+// Event-level rows, such as directional splits and merges, carry the 29-byte
+// protocol event ID in `condition_id`. Move it to its own field so every
+// condition ID keeps its condition width.
+function moveEventIdFromConditionId(row: unknown): unknown {
+  if (typeof row !== 'object' || row === null) return row;
+  const { condition_id: conditionId, ...rest } = row as Record<string, unknown>;
+  return typeof conditionId === 'string' && conditionId.length === 60
+    ? { ...rest, event_id: conditionId }
+    : row;
+}
+
+const RawActivityObjectSchema = z
   .object({
     proxy_wallet: EvmAddressSchema,
     timestamp: EpochSecondsToMillisecondsSchema,
     condition_id: z.preprocess(
       (value) => (value === '' ? undefined : value),
-      z.union([ConditionIdSchema, DirectionalEventIdSchema]).optional(),
+      ConditionIdSchema.optional(),
     ),
+    // An unrecognized event ID drops `eventId` instead of failing the page.
+    event_id: DirectionalEventIdSchema.optional().catch(undefined),
     // New activity types ship independently of SDK releases. Rows with types
     // missing from ActivityType parse with an opaque type instead of failing
     // the page.
@@ -693,6 +673,11 @@ const RawActivitySchema = z
       }
     }
   });
+
+const RawActivitySchema = z.preprocess(
+  moveEventIdFromConditionId,
+  RawActivityObjectSchema,
+);
 
 export const ActivitySchema: z.ZodType<Activity> =
   RawActivitySchema.transform(normalizeActivity);
@@ -778,9 +763,7 @@ function normalizeActivity(activity: RawActivity): Activity {
         ...base,
         type: activity.type,
         isCombo: false,
-        conditionId: ConditionIdSchema.parse(
-          expectPresent(activity.condition_id, 'condition_id'),
-        ),
+        conditionId: expectPresent(activity.condition_id, 'condition_id'),
         amount: activity.usdc_size,
         title: expectPresent(activity.title, 'title'),
         slug: expectPresent(activity.slug, 'slug'),
@@ -791,9 +774,7 @@ function normalizeActivity(activity: RawActivity): Activity {
       return {
         ...base,
         type: activity.type,
-        conditionId: ConditionIdSchema.parse(
-          expectPresent(activity.condition_id, 'condition_id'),
-        ),
+        conditionId: expectPresent(activity.condition_id, 'condition_id'),
         amount: activity.usdc_size,
         title: expectPresent(activity.title, 'title'),
         slug: expectPresent(activity.slug, 'slug'),
@@ -824,51 +805,24 @@ function normalizeActivity(activity: RawActivity): Activity {
             : TipSideSchema.parse(activity.side),
       };
     case ActivityType.DIRECTIONAL_SPLIT:
-    case ActivityType.DIRECTIONAL_MERGE: {
-      const event = DirectionalEventIdSchema.safeParse(activity.condition_id);
+    case ActivityType.DIRECTIONAL_MERGE:
       return {
         ...base,
         type: activity.type,
-        ...(event.success ? { eventId: event.data } : {}),
-        pairs: activity.size,
+        ...(activity.event_id === undefined
+          ? {}
+          : { eventId: activity.event_id }),
         amount: activity.usdc_size,
         title: activity.title,
-        slug: activity.slug,
         icon: activity.icon ?? null,
         eventSlug: activity.event_slug,
       };
-    }
     case ActivityType.THRESHOLD_COMPOSE:
-    case ActivityType.THRESHOLD_DECOMPOSE: {
-      const conditionId = ConditionIdSchema.parse(
-        expectPresent(activity.condition_id, 'condition_id'),
-      );
-      const directional = DirectionalConditionIdSchema.safeParse(conditionId);
-      const position = directional.success
-        ? decodeDirectionalConditionId(directional.data)
-        : undefined;
-      const line =
-        position && (position.conditionIndex & 0x8000) !== 0
-          ? position.conditionIndex & 0x7fff
-          : undefined;
+    case ActivityType.THRESHOLD_DECOMPOSE:
       return {
         ...base,
         type: activity.type,
-        conditionId,
-        ...(line !== undefined && position
-          ? {
-              eventId: position.eventId,
-              line,
-              ...(activity.outcome_index === 0 || activity.outcome_index === 1
-                ? {
-                    side:
-                      activity.outcome_index === 0
-                        ? ThresholdSide.Above
-                        : ThresholdSide.Below,
-                  }
-                : {}),
-            }
-          : {}),
+        conditionId: expectPresent(activity.condition_id, 'condition_id'),
         shares: activity.size,
         title: activity.title,
         slug: activity.slug,
@@ -877,7 +831,6 @@ function normalizeActivity(activity: RawActivity): Activity {
         outcome: activity.outcome,
         outcomeIndex: activity.outcome_index,
       };
-    }
     default:
       return {
         ...base,
@@ -923,9 +876,7 @@ function normalizeTradeActivity(
   return {
     ...trade,
     isCombo: false,
-    conditionId: ConditionIdSchema.parse(
-      expectPresent(activity.condition_id, 'condition_id'),
-    ),
+    conditionId: expectPresent(activity.condition_id, 'condition_id'),
     assetId,
     tokenId: assetId,
     outcome: expectPresent(activity.outcome, 'outcome'),
@@ -963,9 +914,7 @@ function normalizeRedeemActivity(
     ...redemption,
     isCombo: false,
     title: expectPresent(activity.title, 'title'),
-    conditionId: ConditionIdSchema.parse(
-      expectPresent(activity.condition_id, 'condition_id'),
-    ),
+    conditionId: expectPresent(activity.condition_id, 'condition_id'),
     slug: expectPresent(activity.slug, 'slug'),
     eventSlug: expectPresent(activity.event_slug, 'event_slug'),
   };

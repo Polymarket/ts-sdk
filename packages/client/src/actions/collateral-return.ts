@@ -1,12 +1,18 @@
-import type { EvmAddress } from '@polymarket/bindings';
+import {
+  type EvmAddress,
+  PositiveDecimalNumberSchema,
+} from '@polymarket/bindings';
 import {
   type CollateralReturnPlanResponse,
   CollateralReturnPlanResponseSchema,
   CollateralReturnPlanSchema,
+  type CollateralReturnRouterCall,
+  CollateralReturnScope,
+  type DirectionalCollateralReturnPlanRequest,
   type DirectionalCollateralReturnPlanResponse,
   DirectionalCollateralReturnPlanResponseSchema,
   DirectionalCollateralReturnPlanSchema,
-  type DirectionalCollateralReturnScope,
+  toDirectionalCollateralReturnPlanRequestBody,
 } from '@polymarket/bindings/combos';
 import { WalletType } from '@polymarket/bindings/gamma';
 import { DirectionalEventIdSchema } from '@polymarket/bindings/protocol';
@@ -61,66 +67,113 @@ export {
   type CollateralReturnPositionAmount,
   type CollateralReturnPositionSummary,
   type CollateralReturnRouterCall,
+  CollateralReturnScope,
   type DirectionalCollateralReturnOperation,
   type DirectionalCollateralReturnPlanResponse,
-  type DirectionalCollateralReturnScope,
 } from '@polymarket/bindings/combos';
 
 // Planning and submit re-validation both recompute wallet state server-side
 // and can take well beyond the transport's standard timeout.
 const COLLATERAL_RETURN_REQUEST_TIMEOUT_MS = 2 * 60_000;
 
-const PlanCombosCollateralReturnRequestSchema = z.strictObject({
-  scope: z.literal('combos').optional(),
-});
+export type PlanCollateralReturnError =
+  | RateLimitError
+  | RequestAbortedError
+  | RequestRejectedError
+  | TransportError
+  | UnexpectedResponseError;
+export const PlanCollateralReturnError = makeErrorGuard(
+  RateLimitError,
+  RequestAbortedError,
+  RequestRejectedError,
+  TransportError,
+  UnexpectedResponseError,
+);
 
-const PlanSplitScopeSchema = z.literal('directional_split');
+/**
+ * Plans a collateral return for the authenticated account.
+ *
+ * @remarks
+ * This is a low-level function. Most SDK consumers should prefer the client instance API.
+ *
+ * @throws {@link PlanCollateralReturnError}
+ * Thrown on failure.
+ */
+export async function planCollateralReturn(
+  client: BaseSecureClient,
+  options?: RequestOptions,
+): Promise<CollateralReturnPlanResponse> {
+  assertCollateralReturnAccount(client);
+
+  return client.combos.postRead('/v1/collateral-return/plan', {
+    ...options,
+    timeout: options?.timeout ?? COLLATERAL_RETURN_REQUEST_TIMEOUT_MS,
+    json: { wallet: client.account.wallet },
+    schema: CollateralReturnPlanResponseSchema,
+  });
+}
+
+export type PlanDirectionalCollateralReturnError =
+  | RateLimitError
+  | RequestAbortedError
+  | RequestRejectedError
+  | TransportError
+  | UnexpectedResponseError;
+export const PlanDirectionalCollateralReturnError = makeErrorGuard(
+  RateLimitError,
+  RequestAbortedError,
+  RequestRejectedError,
+  TransportError,
+  UnexpectedResponseError,
+);
+
+/**
+ * Plans a collateral return from the authenticated account's directional
+ * positions.
+ *
+ * @remarks
+ * This is a low-level function. Most SDK consumers should prefer the client instance API.
+ *
+ * @throws {@link PlanDirectionalCollateralReturnError}
+ * Thrown on failure.
+ */
+export async function planDirectionalCollateralReturn(
+  client: BaseSecureClient,
+  options?: RequestOptions,
+): Promise<DirectionalCollateralReturnPlanResponse> {
+  assertCollateralReturnAccount(client);
+
+  return requestDirectionalPlan(
+    client,
+    { wallet: client.account.wallet, scope: CollateralReturnScope.Directional },
+    options,
+  );
+}
+
+/** Parameters for planning directional splits. */
+export type PlanSplitRequest = {
+  /** Maximum pUSD to spend, in decimal units. Digits past the sixth decimal are dropped. */
+  maxSpend: number;
+  /** Protocol event ID that limits the plan to one directional event. */
+  eventId?: string;
+};
 
 const PlanSplitRequestSchema = z.strictObject({
-  scope: PlanSplitScopeSchema.default('directional_split'),
-  maxPusdInput: z
-    .string()
-    .max(85)
-    .regex(/^[0-9]+(?:\.[0-9]{1,6})?$/, { abort: true })
-    .refine((value) => {
-      const [whole = '', fraction = ''] = value.split('.');
-      const baseUnits = BigInt(whole + fraction.padEnd(6, '0'));
-      return baseUnits > 0n && baseUnits < 2n ** 256n;
-    }, 'Expected a positive pUSD amount within the uint256 range'),
+  maxSpend: PositiveDecimalNumberSchema.refine(
+    (value) => value >= 0.000001,
+    'Expected at least 0.000001 pUSD',
+  ),
   eventId: DirectionalEventIdSchema.optional(),
 });
 
-const PlanDirectionalCollateralReturnRequestSchema = z.discriminatedUnion(
-  'scope',
-  [
-    z.strictObject({ scope: z.literal('directional') }),
-    PlanSplitRequestSchema.extend({ scope: PlanSplitScopeSchema }),
-  ],
-);
-
-const PlanCollateralReturnRequestSchema = z.union([
-  PlanCombosCollateralReturnRequestSchema,
-  PlanDirectionalCollateralReturnRequestSchema,
-]);
-
-export type PlanCombosCollateralReturnRequest = z.input<
-  typeof PlanCombosCollateralReturnRequestSchema
->;
-export type PlanDirectionalCollateralReturnRequest = z.input<
-  typeof PlanDirectionalCollateralReturnRequestSchema
->;
-export type PlanCollateralReturnRequest =
-  | PlanCombosCollateralReturnRequest
-  | PlanDirectionalCollateralReturnRequest;
-
-export type PlanCollateralReturnError =
+export type PlanSplitError =
   | RateLimitError
   | RequestAbortedError
   | RequestRejectedError
   | TransportError
   | UnexpectedResponseError
   | UserInputError;
-export const PlanCollateralReturnError = makeErrorGuard(
+export const PlanSplitError = makeErrorGuard(
   RateLimitError,
   RequestAbortedError,
   RequestRejectedError,
@@ -130,131 +183,99 @@ export const PlanCollateralReturnError = makeErrorGuard(
 );
 
 /**
- * Plans collateral return or directional splits for the authenticated wallet.
+ * Plans directional splits that spend pUSD and bucket YES positions to rebuild
+ * threshold positions for the authenticated account.
  *
  * @remarks
  * This is a low-level function. Most SDK consumers should prefer the client instance API.
- * @throws {@link PlanCollateralReturnError} Thrown on failure.
- */
-export function planCollateralReturn(
-  client: BaseSecureClient,
-  request?: PlanCombosCollateralReturnRequest,
-  options?: RequestOptions,
-): Promise<CollateralReturnPlanResponse>;
-export function planCollateralReturn(
-  client: BaseSecureClient,
-  request: PlanDirectionalCollateralReturnRequest,
-  options?: RequestOptions,
-): Promise<DirectionalCollateralReturnPlanResponse>;
-export function planCollateralReturn(
-  client: BaseSecureClient,
-  request: PlanCollateralReturnRequest | undefined,
-  options?: RequestOptions,
-): Promise<
-  CollateralReturnPlanResponse | DirectionalCollateralReturnPlanResponse
->;
-export async function planCollateralReturn(
-  client: BaseSecureClient,
-  request: PlanCollateralReturnRequest = {},
-  options?: RequestOptions,
-): Promise<
-  CollateralReturnPlanResponse | DirectionalCollateralReturnPlanResponse
-> {
-  const params = parseUserInput(request, PlanCollateralReturnRequestSchema);
-  assertCollateralReturnAccount(client);
-  const wallet = client.account.wallet;
-  const controls = {
-    ...options,
-    timeout: options?.timeout ?? COLLATERAL_RETURN_REQUEST_TIMEOUT_MS,
-  };
-
-  if (params.scope === undefined || params.scope === 'combos') {
-    return client.combos.postRead('/v1/collateral-return/plan', {
-      ...controls,
-      json: {
-        wallet,
-        ...(params.scope === undefined ? {} : { scope: params.scope }),
-      },
-      schema: CollateralReturnPlanResponseSchema,
-    });
-  }
-
-  return client.combos.postRead('/v1/collateral-return/plan', {
-    ...controls,
-    json: {
-      wallet,
-      scope: params.scope,
-      ...(params.scope === 'directional_split'
-        ? {
-            max_pusd_input: params.maxPusdInput,
-            ...(params.eventId === undefined
-              ? {}
-              : { event_id: `${params.eventId}000000` }),
-          }
-        : {}),
-    },
-    schema: DirectionalCollateralReturnPlanResponseSchema.refine(
-      (plan) => plan.scope === params.scope,
-      'Expected a plan matching the requested scope',
-    ),
-  });
-}
-
-export type PlanSplitRequest = z.input<typeof PlanSplitRequestSchema>;
-
-export type DirectionalSplitPlanResponse =
-  DirectionalCollateralReturnPlanResponse & {
-    scope: z.output<typeof PlanSplitScopeSchema>;
-  };
-
-export type PlanSplitError =
-  | RateLimitError
-  | RequestAbortedError
-  | RequestRejectedError
-  | TransportError
-  | UnexpectedResponseError
-  | UserInputError;
-export const PlanSplitError = PlanCollateralReturnError;
-
-/**
- * Plans directional splits for the authenticated wallet up to a pUSD budget.
  *
- * @remarks
- * This is a low-level function. Most SDK consumers should prefer the client instance API.
- * @throws {@link PlanSplitError} Thrown on failure.
+ * @throws {@link PlanSplitError}
+ * Thrown on failure.
  */
 export async function planSplit(
   client: BaseSecureClient,
   request: PlanSplitRequest,
   options?: RequestOptions,
-): Promise<DirectionalSplitPlanResponse> {
-  const { scope } = parseUserInput(
-    { scope: request?.scope },
-    PlanSplitRequestSchema.pick({ scope: true }),
-  );
-  const plan = await planCollateralReturn(
+): Promise<DirectionalCollateralReturnPlanResponse> {
+  const params = parseUserInput(request, PlanSplitRequestSchema);
+  assertCollateralReturnAccount(client);
+  assertSplitSigner(client);
+
+  return requestDirectionalPlan(
     client,
-    { ...request, scope },
+    {
+      wallet: client.account.wallet,
+      scope: CollateralReturnScope.DirectionalSplit,
+      maxSpend: params.maxSpend,
+      eventId: params.eventId,
+    },
     options,
   );
-  return { ...plan, scope };
 }
+
+function requestDirectionalPlan(
+  client: BaseSecureClient,
+  body: DirectionalCollateralReturnPlanRequest,
+  options?: RequestOptions,
+): Promise<DirectionalCollateralReturnPlanResponse> {
+  return client.combos.postRead('/v1/collateral-return/plan', {
+    ...options,
+    timeout: options?.timeout ?? COLLATERAL_RETURN_REQUEST_TIMEOUT_MS,
+    json: toDirectionalCollateralReturnPlanRequestBody(body),
+    schema: DirectionalCollateralReturnPlanResponseSchema.refine(
+      (plan) => plan.scope === body.scope,
+      'Expected a plan matching the requested scope',
+    ),
+  });
+}
+
+/** Parameters for executing a collateral return or directional plan. */
+export type ExecuteCollateralReturnPlanRequest = {
+  plan:
+    | {
+        planHash: string;
+        chainId: number;
+        wallet: string;
+        routerCall: CollateralReturnRouterCall;
+      }
+    | {
+        planHash: string;
+        chainId: number;
+        wallet: string;
+        scope: CollateralReturnScope;
+        routerCalls: CollateralReturnRouterCall[];
+      };
+};
+
+type ExecutablePlan = {
+  planHash: HexString;
+  chainId: number;
+  wallet: EvmAddress;
+  scope?: CollateralReturnScope;
+  routerCalls: CollateralReturnRouterCall[];
+};
 
 const ExecuteCollateralReturnPlanRequestSchema = z.object({
   plan: z.union([
-    DirectionalCollateralReturnPlanSchema,
-    CollateralReturnPlanSchema.transform(({ routerCall, ...plan }) => ({
-      ...plan,
-      routerCalls: [routerCall],
-    })),
+    DirectionalCollateralReturnPlanSchema.transform(
+      (plan): ExecutablePlan => ({
+        planHash: plan.planHash,
+        chainId: plan.chainId,
+        wallet: plan.wallet,
+        scope: plan.scope,
+        routerCalls: plan.routerCalls,
+      }),
+    ),
+    CollateralReturnPlanSchema.transform(
+      (plan): ExecutablePlan => ({
+        planHash: plan.planHash,
+        chainId: plan.chainId,
+        wallet: plan.wallet,
+        routerCalls: [plan.routerCall],
+      }),
+    ),
   ]),
 });
-
-export type ExecuteCollateralReturnPlanRequest = {
-  plan:
-    | z.output<typeof CollateralReturnPlanSchema>
-    | z.output<typeof DirectionalCollateralReturnPlanSchema>;
-};
 
 export type CollateralReturnExecutionWorkflow = AsyncGenerator<
   GaslessWorkflowRequest,
@@ -264,8 +285,6 @@ export type CollateralReturnExecutionWorkflow = AsyncGenerator<
 
 const COLLATERAL_RETURN_SUBMIT_RETRY_ATTEMPTS = 10;
 const COLLATERAL_RETURN_METADATA = 'Collateral return';
-// Leave headroom for RelayHub overhead within the simulation gas ceiling.
-const DIRECTIONAL_PROXY_MAX_GAS_LIMIT = 9_600_000n;
 
 export type PrepareCollateralReturnExecutionError =
   | RateLimitError
@@ -285,7 +304,8 @@ export const PrepareCollateralReturnExecutionError = makeErrorGuard(
  * Starts a collateral return execution workflow for a previously requested
  * plan.
  *
- * The workflow signs and submits the exact ordered calls carried by the plan.
+ * The workflow signs the plan's ordered calls as one wallet transaction and
+ * submits them.
  *
  * @remarks
  * This is a low-level function. Most SDK consumers should prefer the client instance API.
@@ -320,42 +340,36 @@ export async function prepareCollateralReturnExecution(
     );
   }
 
-  const { scope, routerCalls } = plan;
-  const directional = scope === 'directional' || scope === 'directional_split';
-  const [first, ...rest] = routerCalls;
+  const { scope } = plan;
+  const [first, ...rest] = plan.routerCalls;
   if (first === undefined) {
     throw new UserInputError(
       'The collateral return plan has no calls to execute.',
     );
   }
-
-  if (
-    directional &&
-    routerCalls.some(
-      (call) =>
-        !isSameEvmAddress(
-          call.to,
-          client.environment.contracts.protocolV2Router,
-        ),
-    )
-  ) {
-    throw new UserInputError(
-      'Every directional plan call must target the configured Router.',
-    );
-  }
-  if (
-    scope === 'directional_split' &&
-    client.account.signerType === SignerType.SESSION_KEY
-  ) {
-    throw new UserInputError(
-      'Directional split plans require an owner signer.',
-    );
-  }
-
   const calls: NonEmptyArray<TransactionCall> = [
     { ...first, value: 0n },
     ...rest.map((call) => ({ ...call, value: 0n })),
   ];
+
+  if (scope !== undefined) {
+    if (
+      calls.some(
+        (call) =>
+          !isSameEvmAddress(
+            call.to,
+            client.environment.contracts.protocolV2Router,
+          ),
+      )
+    ) {
+      throw new UnexpectedResponseError(
+        'Every directional plan call must target the configured Router.',
+      );
+    }
+    if (scope === CollateralReturnScope.DirectionalSplit) {
+      assertSplitSigner(client);
+    }
+  }
 
   return async function* (): CollateralReturnExecutionWorkflow {
     for (
@@ -367,7 +381,7 @@ export async function prepareCollateralReturnExecution(
         const envelope = yield* buildCollateralReturnEnvelope(
           client,
           calls,
-          directional,
+          scope !== undefined,
         );
 
         try {
@@ -452,43 +466,6 @@ export function executeCollateralReturnPlan(
   );
 }
 
-const ExecuteSplitPlanRequestSchema = z.object({
-  plan: DirectionalCollateralReturnPlanSchema.extend({
-    scope: PlanSplitScopeSchema,
-  }),
-});
-
-export type ExecuteSplitPlanRequest = z.output<
-  typeof ExecuteSplitPlanRequestSchema
->;
-
-export type ExecuteSplitPlanError =
-  | RateLimitError
-  | RequestRejectedError
-  | TransportError
-  | UnexpectedResponseError
-  | UserInputError
-  | CancelledSigningError
-  | SigningError;
-export const ExecuteSplitPlanError = ExecuteCollateralReturnPlanError;
-
-/**
- * Executes a directional split plan for the authenticated wallet.
- *
- * @remarks
- * This is a low-level function. Most SDK consumers should prefer the client instance API.
- * @throws {@link ExecuteSplitPlanError} Thrown on failure.
- */
-export async function executeSplitPlan(
-  client: BaseSecureClient,
-  request: ExecuteSplitPlanRequest,
-): Promise<TransactionHandle> {
-  return executeCollateralReturnPlan(
-    client,
-    parseUserInput(request, ExecuteSplitPlanRequestSchema),
-  );
-}
-
 function assertCollateralReturnAccount(client: BaseSecureClient): void {
   invariant(
     client.account.walletType === WalletType.DEPOSIT_WALLET ||
@@ -496,6 +473,13 @@ function assertCollateralReturnAccount(client: BaseSecureClient): void {
       client.account.walletType === WalletType.POLY_PROXY,
     'Collateral return supports Deposit Wallet, Safe Wallet, and Proxy Wallet accounts',
   );
+}
+
+// Session keys cannot spend pUSD, which every split consumes.
+function assertSplitSigner(client: BaseSecureClient): void {
+  if (client.account.signerType === SignerType.SESSION_KEY) {
+    throw new UserInputError('Directional splits require an owner signer.');
+  }
 }
 
 type CollateralReturnEnvelope =
@@ -513,17 +497,23 @@ function buildCollateralReturnEnvelope(
 > {
   switch (client.account.walletType) {
     case WalletType.GNOSIS_SAFE: {
-      const multisend = client.environment.contracts.safeMultisendCallOnly;
-      if (directional && calls.length > 1 && multisend === undefined) {
-        throw new UserInputError(
-          'This environment has no Safe MultiSendCallOnly address configured.',
+      if (!directional) {
+        return buildSafeWalletExecuteRequest(
+          client,
+          calls,
+          COLLATERAL_RETURN_METADATA,
         );
       }
+      const multisend = client.environment.contracts.safeMultisendCallOnly;
+      invariant(
+        multisend !== undefined,
+        'Directional plans for Safe Wallet accounts require a Safe MultiSendCallOnly address in the environment configuration.',
+      );
       return buildSafeWalletExecuteRequest(
         client,
         calls,
         COLLATERAL_RETURN_METADATA,
-        directional ? multisend : undefined,
+        multisend,
       );
     }
     case WalletType.POLY_PROXY:
@@ -531,7 +521,6 @@ function buildCollateralReturnEnvelope(
         client,
         calls,
         COLLATERAL_RETURN_METADATA,
-        directional ? DIRECTIONAL_PROXY_MAX_GAS_LIMIT : undefined,
       );
     default:
       return buildDepositWalletExecuteRequest(
@@ -545,7 +534,7 @@ function buildCollateralReturnEnvelope(
 async function submitCollateralReturnPlan(
   client: BaseSecureClient,
   planHash: HexString,
-  scope: DirectionalCollateralReturnScope | 'combos' | undefined,
+  scope: CollateralReturnScope | undefined,
   envelope: CollateralReturnEnvelope,
 ): Promise<TransactionHandle> {
   const response = await client.combos.post('/v1/collateral-return/submit', {
@@ -554,6 +543,7 @@ async function submitCollateralReturnPlan(
       plan_hash: planHash,
       ...(scope === undefined ? {} : { scope }),
     },
+    // A replayed submit could relay the same envelope twice.
     retry: false,
     timeout: COLLATERAL_RETURN_REQUEST_TIMEOUT_MS,
     schema: RelayerExecuteResponseSchema,

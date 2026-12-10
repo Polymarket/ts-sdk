@@ -5,8 +5,17 @@ import type {
   PositionId,
   TokenId,
 } from '@polymarket/bindings';
-import { MarketIdSchema, PositionIdSchema } from '@polymarket/bindings';
+import {
+  ConditionIdSchema,
+  MarketIdSchema,
+  PositionIdSchema,
+} from '@polymarket/bindings';
 import { WalletType } from '@polymarket/bindings/gamma';
+import {
+  DirectionalConditionIdSchema,
+  deriveOutcomePositionId,
+  isDirectionalConditionId,
+} from '@polymarket/bindings/protocol';
 import {
   type EvmAddress,
   type EvmSignature,
@@ -66,10 +75,15 @@ import {
 import { listMarkets } from './markets';
 import {
   normalizeMarketPositionContext,
-  PositionConditionIdSchema,
   PositionProtocol,
-  resolveDirectionalConditionPositionContext,
 } from './positions-market';
+
+// Directional conditions are normalized to bytes31; every other condition ID
+// parses as before.
+const PositionConditionIdSchema = z.union([
+  DirectionalConditionIdSchema,
+  ConditionIdSchema,
+]);
 
 export type SplitPositionWorkflowRequest =
   | GaslessWorkflowRequest
@@ -1142,16 +1156,20 @@ async function resolveMarketPositionContext(
   client: BaseSecureClient,
   request: ResolveMarketPositionContextRequest,
 ): Promise<MarketPositionContext> {
-  if (request.conditionId !== undefined) {
-    const directionalContext = resolveDirectionalConditionPositionContext(
-      request.conditionId,
-    );
-    if (directionalContext !== undefined) {
-      return {
-        ...directionalContext,
-        positionErc1155Address: client.environment.contracts.positionManager,
-      };
-    }
+  // Directional conditions resolve without a market listing.
+  if (
+    request.conditionId !== undefined &&
+    isDirectionalConditionId(request.conditionId)
+  ) {
+    return {
+      protocol: PositionProtocol.V2,
+      conditionId: request.conditionId,
+      positionErc1155Address: client.environment.contracts.positionManager,
+      outcomeIds: [
+        deriveOutcomePositionId(request.conditionId, 0),
+        deriveOutcomePositionId(request.conditionId, 1),
+      ],
+    };
   }
 
   const context =

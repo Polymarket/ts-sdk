@@ -497,7 +497,6 @@ export async function* buildProxyWalletExecuteRequest(
   client: BaseSecureClient,
   calls: NonEmptyArray<TransactionCall>,
   metadata?: string,
-  maxGasLimit?: bigint,
 ): AsyncGenerator<
   GaslessWorkflowRequest,
   RelayerLegacyExecuteRequest,
@@ -513,17 +512,13 @@ export async function* buildProxyWalletExecuteRequest(
   const relayerFee = '0';
   // Signed RelayHub parameter; the relayer applies its own execution gas price.
   const gasPrice = '0';
-  const estimatedGas = await client.rpc.ethEstimateGas({
-    data,
-    from: client.account.signer,
-    to,
-  });
-  if (maxGasLimit !== undefined && estimatedGas > maxGasLimit) {
-    throw new UserInputError(
-      'The Proxy batch exceeds the maximum supported gas limit.',
-    );
-  }
-  const gasLimit = estimatedGas.toString();
+  const gasLimit = (
+    await client.rpc.ethEstimateGas({
+      data,
+      from: client.account.signer,
+      to,
+    })
+  ).toString();
   const relayHub = client.environment.contracts.relayHub;
   const relay = executeParams.address;
 

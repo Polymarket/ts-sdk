@@ -3,10 +3,11 @@ import type {
   SecureClient,
 } from '@polymarket/client';
 import {
+  CollateralReturnKnownOperationKind,
+  CollateralReturnScope,
   createSecureClient,
   production,
   RequestRejectedError,
-  UserInputError,
   WalletType,
 } from '@polymarket/client';
 import { expectHexString } from '@polymarket/types';
@@ -46,17 +47,16 @@ describe('Collateral return', () => {
       );
     }
 
-    const plan = await client.planCollateralReturn({ scope: 'directional' });
-    expect(plan.scope).toBe('directional');
+    const plan = await client.planDirectionalCollateralReturn();
+    expect(plan.scope).toBe(CollateralReturnScope.Directional);
     expect(plan.wallet.toLowerCase()).toBe(client.account.wallet.toLowerCase());
     expect(plan.routerCalls).toHaveLength(plan.operationCount);
 
     const split = await client.planSplit({
-      scope: 'directional_split',
-      maxPusdInput: '1',
+      maxSpend: 1,
       eventId: process.env.POLYMARKET_DCR_EVENT_ID,
     });
-    expect(split.scope).toBe('directional_split');
+    expect(split.scope).toBe(CollateralReturnScope.DirectionalSplit);
     expect(split.routerCalls).toHaveLength(split.operationCount);
     expect(Number(split.requiredPusdInput)).toBeGreaterThanOrEqual(0);
     expect(Number(split.requiredPusdInput)).toBeLessThanOrEqual(1);
@@ -64,14 +64,10 @@ describe('Collateral return', () => {
       -Number(split.requiredPusdInput) || 0,
     );
     expect(
-      split.operations.every((op) => op.kind === 'split_directional'),
+      split.operations.every(
+        (op) => op.kind === CollateralReturnKnownOperationKind.SplitDirectional,
+      ),
     ).toBe(true);
-
-    if (split.routerCalls.length === 0) {
-      await expect(
-        client.executeSplitPlan({ plan: split }),
-      ).rejects.toBeInstanceOf(UserInputError);
-    }
   });
 
   it('plans a collateral return for a Safe Wallet account', async ({

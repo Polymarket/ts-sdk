@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { DirectionalConditionIdSchema } from '../protocol';
+import { isDirectionalConditionId } from '../protocol';
 import { type ConditionId, ConditionIdSchema, toConditionId } from '../shared';
 
 /**
@@ -99,8 +99,7 @@ function isSupportedMarketConditionId(conditionId: ConditionId): boolean {
   return (
     normalizedConditionId.startsWith('0x01') ||
     normalizedConditionId.startsWith('0x02') ||
-    (normalizedConditionId.startsWith('0x04') &&
-      DirectionalConditionIdSchema.safeParse(normalizedConditionId).success)
+    isDirectionalConditionId(normalizedConditionId)
   );
 }
 

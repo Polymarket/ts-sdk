@@ -11,48 +11,23 @@ import {
 import {
   type CollateralReturnPlanResponse,
   type DirectionalCollateralReturnPlanResponse,
-  type DirectionalSplitPlanResponse,
   type ExecuteCollateralReturnPlanRequest,
-  type ExecuteSplitPlanRequest,
   executeCollateralReturnPlan,
-  executeSplitPlan,
-  type PlanCollateralReturnRequest,
-  type PlanCombosCollateralReturnRequest,
-  type PlanDirectionalCollateralReturnRequest,
   type PlanSplitRequest,
   planCollateralReturn,
+  planDirectionalCollateralReturn,
   planSplit,
 } from '../actions/collateral-return';
 import {
-  type ComposeThresholdWorkflow,
-  composeThreshold,
-  type DecomposeThresholdWorkflow,
-  decomposeThreshold,
   type MergeDirectionalWorkflow,
   mergeDirectional,
-  type PrepareComposeThresholdRequest,
-  type PrepareDecomposeThresholdRequest,
-  prepareComposeThreshold,
-  prepareDecomposeThreshold,
+  type PrepareMergeDirectionalRequest,
+  type PrepareSplitDirectionalRequest,
   prepareMergeDirectional,
   prepareSplitDirectional,
   type SplitDirectionalWorkflow,
   splitDirectional,
 } from '../actions/directional';
-import {
-  type ConvertPositionWorkflow,
-  convertPosition,
-  type MergeEventPositionsWorkflow,
-  mergeEventPositions,
-  type PrepareConvertPositionRequest,
-  type PrepareMergeEventPositionsRequest,
-  type PrepareSplitEventPositionsRequest,
-  prepareConvertPosition,
-  prepareMergeEventPositions,
-  prepareSplitEventPositions,
-  type SplitEventPositionsWorkflow,
-  splitEventPositions,
-} from '../actions/event-positions';
 import {
   type ConvertWorkflow,
   convert,
@@ -111,89 +86,7 @@ export type PublicWalletActions = {
   ): Promise<TradingApprovalsState>;
 };
 
-type SecureWalletActionsPlanCollateralReturn = {
-  (
-    request?: PlanCombosCollateralReturnRequest,
-    options?: RequestOptions,
-  ): Promise<CollateralReturnPlanResponse>;
-  (
-    request: PlanDirectionalCollateralReturnRequest,
-    options?: RequestOptions,
-  ): Promise<DirectionalCollateralReturnPlanResponse>;
-  (
-    request: PlanCollateralReturnRequest | undefined,
-    options?: RequestOptions,
-  ): Promise<
-    CollateralReturnPlanResponse | DirectionalCollateralReturnPlanResponse
-  >;
-};
-
 export type SecureWalletActions = {
-  /**
-   * Prepares the signing steps for {@link SecureWalletActions.composeThreshold | composeThreshold}.
-   * Does not submit until the workflow is advanced.
-   * @throws {@link PrepareComposeThresholdError} Thrown on failure, including while advancing the workflow.
-   */
-  prepareComposeThreshold(
-    request: PrepareComposeThresholdRequest,
-  ): Promise<ComposeThresholdWorkflow>;
-  /**
-   * Prepares the signing steps for {@link SecureWalletActions.decomposeThreshold | decomposeThreshold}.
-   * Does not submit until the workflow is advanced.
-   * @throws {@link PrepareDecomposeThresholdError} Thrown on failure, including while advancing the workflow.
-   */
-  prepareDecomposeThreshold(
-    request: PrepareDecomposeThresholdRequest,
-  ): Promise<DecomposeThresholdWorkflow>;
-  /**
-   * Prepares the signing steps for {@link SecureWalletActions.splitDirectional | splitDirectional}.
-   * Accepts threshold position IDs in either order. Amount uses six-decimal
-   * bigint base units; omitted or 'max' uses available collateral and bucket balances.
-   * Does not submit until the workflow is advanced.
-   * @throws {@link PrepareSplitDirectionalError} Thrown on failure, including while advancing the workflow.
-   */
-  prepareSplitDirectional(
-    positionIdA: string,
-    positionIdB: string,
-    amount?: bigint | 'max',
-  ): Promise<SplitDirectionalWorkflow>;
-  /**
-   * Prepares the signing steps for {@link SecureWalletActions.mergeDirectional | mergeDirectional}.
-   * Accepts threshold position IDs in either order. Amount uses six-decimal
-   * bigint base units; omitted or 'max' uses the minimum held threshold balance.
-   * Does not submit until the workflow is advanced.
-   * @throws {@link PrepareMergeDirectionalError} Thrown on failure, including while advancing the workflow.
-   */
-  prepareMergeDirectional(
-    positionIdA: string,
-    positionIdB: string,
-    amount?: bigint | 'max',
-  ): Promise<MergeDirectionalWorkflow>;
-  /**
-   * Prepares the signing steps for {@link SecureWalletActions.splitEventPositions | splitEventPositions}.
-   * Does not submit until the workflow is advanced.
-   * @throws {@link PrepareSplitEventPositionsError} Thrown on failure, including while advancing the workflow.
-   */
-  prepareSplitEventPositions(
-    request: PrepareSplitEventPositionsRequest,
-  ): Promise<SplitEventPositionsWorkflow>;
-  /**
-   * Prepares the signing steps for {@link SecureWalletActions.mergeEventPositions | mergeEventPositions}.
-   * Does not submit until the workflow is advanced.
-   * @throws {@link PrepareMergeEventPositionsError} Thrown on failure, including while advancing the workflow.
-   */
-  prepareMergeEventPositions(
-    request: PrepareMergeEventPositionsRequest,
-  ): Promise<MergeEventPositionsWorkflow>;
-  /**
-   * Prepares the signing steps for {@link SecureWalletActions.convertPosition | convertPosition}.
-   * Does not submit until the workflow is advanced.
-   * @throws {@link PrepareConvertPositionError} Thrown on failure, including while advancing the workflow.
-   */
-  prepareConvertPosition(
-    request: PrepareConvertPositionRequest,
-  ): Promise<ConvertPositionWorkflow>;
-
   /**
    * Converts NO into YES for all other conditions.
    * Derives the event and NO condition index from the market's condition ID.
@@ -351,9 +244,6 @@ export type SecureWalletActions = {
   /**
    * Splits collateral into positions.
    *
-   * Directional bucket, Void, and threshold condition IDs work without a market
-   * listing. A threshold produces complementary ABOVE/BELOW positions.
-   *
    * @throws {@link SplitPositionError}
    * Thrown on failure.
    *
@@ -387,9 +277,6 @@ export type SecureWalletActions = {
   /**
    * Merges complementary positions back into collateral.
    *
-   * Directional bucket, Void, and threshold condition IDs work without a market
-   * listing. A threshold consumes complementary ABOVE/BELOW positions.
-   *
    * @throws {@link MergePositionsError}
    * Thrown on failure.
    *
@@ -422,9 +309,6 @@ export type SecureWalletActions = {
   ): Promise<TransactionHandle>;
   /**
    * Redeems held positions for a market or a specific position by ID.
-   *
-   * Directional bucket, Void, and threshold IDs work without a market listing.
-   * Whether a directional position can be redeemed yet is decided on chain.
    *
    * @throws {@link RedeemPositionsError}
    * Thrown on failure.
@@ -467,198 +351,7 @@ export type SecureWalletActions = {
     request: PrepareRedeemPositionsRequest,
   ): Promise<TransactionHandle>;
   /**
-   * Splits collateral into the complete YES set of a directional event.
-   *
-   * The set includes every real bucket and the Void bucket.
-   *
-   * @throws {@link SplitEventPositionsError}
-   * Thrown on failure.
-   *
-   * @example
-   * ```ts
-   * const handle = await client.splitEventPositions({
-   *   amount: 1_000_000n,
-   *   eventId: '0x04…',
-   * });
-   *
-   * const outcome = await handle.wait();
-   *
-   * // outcome.transactionHash: TxHash
-   * ```
-   */
-  splitEventPositions(
-    request: PrepareSplitEventPositionsRequest,
-  ): Promise<TransactionHandle>;
-  /**
-   * Merges the complete YES set of a directional event back into collateral.
-   *
-   * Consumes every real bucket YES position and the Void YES position.
-   * Use `'max'` to merge the minimum held balance across the set.
-   *
-   * @throws {@link MergeEventPositionsError}
-   * Thrown on failure.
-   *
-   * @example
-   * ```ts
-   * const handle = await client.mergeEventPositions({
-   *   amount: 'max',
-   *   eventId: '0x04…',
-   * });
-   *
-   * const outcome = await handle.wait();
-   *
-   * // outcome.transactionHash: TxHash
-   * ```
-   */
-  mergeEventPositions(
-    request: PrepareMergeEventPositionsRequest,
-  ): Promise<TransactionHandle>;
-  /**
-   * Converts a directional bucket NO position into YES positions for every
-   * other bucket in its event.
-   *
-   * Accepts real bucket and Void NO positions. Threshold positions cannot be
-   * converted. Use
-   * `'max'` to convert the full held balance.
-   *
-   * @throws {@link ConvertPositionError}
-   * Thrown on failure.
-   *
-   * @example
-   * ```ts
-   * const { noPositionId } = deriveDirectionalBucketPositions({
-   *   bucketIndex: 1,
-   *   eventId: '0x04…',
-   * });
-   *
-   * const handle = await client.convertPosition({
-   *   amount: 'max',
-   *   positionId: noPositionId,
-   * });
-   *
-   * const outcome = await handle.wait();
-   *
-   * // outcome.transactionHash: TxHash
-   * ```
-   */
-  convertPosition(
-    request: PrepareConvertPositionRequest,
-  ): Promise<TransactionHandle>;
-  /**
-   * Composes bucket YES positions into one side of a directional threshold.
-   *
-   * ABOVE consumes the real buckets at or past the line. BELOW consumes the
-   * real buckets before the line and Void. Use `'max'` to compose the minimum
-   * held balance across the basket.
-   *
-   * @throws {@link ComposeThresholdError}
-   * Thrown on failure.
-   *
-   * @example
-   * ```ts
-   * const handle = await client.composeThreshold({
-   *   amount: 'max',
-   *   eventId: '0x04…',
-   *   line: 2,
-   *   side: ThresholdSide.Below,
-   * });
-   *
-   * const outcome = await handle.wait();
-   *
-   * // outcome.transactionHash: TxHash
-   * ```
-   */
-  composeThreshold(
-    request: PrepareComposeThresholdRequest,
-  ): Promise<TransactionHandle>;
-  /**
-   * Decomposes one side of a directional threshold into its bucket YES
-   * positions.
-   *
-   * ABOVE returns the real buckets at or past the line. BELOW returns the real
-   * buckets before the line and Void. Use `'max'` to decompose the full held
-   * balance.
-   *
-   * @throws {@link DecomposeThresholdError}
-   * Thrown on failure.
-   *
-   * @example
-   * ```ts
-   * const handle = await client.decomposeThreshold({
-   *   amount: 'max',
-   *   eventId: '0x04…',
-   *   line: 2,
-   *   side: ThresholdSide.Below,
-   * });
-   *
-   * const outcome = await handle.wait();
-   *
-   * // outcome.transactionHash: TxHash
-   * ```
-   */
-  decomposeThreshold(
-    request: PrepareDecomposeThresholdRequest,
-  ): Promise<TransactionHandle>;
-  /**
-   * Splits collateral and middle-bucket YES positions into ABOVE at `lowLine`
-   * and BELOW at `highLine`.
-   *
-   * Consumes `amount` of collateral and of each real bucket YES position in
-   * `[lowLine, highLine)`. Omit amount or use 'max' for the minimum of
-   * pUSD and every required bucket balance. Amounts use six-decimal bigint base units.
-   * The two position IDs may be in either order; they must identify ABOVE on a
-   * lower threshold and BELOW on a higher threshold in the same directional event.
-   *
-   * @throws {@link SplitDirectionalError}
-   * Thrown on failure.
-   *
-   * @example
-   * ```ts
-   * const handle = await client.splitDirectional(positionIdA, positionIdB, 1_000_000n);
-   *
-   * const outcome = await handle.wait();
-   *
-   * // outcome.transactionHash: TxHash
-   * ```
-   */
-  splitDirectional(
-    positionIdA: string,
-    positionIdB: string,
-    amount?: bigint | 'max',
-  ): Promise<TransactionHandle>;
-  /**
-   * Merges ABOVE at `lowLine` and BELOW at `highLine` into collateral and
-   * middle-bucket YES positions.
-   *
-   * Returns `amount` of collateral and of each real bucket YES position in
-   * `[lowLine, highLine)`. Omit amount or use `'max'` to merge the minimum held balance of
-   * the two threshold positions. Amounts use six-decimal bigint base units.
-   * The two position IDs may be in either order; they must identify ABOVE on a
-   * lower threshold and BELOW on a higher threshold in the same directional event.
-   *
-   * @throws {@link MergeDirectionalError}
-   * Thrown on failure.
-   *
-   * @example
-   * ```ts
-   * const handle = await client.mergeDirectional(positionIdA, positionIdB, 1_000_000n);
-   *
-   * const outcome = await handle.wait();
-   *
-   * // outcome.transactionHash: TxHash
-   * ```
-   */
-  mergeDirectional(
-    positionIdA: string,
-    positionIdB: string,
-    amount?: bigint | 'max',
-  ): Promise<TransactionHandle>;
-  /**
-   * Plans collateral return or directional splits for the authenticated wallet.
-   *
-   * Omit the request to plan Combo return. Use scope `directional` for
-   * directional return. To rebuild threshold positions, use
-   * {@link SecureWalletActions.planSplit | planSplit}.
+   * Plans a collateral return for the authenticated account.
    *
    * The returned plan is an inspectable artifact: review the collateral it
    * releases, the inputs it consumes, and the residual-position impact, and
@@ -684,23 +377,51 @@ export type SecureWalletActions = {
    * } while (plan.truncated);
    * ```
    */
-  planCollateralReturn: SecureWalletActionsPlanCollateralReturn;
+  planCollateralReturn(
+    options?: RequestOptions,
+  ): Promise<CollateralReturnPlanResponse>;
   /**
-   * Plans directional splits that spend pUSD and bucket YES holdings to
-   * rebuild threshold positions.
+   * Plans a collateral return from the authenticated account's directional
+   * positions.
    *
-   * Scope defaults to `'directional_split'`. Set a positive decimal pUSD
-   * limit with up to six fractional digits.
-   * Optionally pass a protocol event ID to limit the plan to one event.
-   * Review the spend and position changes before executing the plan.
+   * The plan lists its operations and ordered calls for review. Execute it with
+   * {@link SecureWalletActions.executeCollateralReturnPlan | executeCollateralReturnPlan};
+   * a plan without calls has nothing to execute. Execute and confirm a
+   * truncated plan before requesting the next one.
    *
-   * @throws {@link PlanSplitError} Thrown on failure.
+   * @throws {@link PlanDirectionalCollateralReturnError}
+   * Thrown on failure.
    *
    * @example
    * ```ts
-   * const plan = await client.planSplit({ maxPusdInput: '25' });
+   * const plan = await client.planDirectionalCollateralReturn();
+   *
    * if (plan.routerCalls.length > 0) {
-   *   const handle = await client.executeSplitPlan({ plan });
+   *   const handle = await client.executeCollateralReturnPlan({ plan });
+   *   await handle.wait();
+   * }
+   * ```
+   */
+  planDirectionalCollateralReturn(
+    options?: RequestOptions,
+  ): Promise<DirectionalCollateralReturnPlanResponse>;
+  /**
+   * Plans directional splits that spend up to `maxSpend` pUSD, with bucket YES
+   * positions, to rebuild threshold positions. Requires an owner signer.
+   *
+   * Execute the plan with
+   * {@link SecureWalletActions.executeCollateralReturnPlan | executeCollateralReturnPlan}.
+   * After a truncated plan confirms, plan again with the remaining budget.
+   *
+   * @throws {@link PlanSplitError}
+   * Thrown on failure.
+   *
+   * @example
+   * ```ts
+   * const plan = await client.planSplit({ maxSpend: 25 });
+   *
+   * if (plan.routerCalls.length > 0) {
+   *   const handle = await client.executeCollateralReturnPlan({ plan });
    *   await handle.wait();
    * }
    * ```
@@ -708,26 +429,80 @@ export type SecureWalletActions = {
   planSplit(
     request: PlanSplitRequest,
     options?: RequestOptions,
-  ): Promise<DirectionalSplitPlanResponse>;
+  ): Promise<DirectionalCollateralReturnPlanResponse>;
   /**
-   * Signs and executes the ordered calls from a split plan as one wallet
-   * transaction. Call `wait()` on the returned handle to confirm execution.
+   * Prepares the signing steps for {@link SecureWalletActions.splitDirectional | splitDirectional}.
+   * Does not submit until the workflow is advanced.
    *
-   * @throws {@link ExecuteSplitPlanError} Thrown on failure.
+   * @throws {@link PrepareSplitDirectionalError}
+   * Thrown on failure.
    */
-  executeSplitPlan(
-    request: ExecuteSplitPlanRequest,
+  prepareSplitDirectional(
+    request: PrepareSplitDirectionalRequest,
+  ): Promise<SplitDirectionalWorkflow>;
+  /**
+   * Splits pUSD and the YES positions of every bucket between two threshold
+   * lines into ABOVE at the lower line and BELOW at the higher line.
+   *
+   * Omit `amount` to split the most the wallet's balances allow.
+   *
+   * @throws {@link SplitDirectionalError}
+   * Thrown on failure.
+   *
+   * @example
+   * ```ts
+   * const handle = await client.splitDirectional({
+   *   abovePositionId,
+   *   belowPositionId,
+   *   amount: 1_000_000n,
+   * });
+   * await handle.wait();
+   * ```
+   */
+  splitDirectional(
+    request: PrepareSplitDirectionalRequest,
+  ): Promise<TransactionHandle>;
+  /**
+   * Prepares the signing steps for {@link SecureWalletActions.mergeDirectional | mergeDirectional}.
+   * Does not submit until the workflow is advanced.
+   *
+   * @throws {@link PrepareMergeDirectionalError}
+   * Thrown on failure.
+   */
+  prepareMergeDirectional(
+    request: PrepareMergeDirectionalRequest,
+  ): Promise<MergeDirectionalWorkflow>;
+  /**
+   * Merges ABOVE at the lower line and BELOW at the higher line into pUSD and
+   * the YES positions of every bucket between them.
+   *
+   * Omit `amount` to merge the smaller of the two threshold balances.
+   *
+   * @throws {@link MergeDirectionalError}
+   * Thrown on failure.
+   *
+   * @example
+   * ```ts
+   * const handle = await client.mergeDirectional({
+   *   abovePositionId,
+   *   belowPositionId,
+   * });
+   * await handle.wait();
+   * ```
+   */
+  mergeDirectional(
+    request: PrepareMergeDirectionalRequest,
   ): Promise<TransactionHandle>;
   /**
    * Executes a collateral return plan for the authenticated account.
    *
-   * Execution signs the plan's ordered calls as one wallet transaction. Set up
-   * the required approvals before executing. An empty directional plan has
-   * nothing to sign or submit.
+   * Execution signs and submits the exact calls carried by the plan, as one
+   * wallet transaction; nothing is recomputed on the client, and no approval
+   * transactions are run implicitly.
    * Confirmation stays explicit through the returned handle's `wait()`.
    *
-   * If wallet state changed since planning, request a fresh plan after a 409
-   * rejection.
+   * If wallet state changed since the plan was created, the service rejects
+   * the submission; request a fresh plan and execute that instead.
    *
    * @throws {@link ExecuteCollateralReturnPlanError}
    * Thrown on failure.
@@ -785,26 +560,16 @@ export function walletActions(
     splitPosition: splitPosition.bind(null, client),
     mergePositions: mergePositions.bind(null, client),
     redeemPositions: redeemPositions.bind(null, client),
-    prepareComposeThreshold: prepareComposeThreshold.bind(null, client),
-    prepareDecomposeThreshold: prepareDecomposeThreshold.bind(null, client),
-    prepareSplitDirectional: prepareSplitDirectional.bind(null, client),
-    prepareMergeDirectional: prepareMergeDirectional.bind(null, client),
-    prepareSplitEventPositions: prepareSplitEventPositions.bind(null, client),
-    prepareMergeEventPositions: prepareMergeEventPositions.bind(null, client),
-    prepareConvertPosition: prepareConvertPosition.bind(null, client),
-    splitEventPositions: splitEventPositions.bind(null, client),
-    mergeEventPositions: mergeEventPositions.bind(null, client),
-    convertPosition: convertPosition.bind(null, client),
-    composeThreshold: composeThreshold.bind(null, client),
-    decomposeThreshold: decomposeThreshold.bind(null, client),
-    splitDirectional: splitDirectional.bind(null, client),
-    mergeDirectional: mergeDirectional.bind(null, client),
-    planCollateralReturn: planCollateralReturn.bind(
+    planCollateralReturn: planCollateralReturn.bind(null, client),
+    planDirectionalCollateralReturn: planDirectionalCollateralReturn.bind(
       null,
       client,
-    ) as SecureWalletActionsPlanCollateralReturn,
+    ),
     planSplit: planSplit.bind(null, client),
-    executeSplitPlan: executeSplitPlan.bind(null, client),
+    prepareSplitDirectional: prepareSplitDirectional.bind(null, client),
+    splitDirectional: splitDirectional.bind(null, client),
+    prepareMergeDirectional: prepareMergeDirectional.bind(null, client),
+    mergeDirectional: mergeDirectional.bind(null, client),
     executeCollateralReturnPlan: executeCollateralReturnPlan.bind(null, client),
   };
 }
@@ -835,56 +600,29 @@ export type {
   CollateralReturnRouterCall,
   DirectionalCollateralReturnOperation,
   DirectionalCollateralReturnPlanResponse,
-  DirectionalCollateralReturnScope,
-  DirectionalSplitPlanResponse,
   ExecuteCollateralReturnPlanRequest,
-  ExecuteSplitPlanRequest,
-  PlanCollateralReturnRequest,
-  PlanCombosCollateralReturnRequest,
-  PlanDirectionalCollateralReturnRequest,
   PlanSplitRequest,
 } from '../actions/collateral-return';
 export {
   CollateralReturnKnownOperationKind,
+  CollateralReturnScope,
   ExecuteCollateralReturnPlanError,
-  ExecuteSplitPlanError,
   PlanCollateralReturnError,
+  PlanDirectionalCollateralReturnError,
   PlanSplitError,
 } from '../actions/collateral-return';
 export type {
-  ComposeThresholdWorkflow,
-  DecomposeThresholdWorkflow,
   MergeDirectionalWorkflow,
-  PrepareComposeThresholdRequest,
-  PrepareDecomposeThresholdRequest,
+  PrepareMergeDirectionalRequest,
+  PrepareSplitDirectionalRequest,
   SplitDirectionalWorkflow,
 } from '../actions/directional';
 export {
-  ComposeThresholdError,
-  DecomposeThresholdError,
   MergeDirectionalError,
-  PrepareComposeThresholdError,
-  PrepareDecomposeThresholdError,
   PrepareMergeDirectionalError,
   PrepareSplitDirectionalError,
   SplitDirectionalError,
 } from '../actions/directional';
-export type {
-  ConvertPositionWorkflow,
-  MergeEventPositionsWorkflow,
-  PrepareConvertPositionRequest,
-  PrepareMergeEventPositionsRequest,
-  PrepareSplitEventPositionsRequest,
-  SplitEventPositionsWorkflow,
-} from '../actions/event-positions';
-export {
-  ConvertPositionError,
-  MergeEventPositionsError,
-  PrepareConvertPositionError,
-  PrepareMergeEventPositionsError,
-  PrepareSplitEventPositionsError,
-  SplitEventPositionsError,
-} from '../actions/event-positions';
 export type {
   ConvertWorkflow,
   HorizontalMergeWorkflow,

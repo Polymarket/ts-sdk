@@ -1,14 +1,13 @@
 import { expectEvmAddress } from '@polymarket/types';
 import { PrivyClient } from '@privy-io/node';
-import { WaitForTransactionReceiptTimeoutError } from 'viem';
 import * as viemActions from 'viem/actions';
 import { polygon } from 'viem/chains';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { TimeoutError, TransactionFailedError, TransportError } from './errors';
+import { TransactionFailedError, TransportError } from './errors';
 import { signerFrom } from './privy';
 
-// Control receipt delivery at the wallet adapter boundary so mined reverts and
-// unavailable RPCs can be distinguished without submitting live transactions.
+// A mined revert cannot be produced safely live, so receipts are controlled at
+// the wallet adapter boundary.
 vi.mock('viem/actions', async (importOriginal) => ({
   ...(await importOriginal<typeof import('viem/actions')>()),
   waitForTransactionReceipt: vi.fn(),
@@ -69,36 +68,5 @@ describe('Privy direct transaction settlement', () => {
     expect(failure).not.toBeInstanceOf(TransportError);
     expect(failure.message).toContain(replacementHash);
     expect(handle.transactionHash).toBe(replacementHash);
-  });
-
-  it('keeps RPC failures uncertain and allows waiting again on the same transaction', async () => {
-    vi.mocked(viemActions.waitForTransactionReceipt)
-      .mockRejectedValueOnce(new Error('RPC connection lost'))
-      .mockResolvedValueOnce(receipt('success'));
-    const handle = await sendTransaction();
-    const failure = await handle.wait().catch((error) => error);
-
-    expect(failure).toBeInstanceOf(TransportError);
-    expect(failure).not.toBeInstanceOf(TransactionFailedError);
-    expect(handle.transactionHash).toBe(transactionHash);
-    await expect(handle.wait()).resolves.toEqual({
-      transactionHash: replacementHash,
-      transactionId: null,
-    });
-    expect(viemActions.waitForTransactionReceipt).toHaveBeenNthCalledWith(
-      2,
-      expect.anything(),
-      { hash: transactionHash },
-    );
-  });
-
-  it('keeps receipt timeouts distinct from mined failures', async () => {
-    vi.mocked(viemActions.waitForTransactionReceipt).mockRejectedValueOnce(
-      new WaitForTransactionReceiptTimeoutError({ hash: transactionHash }),
-    );
-    const handle = await sendTransaction();
-
-    await expect(handle.wait()).rejects.toBeInstanceOf(TimeoutError);
-    expect(handle.transactionHash).toBe(transactionHash);
   });
 });

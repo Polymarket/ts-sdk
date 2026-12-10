@@ -4,10 +4,7 @@ import type {
   PositionId,
   TokenId,
 } from '@polymarket/bindings';
-import {
-  type DirectionalEventId,
-  ThresholdSide,
-} from '@polymarket/bindings/protocol';
+import type { DirectionalEventId } from '@polymarket/bindings/protocol';
 import { type EvmAddress, type HexString, invariant } from '@polymarket/types';
 import * as AbiFunction from 'ox/AbiFunction';
 import * as AbiParameters from 'ox/AbiParameters';
@@ -23,7 +20,6 @@ import type { TransactionCall } from './types';
 const BYTES31_HEX_LENGTH = 64;
 const PROTOCOL_V2_CONDITION_ID_BYTES31_PATTERN = /^0x[0-9a-fA-F]{62}$/;
 const PROTOCOL_V2_CONDITION_ID_BYTES32_PATTERN = /^0x[0-9a-fA-F]{64}$/;
-const PROTOCOL_V2_EVENT_ID_BYTES29_PATTERN = /^0x[0-9a-fA-F]{58}$/;
 const ZERO_BYTES32 =
   '0x0000000000000000000000000000000000000000000000000000000000000000';
 const ERC20_APPROVE_FUNCTION = AbiFunction.from(
@@ -85,12 +81,6 @@ const ROUTER_MERGE_FUNCTION = AbiFunction.from(
 );
 const ROUTER_REDEEM_FUNCTION = AbiFunction.from(
   'function redeem(bytes31 conditionId, uint256 outcomeIndex, uint256 amount)',
-);
-const ROUTER_COMPOSE_THRESHOLD_FUNCTION = AbiFunction.from(
-  'function composeThreshold(bytes29 eventId, uint256 line, uint8 side, uint256 amount)',
-);
-const ROUTER_DECOMPOSE_THRESHOLD_FUNCTION = AbiFunction.from(
-  'function decomposeThreshold(bytes29 eventId, uint256 line, uint8 side, uint256 amount)',
 );
 const ROUTER_MERGE_DIRECTIONAL_FUNCTION = AbiFunction.from(
   'function mergeDirectional(bytes29 eventId, uint256 lowLine, uint256 highLine, uint256 amount)',
@@ -571,71 +561,9 @@ export function routerRedeemCall(
   };
 }
 
-export type RouterComposeThresholdCallError = UserInputError;
-export const RouterComposeThresholdCallError = makeErrorGuard(UserInputError);
-
-/**
- * Creates a transaction call for Router `composeThreshold(bytes29,uint256,uint8,uint256)`.
- * ABOVE maps to outcome 0 and BELOW maps to outcome 1.
- *
- * @throws {@link RouterComposeThresholdCallError}
- * Thrown when the event ID, line, side, or amount is invalid.
- */
-export function routerComposeThresholdCall(
-  routerAddress: EvmAddress,
-  eventId: DirectionalEventId,
-  line: number,
-  side: ThresholdSide,
-  amount: bigint,
-): TransactionCall {
-  return {
-    data: AbiFunction.encodeData(ROUTER_COMPOSE_THRESHOLD_FUNCTION, [
-      normalizeProtocolV2EventId(eventId),
-      expectLine(line, 'Threshold line'),
-      encodeThresholdSide(side),
-      expectUint256(amount, 'Threshold amount'),
-    ]),
-    to: routerAddress,
-  };
-}
-
-export type RouterDecomposeThresholdCallError = UserInputError;
-export const RouterDecomposeThresholdCallError = makeErrorGuard(UserInputError);
-
-/**
- * Creates a transaction call for Router `decomposeThreshold(bytes29,uint256,uint8,uint256)`.
- * ABOVE maps to outcome 0 and BELOW maps to outcome 1.
- *
- * @throws {@link RouterDecomposeThresholdCallError}
- * Thrown when the event ID, line, side, or amount is invalid.
- */
-export function routerDecomposeThresholdCall(
-  routerAddress: EvmAddress,
-  eventId: DirectionalEventId,
-  line: number,
-  side: ThresholdSide,
-  amount: bigint,
-): TransactionCall {
-  return {
-    data: AbiFunction.encodeData(ROUTER_DECOMPOSE_THRESHOLD_FUNCTION, [
-      normalizeProtocolV2EventId(eventId),
-      expectLine(line, 'Threshold line'),
-      encodeThresholdSide(side),
-      expectUint256(amount, 'Threshold amount'),
-    ]),
-    to: routerAddress,
-  };
-}
-
-export type RouterMergeDirectionalCallError = UserInputError;
-export const RouterMergeDirectionalCallError = makeErrorGuard(UserInputError);
-
 /**
  * Creates a transaction call for Router `mergeDirectional(bytes29,uint256,uint256,uint256)`.
- * Produces collateral and the middle bucket YES basket.
- *
- * @throws {@link RouterMergeDirectionalCallError}
- * Thrown when the event ID, lines, or amount is invalid.
+ * @internal
  */
 export function routerMergeDirectionalCall(
   routerAddress: EvmAddress,
@@ -646,24 +574,18 @@ export function routerMergeDirectionalCall(
 ): TransactionCall {
   return {
     data: AbiFunction.encodeData(ROUTER_MERGE_DIRECTIONAL_FUNCTION, [
-      normalizeProtocolV2EventId(eventId),
-      expectLine(lowLine, 'Low line'),
-      expectLine(highLine, 'High line'),
-      expectUint256(amount, 'Directional amount'),
+      eventId,
+      BigInt(lowLine),
+      BigInt(highLine),
+      amount,
     ]),
     to: routerAddress,
   };
 }
 
-export type RouterSplitDirectionalCallError = UserInputError;
-export const RouterSplitDirectionalCallError = makeErrorGuard(UserInputError);
-
 /**
  * Creates a transaction call for Router `splitDirectional(bytes29,uint256,uint256,uint256)`.
- * Consumes collateral and the middle bucket YES basket.
- *
- * @throws {@link RouterSplitDirectionalCallError}
- * Thrown when the event ID, lines, or amount is invalid.
+ * @internal
  */
 export function routerSplitDirectionalCall(
   routerAddress: EvmAddress,
@@ -674,10 +596,10 @@ export function routerSplitDirectionalCall(
 ): TransactionCall {
   return {
     data: AbiFunction.encodeData(ROUTER_SPLIT_DIRECTIONAL_FUNCTION, [
-      normalizeProtocolV2EventId(eventId),
-      expectLine(lowLine, 'Low line'),
-      expectLine(highLine, 'High line'),
-      expectUint256(amount, 'Directional amount'),
+      eventId,
+      BigInt(lowLine),
+      BigInt(highLine),
+      amount,
     ]),
     to: routerAddress,
   };
@@ -801,42 +723,6 @@ function normalizeProtocolV2ConditionId(
   throw new UserInputError(
     'Protocol v2 condition ID must be bytes31, or bytes32 with a binary outcome byte',
   );
-}
-
-function normalizeProtocolV2EventId(eventId: DirectionalEventId): HexString {
-  if (PROTOCOL_V2_EVENT_ID_BYTES29_PATTERN.test(eventId)) {
-    return eventId.toLowerCase() as HexString;
-  }
-
-  if (
-    PROTOCOL_V2_CONDITION_ID_BYTES32_PATTERN.test(eventId) &&
-    eventId.endsWith('000000')
-  ) {
-    return eventId.slice(0, 60).toLowerCase() as HexString;
-  }
-
-  throw new UserInputError(
-    'Protocol v2 event ID must be bytes29, or bytes32 with three zero padding bytes',
-  );
-}
-
-function expectLine(line: number, label: string): bigint {
-  if (!Number.isSafeInteger(line) || line < 0) {
-    throw new UserInputError(`${label} must be a non-negative safe integer`);
-  }
-
-  return BigInt(line);
-}
-
-function encodeThresholdSide(side: ThresholdSide): 0 | 1 {
-  switch (side) {
-    case ThresholdSide.Above:
-      return 0;
-    case ThresholdSide.Below:
-      return 1;
-    default:
-      throw new UserInputError('Threshold side must be above or below');
-  }
 }
 
 function expectProtocolV2OutcomeIndex(outcomeIndex: 0 | 1): 0 | 1 {

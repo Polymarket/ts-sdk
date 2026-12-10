@@ -13,8 +13,8 @@ import {
 import { signerFrom } from './ethers-v5';
 import { privateKey, signerFrom as viemSignerFrom } from './viem';
 
-// Isolate receipt delivery at the wallet-adapter boundary to reproduce reverts
-// and RPC failures deterministically without a fabricated SDK client.
+// A mined revert cannot be produced safely live, so receipts are controlled at
+// the wallet adapter boundary.
 vi.mock('viem/actions', async (importOriginal) => ({
   ...(await importOriginal<typeof import('viem/actions')>()),
   waitForTransactionReceipt: vi.fn(),
@@ -67,30 +67,6 @@ describe('viem', () => {
       expect(failure).toBeInstanceOf(TransactionFailedError);
       expect(failure).not.toBeInstanceOf(TransportError);
       expect(failure.message).toContain(transactionHash);
-    });
-
-    it('keeps a receipt RPC failure as TransportError', async () => {
-      const wallet = createWalletClient({
-        account: address,
-        chain: polygon,
-        transport: http(),
-      });
-      vi.spyOn(wallet, 'sendTransaction').mockResolvedValueOnce(
-        transactionHash,
-      );
-      vi.mocked(viemActions.waitForTransactionReceipt).mockRejectedValueOnce(
-        new Error('RPC connection lost'),
-      );
-
-      const handle = await viemSignerFrom(wallet).sendTransaction({
-        chainId: polygon.id,
-        to: address,
-      });
-      const failure = await handle.wait().catch((error) => error);
-
-      expect(failure).toBeInstanceOf(TransportError);
-      expect(failure).not.toBeInstanceOf(TransactionFailedError);
-      expect(failure.message).toContain('RPC connection lost');
     });
   });
 

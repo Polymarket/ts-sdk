@@ -3,11 +3,6 @@
 '@polymarket/client': minor
 ---
 
-Support directional events: derive bucket, Void, and threshold position IDs, split and merge an event's complete bucket set, convert bucket NO positions, compose and decompose thresholds, and split and merge between two threshold lines. Directional conditions work with `splitPosition`, `mergePositions`, and `redeemPositions` without a market listing, and with condition filters. Add the `ATOMIC_DIRECTIONAL` and `INCREMENTAL_DIRECTIONAL` resolution types.
+Support directional events. `planDirectionalCollateralReturn()` and `planSplit({ maxSpend, eventId? })` plan directional collateral return and threshold splits, and `executeCollateralReturnPlan()` executes them as one wallet transaction. `splitDirectional()` and `mergeDirectional()` act on an ABOVE/BELOW threshold pair. `splitPosition`, `mergePositions` and `redeemPositions` accept directional condition IDs, and directional split and merge activity rows parse with their `eventId`. Adds the `ATOMIC_DIRECTIONAL` and `INCREMENTAL_DIRECTIONAL` resolution types. `planCollateralReturn()` accepts request options.
 
-Expose `mergeDirectional(positionIdA, positionIdB, amount?)` and `splitDirectional(positionIdA, positionIdB, amount?)`, accepting ABOVE on a lower line and BELOW on a higher line in either argument order. The SDK derives the event and line indices locally. Optional amounts are bigint values in six-decimal base units or `'max'`; omission defaults to fresh maximum balances, including collateral checks for splits. The corresponding `prepare*` methods use the same arguments. Add `decodePositionId`, custom-signing workflows, and the four dedicated directional activity types with event-level and threshold-level models.
-
-Use `planCollateralReturn()` and `executeCollateralReturnPlan()` for directional return, or `planSplit()` and `executeSplitPlan()` to rebuild thresholds. The no-argument plan still returns a Combo
-plan. Directional plans contain ordered Router calls and operation details for
-review before signing a single wallet batch. Split plans take a decimal pUSD
-spend cap and an optional protocol event ID.
+Custom signing loops that switch exhaustively over `CompleteWorkflowRequest` must handle the new `sendSplitDirectionalTransaction` and `sendMergeDirectionalTransaction` kinds.

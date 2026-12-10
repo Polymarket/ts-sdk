@@ -7,18 +7,12 @@ import {
   toPositionId,
 } from '../shared';
 
-/** Side of a directional threshold instrument. */
-export enum ThresholdSide {
-  Above = 'above',
-  Below = 'below',
-}
-
-export const ThresholdSideSchema = z.enum(ThresholdSide);
-
 /** Canonical bytes29 protocol event ID of a directional event. */
 export type DirectionalEventId = Tagged<HexString, 'DirectionalEventId'>;
 
-const DIRECTIONAL_MODULE_ID = 4;
+/** Protocol module ID of directional events, in the top byte of their IDs. */
+export const DIRECTIONAL_MODULE_ID = 4;
+
 const UINT256_MAX = (1n << 256n) - 1n;
 const UINT16_MASK = 0xffffn;
 const RESERVED_BITS_MASK = ((1n << 64n) - 1n) << 40n;
@@ -26,26 +20,12 @@ const THRESHOLD_FLAG = 0x8000;
 const THRESHOLD_INDEX_MASK = 0x7fff;
 const MAX_BUCKET_COUNT = 0x7fff;
 
-export type DecodedDirectionalEventId = {
-  /** Number of real buckets. The Void bucket has index `bucketCount`. */
-  bucketCount: number;
-};
-
-export type DecodedDirectionalConditionId = {
-  eventId: DirectionalEventId;
-  /** Number of real buckets. The Void bucket has index `bucketCount`. */
-  bucketCount: number;
-  /** Raw uint16 descriptor, including the threshold flag. */
-  conditionIndex: number;
-};
-
-export type DecodedDirectionalPositionId = DecodedDirectionalConditionId & {
-  conditionId: ConditionId;
-  outcomeIndex: 0 | 1;
-};
-
 function bucketCountOf(value: bigint): number {
   return Number((value >> 104n) & UINT16_MASK);
+}
+
+function conditionIndexOf(value: bigint): number {
+  return Number((value >> 8n) & UINT16_MASK);
 }
 
 // `value` is the 32-byte position-ID layout. Reserved bits 40-103 must be zero.
@@ -63,7 +43,7 @@ function hasDirectionalConditionDescriptor(value: bigint): boolean {
   if (!isDirectionalIdentity(value)) return false;
 
   const bucketCount = bucketCountOf(value);
-  const conditionIndex = Number((value >> 8n) & UINT16_MASK);
+  const conditionIndex = conditionIndexOf(value);
   if ((conditionIndex & THRESHOLD_FLAG) === 0) {
     return conditionIndex <= bucketCount;
   }
@@ -106,6 +86,11 @@ export const DirectionalConditionIdSchema = z
     'Expected a directional condition ID',
   );
 
+/** Returns whether a value is a valid directional condition ID. */
+export function isDirectionalConditionId(value: string): boolean {
+  return DirectionalConditionIdSchema.safeParse(value).success;
+}
+
 /** Validates a decimal directional bucket, Void, or threshold position ID. */
 export const DirectionalPositionIdSchema = z
   .string()
@@ -119,68 +104,40 @@ export const DirectionalPositionIdSchema = z
   )
   .transform((value) => toPositionId(value.toString()));
 
-/** Decodes a validated directional event ID. */
-export function decodeDirectionalEventId(
-  eventId: DirectionalEventId,
-): DecodedDirectionalEventId {
-  return { bucketCount: bucketCountOf(BigInt(`${eventId}000000`)) };
-}
-
-/** Decodes a validated bytes31 directional condition ID. */
-export function decodeDirectionalConditionId(
-  conditionId: ConditionId,
-): DecodedDirectionalConditionId {
-  const value = BigInt(`${conditionId}00`);
-  return {
-    eventId: conditionId.slice(0, 60) as DirectionalEventId,
-    bucketCount: bucketCountOf(value),
-    conditionIndex: Number((value >> 8n) & UINT16_MASK),
-  };
-}
+export type DecodedDirectionalPositionId = {
+  eventId: DirectionalEventId;
+  conditionId: ConditionId;
+  /** Ordinal threshold line; absent for bucket and Void positions. */
+  line?: number;
+  /** 0 is YES or ABOVE; 1 is NO or BELOW. */
+  outcomeIndex: 0 | 1;
+};
 
 /** Decodes a validated decimal directional position ID. */
 export function decodeDirectionalPositionId(
   positionId: PositionId,
 ): DecodedDirectionalPositionId {
   const value = BigInt(positionId);
-  const conditionId = toConditionId(
-    `0x${value.toString(16).padStart(64, '0').slice(0, 62)}`,
-  );
+  const hex = value.toString(16).padStart(64, '0');
+  const conditionIndex = conditionIndexOf(value);
   return {
-    ...decodeDirectionalConditionId(conditionId),
-    conditionId,
+    eventId: `0x${hex.slice(0, 58)}` as DirectionalEventId,
+    conditionId: toConditionId(`0x${hex.slice(0, 62)}`),
+    ...((conditionIndex & THRESHOLD_FLAG) === 0
+      ? {}
+      : { line: conditionIndex & THRESHOLD_INDEX_MASK }),
     outcomeIndex: Number(value & 0xffn) as 0 | 1,
   };
 }
 
-/**
- * Derives the bucket condition at a validated index. Index `bucketCount` is
- * the Void bucket.
- */
-export function deriveBucketConditionId(
+/** Derives the YES position of a real bucket at a validated index. */
+export function deriveBucketYesPositionId(
   eventId: DirectionalEventId,
   bucketIndex: number,
-): ConditionId {
-  return deriveConditionId(eventId, bucketIndex);
-}
-
-/** Derives the threshold condition at a validated ordinal line. */
-export function deriveThresholdConditionId(
-  eventId: DirectionalEventId,
-  line: number,
-): ConditionId {
-  return deriveConditionId(eventId, THRESHOLD_FLAG | line);
-}
-
-/** Derives one side of the threshold at a validated ordinal line. */
-export function deriveThresholdPositionId(
-  eventId: DirectionalEventId,
-  line: number,
-  side: ThresholdSide,
 ): PositionId {
   return deriveOutcomePositionId(
-    deriveThresholdConditionId(eventId, line),
-    side === ThresholdSide.Above ? 0 : 1,
+    toConditionId(`${eventId}${bucketIndex.toString(16).padStart(4, '0')}`),
+    0,
   );
 }
 
@@ -195,51 +152,4 @@ export function deriveOutcomePositionId(
   return toPositionId(
     (BigInt(`${conditionId}00`) | BigInt(outcomeIndex)).toString(),
   );
-}
-
-function deriveConditionId(
-  eventId: DirectionalEventId,
-  conditionIndex: number,
-): ConditionId {
-  return toConditionId(
-    `${eventId}${conditionIndex.toString(16).padStart(4, '0')}`,
-  );
-}
-
-/** A decoded module-4 position. Indices are ordinals, not scalar line values. */
-export type DecodedDirectionalInstrument = {
-  moduleId: 4;
-  eventId: DirectionalEventId;
-  conditionId: ConditionId;
-  bucketCount: number;
-} & (
-  | { kind: 'line'; index: number; side: 'above' | 'below' }
-  | { kind: 'bucket' | 'void'; index: number; side: 'yes' | 'no' }
-);
-
-/** Decodes a validated directional position into its instrument and economic side. */
-export function decodeDirectionalInstrument(
-  positionId: PositionId,
-): DecodedDirectionalInstrument {
-  const position = decodeDirectionalPositionId(positionId);
-  const base = {
-    moduleId: 4 as const,
-    eventId: position.eventId,
-    conditionId: position.conditionId,
-    bucketCount: position.bucketCount,
-  };
-  if ((position.conditionIndex & 0x8000) !== 0) {
-    return {
-      ...base,
-      kind: 'line',
-      index: position.conditionIndex & 0x7fff,
-      side: position.outcomeIndex === 0 ? 'above' : 'below',
-    };
-  }
-  return {
-    ...base,
-    kind: position.conditionIndex === position.bucketCount ? 'void' : 'bucket',
-    index: position.conditionIndex,
-    side: position.outcomeIndex === 0 ? 'yes' : 'no',
-  };
 }
