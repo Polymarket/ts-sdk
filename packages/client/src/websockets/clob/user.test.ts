@@ -43,6 +43,7 @@ describe('ClobUserWebSocketManager', () => {
   });
 
   afterAll(() => {
+    session.close();
     server.close();
   });
 

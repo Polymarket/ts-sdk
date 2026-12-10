@@ -2,8 +2,8 @@ import { expectEvmAddress } from '@polymarket/types';
 import type { WebSocketLink } from 'msw';
 import type { SetupServerApi } from 'msw/node';
 import { expect, vi } from 'vitest';
+import { testBearerSession } from '../../tests/session-fixture';
 import { TransportError } from '../errors';
-import { AuthSession } from '../session';
 
 export type CapturedConnection = {
   close(): Promise<void>;
@@ -123,8 +123,8 @@ export async function expectDropsUnknownFrame<TEvent>(
 }
 
 /** A bearer session for socket tests. */
-export function testSession(): AuthSession {
-  return new AuthSession({
+export function testSession(): ReturnType<typeof testBearerSession> {
+  return testBearerSession({
     identity: {
       signer: expectEvmAddress('0x0000000000000000000000000000000000000001'),
     },

@@ -174,24 +174,28 @@ describe('price authentication', () => {
     ).not.toContain('cl-key-0001');
     await Promise.all(handles.map((handle) => handle.close()));
     await pool.close();
+    session.close();
   });
 });
 
 describe('price channel lifecycle', () => {
   let pool: SocketPool;
+  let session: ReturnType<typeof testSession>;
   beforeEach(() => {
     vi.useFakeTimers();
     vi.spyOn(Math, 'random').mockReturnValue(0.5);
     TestWebSocket.connections = [];
     TestWebSocket.servedProvider = () => undefined;
     vi.stubGlobal('WebSocket', TestWebSocket);
+    session = testSession();
     pool = new SocketPool({
       url: 'wss://example.test/prices',
-      session: testSession(),
+      session,
     });
   });
   afterEach(async () => {
     await pool.close();
+    session.close();
     expect(
       TestWebSocket.connections.every(
         (socket) => socket.readyState === TestWebSocket.CLOSED,

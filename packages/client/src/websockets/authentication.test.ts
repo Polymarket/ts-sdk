@@ -1,8 +1,8 @@
 import type { BearerCredentials, TokenResponse } from '@polymarket/bindings';
 import { expectEvmAddress } from '@polymarket/types';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { testBearerSession } from '../../tests/session-fixture';
 import { RequestRejectedError } from '../errors';
-import { AuthSession } from '../session';
 import { SocketAuthentication } from './authentication';
 
 const identity = {
@@ -21,7 +21,7 @@ describe('acknowledged socket lifecycle', () => {
     vi.useFakeTimers();
     const original = pair();
     const replacement = pair(1);
-    const session = new AuthSession({
+    const session = testBearerSession({
       identity,
       expiresIn: 60,
       credentials: original,
@@ -57,7 +57,7 @@ describe('acknowledged socket lifecycle', () => {
     vi.useFakeTimers();
     const original = pair();
     let sequence = 0;
-    const session = new AuthSession({
+    const session = testBearerSession({
       identity,
       expiresIn: 60,
       credentials: original,
@@ -90,7 +90,7 @@ describe('acknowledged socket lifecycle', () => {
     vi.useFakeTimers();
     const original = pair();
     let sequence = 0;
-    const session = new AuthSession({
+    const session = testBearerSession({
       identity,
       expiresIn: 60,
       credentials: original,
@@ -125,7 +125,7 @@ describe('acknowledged socket lifecycle', () => {
   ])('bounds unavailable retries and cancels backoff (stop early: %s)', async (stopEarly) => {
     vi.useFakeTimers();
     const original = pair();
-    const session = new AuthSession({
+    const session = testBearerSession({
       identity,
       expiresIn: 60,
       credentials: original,
@@ -159,7 +159,7 @@ describe('acknowledged socket lifecycle', () => {
     const original = pair();
     const deferred = Promise.withResolvers<TokenResponse>();
     const refresh = vi.fn(() => deferred.promise);
-    const session = new AuthSession({
+    const session = testBearerSession({
       identity,
       expiresIn: 1,
       credentials: original,
@@ -172,11 +172,13 @@ describe('acknowledged socket lifecycle', () => {
       expired: vi.fn(),
     });
     const connecting = socket.prepare();
-    const http = session.ready();
+    const http = session.prepare();
     const updated = pair(1);
     deferred.resolve({ ...updated, identity, expiresIn: 900 });
     await expect(connecting).resolves.toEqual(updated);
-    await expect(http).resolves.toEqual(updated);
+    await expect(http).resolves.toEqual({
+      headers: { Authorization: `Bearer ${updated.accessToken}` },
+    });
     expect(refresh).toHaveBeenCalledTimes(1);
     socket.stop();
     session.close();

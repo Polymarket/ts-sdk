@@ -3,7 +3,7 @@
 "@polymarket/client": minor
 ---
 
-Add cookie-mode public and secure clients. Cookie login, migration, and wallet binding return `null`. When the session lookup returns 401, cookie-mode restoration refreshes once and repeats the lookup. Read the signer and bound wallet from `secureClient.identity`. Clients use server-issued identity and expiry for both delivery modes. Order submission reads the optional CLOB key ID from that identity.
+Add cookie-mode public and secure clients. Cookie login, migration, and wallet binding return `null`. When the session lookup returns 401, cookie-mode restoration refreshes once and repeats the lookup. Read the signer and bound wallet from `secureClient.identity`. Authenticated requests check the server-issued expiry before sending. A 401 with `expired_access_token` triggers one refresh and one replay in either delivery mode. Order submission reads the optional CLOB key ID from that identity.
 
 The experimental standalone bearer login is now internal. Use `createSecureClient({ signer })` and read `secureClient.credentials` instead.
 

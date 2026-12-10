@@ -13,7 +13,7 @@ import {
   RequestRejectedError,
   TransportError,
 } from '../../errors';
-import type { AuthSession } from '../../session';
+import type { BearerSocketSession } from '../authentication';
 import { SocketAuthentication } from '../authentication';
 import { PolyboltWebSocketHeartbeat } from '../heartbeat';
 import { WebSocketConnection } from '../lifecycle';
@@ -39,7 +39,7 @@ type PendingOp = {
 export type PolyboltConnectionOptions = {
   url: string;
   headers?: Record<string, string>;
-  session: AuthSession;
+  session: BearerSocketSession;
   provider?: PriceProvider;
   apiKey?: string;
 };

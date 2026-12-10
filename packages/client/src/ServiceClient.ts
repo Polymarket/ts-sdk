@@ -47,6 +47,12 @@ export type RequestHeadersResolver = (
   request: ServiceRequest,
 ) => Promise<HeadersInit>;
 
+type PreparedAuth = Pick<RequestInit, 'headers' | 'credentials'>;
+/** @internal */
+export type SendRequest = (
+  prepare?: () => Promise<PreparedAuth>,
+) => Promise<Response>;
+
 export type ServiceClientConfig = {
   credentials?: RequestCredentials;
   fetch?: Fetch;
@@ -634,68 +640,98 @@ export class ServiceClient {
       );
     }
     const request = this.#createRequest(method, path, options);
-    const resolvedHeaders = await withAbort(
-      Promise.resolve(this.#resolveHeaders?.(request)),
-      options.signal,
-    );
-    assertNotAborted(options.signal);
-    const headers = this.#mergeHeaders(
-      this.#headers,
-      request.headers,
-      resolvedHeaders,
-    );
+    const baseHeaders = this.#mergeHeaders(this.#headers, request.headers);
+    if (request.body !== undefined && !baseHeaders.has('content-type'))
+      baseHeaders.set('content-type', 'application/json');
+    // The original send and an authenticated replay share the caller's retry budget.
+    let remaining = retries ?? 0;
+    const send: SendRequest = async (prepare) => {
+      const limit = remaining;
+      // A plain request resolves its configured headers once. Session requests
+      // prepare credentials and sign the exact wire request on every attempt.
+      const headers =
+        prepare === undefined && this.#resolveHeaders
+          ? this.#mergeHeaders(
+              baseHeaders,
+              await withAbort(this.#resolveHeaders(request), options.signal),
+            )
+          : baseHeaders;
+      assertNotAborted(options.signal);
+      return withAbort(
+        client(this.#normalizePath(path), {
+          body: request.body,
+          headers,
+          method,
+          searchParams: request.params,
+          signal: options.signal,
+          timeout: options.timeout ?? DEFAULT_REQUEST_TIMEOUT_MS,
+          retry: {
+            limit,
+            methods: [method.toLowerCase()],
+            shouldRetry: ({ error }) =>
+              error instanceof PolymarketError ? false : undefined,
+          },
+          hooks: {
+            beforeRequest:
+              prepare === undefined
+                ? []
+                : [
+                    async (outgoing) => {
+                      assertNotAborted(options.signal);
+                      const prepared = await prepare();
+                      assertNotAborted(options.signal);
+                      const resolved = await this.#resolveHeaders?.(request);
+                      assertNotAborted(options.signal);
+                      const headers = this.#mergeHeaders(
+                        baseHeaders,
+                        resolved,
+                        prepared.headers,
+                      );
+                      return new Request(outgoing, {
+                        headers,
+                        credentials:
+                          prepared.credentials ?? outgoing.credentials,
+                      });
+                    },
+                  ],
+            beforeRetry: [
+              () => {
+                remaining--;
+              },
+            ],
+            afterResponse:
+              limit === 0 || options.responseType === 'raw'
+                ? []
+                : [
+                    (_request, _options, response, { retryCount }) => {
+                      if (response.status !== 429 || retryCount >= limit)
+                        return;
+                      const delaySeconds =
+                        parseRetryAfter(response.headers) ?? 1;
+                      if (delaySeconds > 5) return;
+                      const rateLimit = parseRateLimitHeaders(
+                        response.headers,
+                        options.rateLimitBucket,
+                      );
+                      if (rateLimit !== undefined)
+                        this.#notifyRateLimitUpdate(rateLimit);
+                      return ky.retry({ delay: delaySeconds * 1000 });
+                    },
+                  ],
+          },
+        }),
+        options.signal,
+      );
+    };
+    return this.dispatch(send, options.signal);
+  }
 
-    if (request.body !== undefined && !headers.has('content-type')) {
-      headers.set('content-type', 'application/json');
-    }
-
-    return withAbort(
-      client(this.#normalizePath(path), {
-        body: request.body,
-        headers,
-        method,
-        searchParams: request.params,
-        signal: options.signal,
-        ...(options.timeout !== undefined && { timeout: options.timeout }),
-        ...(retries !== undefined &&
-          retries > 0 && {
-            // One transport-owned counter covers both network failures and 429s.
-            // A new call (including each page) starts with a fresh counter.
-            retry: {
-              limit: retries,
-              methods: [method.toLowerCase()],
-              // An error the SDK raised, such as a rejected session renewal
-              // inside an authenticated fetch, is final. Only network
-              // failures and retryable statuses use the budget.
-              shouldRetry: ({ error }) =>
-                error instanceof PolymarketError ? false : undefined,
-            },
-            hooks: {
-              afterResponse: [
-                (_request, _options, response, { retryCount }) => {
-                  if (
-                    options.responseType === 'raw' ||
-                    response.status !== 429 ||
-                    retryCount >= retries
-                  )
-                    return;
-                  const delaySeconds = parseRetryAfter(response.headers) ?? 1;
-                  // Never retry earlier than the server asks. Leave long waits to callers.
-                  if (delaySeconds > 5) return;
-                  const rateLimit = parseRateLimitHeaders(
-                    response.headers,
-                    options.rateLimitBucket,
-                  );
-                  if (rateLimit !== undefined)
-                    this.#notifyRateLimitUpdate(rateLimit);
-                  return ky.retry({ delay: delaySeconds * 1000 });
-                },
-              ],
-            },
-          }),
-      }),
-      options.signal,
-    );
+  /** @internal */
+  protected dispatch(
+    send: SendRequest,
+    _signal?: AbortSignal,
+  ): Promise<Response> {
+    return send();
   }
 
   #createRequest(
@@ -708,14 +744,21 @@ export class ServiceClient {
       | ServiceClientPostOptions
       | ServiceClientPutOptions,
   ): ServiceRequest {
+    const body =
+      'json' in options ? this.#serializeJson(options.json) : undefined;
     return {
       signal: options.signal,
-      body: 'json' in options ? this.#serializeJson(options.json) : undefined,
+      body,
       headers: options.headers,
-      json: 'json' in options ? options.json : undefined,
+      get json() {
+        return body === undefined ? undefined : JSON.parse(body);
+      },
       method,
-      params: 'params' in options ? options.params : undefined,
-      path,
+      params:
+        'params' in options && options.params
+          ? new URLSearchParams(options.params)
+          : undefined,
+      path: path.split('?')[0] ?? path,
     };
   }
 

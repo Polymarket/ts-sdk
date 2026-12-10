@@ -1,10 +1,19 @@
-import type { BearerCredentials } from '@polymarket/bindings';
+import type { BearerCredentials, IssuedIdentity } from '@polymarket/bindings';
 import { setNonBlockingTimeout } from '@polymarket/types';
 import { RequestRejectedError, TransportError } from '../errors';
-import type { AuthSession } from '../session';
+/** @internal Session capabilities used by bearer-authenticated subscriptions. */
+export interface BearerSocketSession {
+  readonly credentials: BearerCredentials;
+  readonly identity: IssuedIdentity;
+  readonly failure: Error | undefined;
+  readonly expiresAt: number;
+  prepare(): Promise<unknown>;
+  onChange(listener: (credentials: BearerCredentials) => void): () => void;
+  onFailure(listener: (error: Error) => void): () => void;
+}
 
 type SocketAuthenticationOptions = {
-  session: AuthSession;
+  session: BearerSocketSession;
   authenticate: (accessToken: string) => Promise<void>;
   fail: (error: Error) => void;
   /** Called when the last acknowledged token expires without a successful renewal. */
@@ -36,7 +45,7 @@ export class SocketAuthentication {
    */
   async prepare(): Promise<BearerCredentials> {
     try {
-      await this.#options.session.ready();
+      await this.#options.session.prepare();
       return this.handshakeCredentials();
     } catch (error) {
       const failure = this.#options.session.failure;

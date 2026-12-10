@@ -5,7 +5,6 @@ import {
   OrderSide,
   OrderType,
   TokenIdSchema,
-  TokenResponseSchema,
 } from '@polymarket/bindings';
 import type { SignatureType } from '@polymarket/bindings/clob';
 import {
@@ -15,7 +14,6 @@ import {
   expectHexString,
 } from '@polymarket/types';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AuthenticatedServiceClient } from './AuthenticatedServiceClient';
 import { login, migrateCredentials } from './actions/identity';
 import {
   BasePublicClient,
@@ -29,7 +27,6 @@ import { RequestRejectedError, TransportError } from './errors';
 // biome-ignore lint/style/noRestrictedImports: This test sends requests through the server-only platform key adapter.
 import { builderApiKey, platformApiKey } from './node';
 import { protectRequestErrors } from './request-errors';
-import { AuthSession } from './session';
 import type { Signer } from './types';
 import { deriveBeaconDepositWalletAddress } from './wallet';
 
@@ -735,46 +732,89 @@ describe('gateway public authentication boundary', () => {
   });
 });
 
-describe('expired-token HTTP recovery', () => {
-  it('uses a newer pair for a stale in-flight 401 without refreshing twice', async () => {
-    const first = Promise.withResolvers<Response>();
-    const started = Promise.withResolvers<void>();
-    const refresh = vi.fn(async () => TokenResponseSchema.parse(tokens(1)));
-    const session = new AuthSession({
-      credentials: tokens(),
-      identity: TokenResponseSchema.parse(tokens()).identity,
-      expiresIn: 900,
-      refresh,
-    });
-    const fetch = vi.fn<typeof globalThis.fetch>(async () => {
-      if (fetch.mock.calls.length === 1) {
-        started.resolve();
-        return first.promise;
+it.each([
+  'expired response',
+  'near expiry',
+] as const)('renews a cookie session on %s before completing a data request', async (trigger) => {
+  const paths: string[] = [];
+  const onCredentialsChanged = vi.fn();
+  const metadata = { identity: { signer: address }, expiresIn: 900 };
+  const client = await createSecureClient({
+    environment,
+    signer: signer(),
+    walletSetup: false,
+    authMode: 'cookie',
+    onCredentialsChanged,
+    fetch: async (input, init) => {
+      const request = new Request(input, init);
+      const path = new URL(request.url).pathname;
+      paths.push(path);
+      expect(request.credentials).toBe('include');
+      expect(request.headers.has('authorization')).toBe(false);
+      if (path.endsWith('/session'))
+        return Response.json({
+          ...metadata,
+          expiresIn: trigger === 'near expiry' ? 20 : 900,
+        });
+      if (path.endsWith('/refresh')) {
+        expect(await request.text()).toBe('');
+        return Response.json(metadata);
       }
-      return Response.json({ ok: true });
-    });
-    let sentToken = session.credentials.accessToken;
-    const pending = new AuthenticatedServiceClient({
-      root,
-      fetch,
-      resolveHeaders: async (request) => {
-        sentToken = (await session.ready(request.signal)).accessToken;
-        return { Authorization: `Bearer ${sentToken}` };
-      },
-      refreshToken: async (signal) => {
-        await session.recover(sentToken, signal);
-        return true;
-      },
-    }).post('/protected', { json: { one: 1 } });
-    await started.promise;
-    await session.refresh();
-    first.resolve(
-      Response.json({ code: 'expired_access_token' }, { status: 401 }),
-    );
-    await expect(pending).resolves.toEqual({ ok: true });
-    expect(refresh).toHaveBeenCalledTimes(1);
-    session.close();
+      if (trigger === 'expired response' && paths.length === 2)
+        return Response.json({ code: 'expired_access_token' }, { status: 401 });
+      return Response.json('accepted');
+    },
   });
+  try {
+    await expect(client.predictions.get('/private')).resolves.toBe('accepted');
+    expect(paths).toEqual([
+      '/v1/auth/session',
+      ...(trigger === 'expired response' ? ['/private'] : []),
+      '/v1/auth/refresh',
+      '/private',
+    ]);
+    expect(client.credentials).toBeNull();
+    expect(onCredentialsChanged).not.toHaveBeenCalled();
+  } finally {
+    client.closeAuthenticationSession();
+  }
+});
+
+it('waits for an in-flight cookie rotation before sending logout', async () => {
+  const metadata = { identity: { signer: address }, expiresIn: 900 };
+  const started = Promise.withResolvers<void>();
+  const rotated = Promise.withResolvers<void>();
+  const paths: string[] = [];
+  const client = await createSecureClient({
+    environment,
+    signer: signer(),
+    walletSetup: false,
+    authMode: 'cookie',
+    fetch: async (input, init) => {
+      const request = new Request(input, init);
+      const path = new URL(request.url).pathname;
+      paths.push(path);
+      if (path.endsWith('/refresh')) {
+        started.resolve();
+        await rotated.promise;
+        expect(request.signal.aborted).toBe(false);
+      }
+      if (path.endsWith('/logout')) return new Response(null, { status: 204 });
+      return Response.json(metadata);
+    },
+  });
+  const refreshing = client.refreshCredentials();
+  await started.promise;
+  const closing = client.endAuthentication();
+  const closed = expect(refreshing).rejects.toThrow('closed');
+  expect(paths).toEqual(['/v1/auth/session', '/v1/auth/refresh']);
+  rotated.resolve();
+  await Promise.all([closing, closed]);
+  expect(paths).toEqual([
+    '/v1/auth/session',
+    '/v1/auth/refresh',
+    '/v1/auth/logout',
+  ]);
 });
 
 describe('logout revocation', () => {
@@ -899,7 +939,7 @@ describe('logout revocation', () => {
     });
     expect(() => secure.credentials).toThrow('ended authentication');
     await expect(transport.get('/private')).rejects.toThrow('closed');
-    expect(() => session.assertActive()).toThrow('closed');
+    await expect(async () => session.refresh()).rejects.toThrow('closed');
     expect(closing).toHaveBeenCalledTimes(1);
     expect(refreshRequests).toBe(1);
     expect(logoutRequests).toBe(failure === 'refresh' ? 0 : 1);
@@ -1339,7 +1379,7 @@ describe('failed secure-client creation owns newly issued sessions', () => {
     'restored',
   ])('cleans up a %s session when initial readiness fails', async (mode) => {
     const paths: string[] = [];
-    const closed = vi.spyOn(AuthSession.prototype, 'close');
+    vi.useFakeTimers();
     const changed = vi.fn();
     const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
       const request = new Request(input, init);
@@ -1376,7 +1416,7 @@ describe('failed secure-client creation owns newly issued sessions', () => {
     expect(paths.filter((path) => path.endsWith('/logout'))).toHaveLength(
       mode === 'restored' ? 0 : 1,
     );
-    expect(closed).toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
     expect(changed).not.toHaveBeenCalled();
   });
 
@@ -1393,7 +1433,7 @@ describe('failed secure-client creation owns newly issued sessions', () => {
     const rotated = walletPair(wallet, 1);
     const paths: string[] = [];
     const changed = vi.fn();
-    const closed = vi.spyOn(AuthSession.prototype, 'close');
+    vi.useFakeTimers();
     const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
       const request = new Request(input, init);
       const path = new URL(request.url).pathname;
@@ -1435,7 +1475,7 @@ describe('failed secure-client creation owns newly issued sessions', () => {
     expect(paths.filter((path) => path.endsWith('/logout'))).toHaveLength(
       mode === 'restored' ? 0 : 1,
     );
-    expect(closed).toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
     if (mode === 'restored')
       expect(changed).toHaveBeenCalledExactlyOnceWith(saved(rotated));
     else expect(changed).not.toHaveBeenCalled();
