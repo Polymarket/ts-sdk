@@ -54,9 +54,8 @@ async function migrationClient(
     const request = new Request(input, init);
     const path = new URL(request.url).pathname;
     paths.push(path);
-    if (path === '/v1/auth/refresh')
+    if (path === '/v1/auth/session')
       return Response.json({
-        ...credentials,
         identity:
           wallet === undefined
             ? { signer: signerAddress }
@@ -65,9 +64,7 @@ async function migrationClient(
                 wallet,
                 signatureType: wallet === proxyWallet ? 1 : 3,
               },
-        tokenType: 'Bearer',
         expiresIn: 900,
-        refreshExpiresIn: 3600,
       });
     const route = routes[path];
     if (route === undefined) throw new Error(`Unexpected route: ${path}`);

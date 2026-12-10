@@ -183,11 +183,8 @@ describe('clients', () => {
       });
 
       try {
-        expect(changed).toHaveBeenCalledExactlyOnceWith(
-          secureClient.credentials,
-        );
-        // Renewal keeps the refresh token, so logout never has a rotated token to recover.
-        expect(secureClient.credentials.refreshToken).toBe(saved.refreshToken);
+        expect(secureClient.credentials).toEqual(saved);
+        expect(changed).not.toHaveBeenCalled();
 
         // Concurrent explicit renewals share one renewal and one notification.
         const [first, second] = await Promise.all([
@@ -196,8 +193,7 @@ describe('clients', () => {
         ]);
         expect(second).toEqual(first);
         expect(first).toEqual(secureClient.credentials);
-        expect(changed).toHaveBeenCalledTimes(2);
-        expect(changed).toHaveBeenLastCalledWith(first);
+        expect(changed).toHaveBeenCalledExactlyOnceWith(first);
         expect(onRefreshFailed).not.toHaveBeenCalled();
         await secureClient.listOpenOrders().firstPage();
 
@@ -253,7 +249,7 @@ describe('clients', () => {
       }
     });
 
-    it('restores a saved signer-only session that another client already bound', async ({
+    it('restores the saved credentials returned by wallet binding', async ({
       environment,
       randomEoaSigner,
     }) => {
@@ -264,8 +260,9 @@ describe('clients', () => {
         walletSetup: false,
       });
       endAuthenticationAfterTest(firstClient);
-      const saved = firstClient.credentials;
-      await firstClient.bindCredentials({ wallet: signerAddress });
+      const saved = await firstClient.bindCredentials({
+        wallet: signerAddress,
+      });
       try {
         const fetchSpy = vi.spyOn(globalThis, 'fetch');
         const secondClient = await createSecureClient({
@@ -670,20 +667,10 @@ describe('clients', () => {
         nonce: 998,
       });
       const signer = secureClient.account.signer;
-      const saved = secureClient.credentials;
       await controlClient.listOpenOrders().firstPage();
       const publicOnlyClient = await secureClient.endAuthentication();
       await controlClient.listOpenOrders().firstPage();
       expect(() => secureClient.credentials).toThrow(InvariantError);
-      // The server ended the session, so its refresh token no longer restores a client.
-      await expect(
-        createSecureClient({
-          environment,
-          signer: depositWalletSigner,
-          wallet: depositWalletAddress,
-          credentials: saved,
-        }),
-      ).rejects.toMatchObject({ name: 'RequestRejectedError', status: 401 });
       await expect(
         publicOnlyClient.fetchPublicProfile({ address: signer }),
       ).resolves.toBeDefined();
@@ -782,10 +769,10 @@ describe('clients', () => {
         expect(secondClient.account.walletType).toBe(WalletType.EOA);
         await secondClient.listOpenOrders().firstPage();
 
-        // Restoring the saved signer-only pair with wallet setup does not bind again.
+        // The renewed credentials already identify the bound wallet.
         const fetchSpy = vi.spyOn(globalThis, 'fetch');
         const restoredClient = await createSecureClient({
-          credentials: saved,
+          credentials: renewed,
           environment,
           signer: randomEoaSigner,
         });

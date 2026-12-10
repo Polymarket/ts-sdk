@@ -7,7 +7,7 @@
 
 - Saved L2 credentials are exchanged for a bearer session during client creation, without a new wallet signature. `publicClient.migrateCredentials` does the same on its own and takes the owner as `signerAddress`.
 - Saved credentials that no longer work reject `createSecureClient` with `RequestRejectedError` instead of falling back to a new signature. A saved bearer session ends after logout or when its refresh token expires (seven days without a renewal in production).
-- Restoring saved bearer credentials sends one renewal request before the client is returned.
+- Restoring saved bearer credentials looks up the session. An expired access token triggers one refresh and a second lookup.
 - Add `walletSetup` to `createSecureClient`, defaulting to `true`. With wallet setup, credentials without a wallet are bound to the requested wallet, or the default Deposit Wallet, without a new signature, and the default Deposit Wallet is deployed when needed. Pass `false` to use the session as it is, for example while the application runs its own onboarding.
 - Add `secureClient.bindCredentials({ wallet })` to bind a wallet to a session that has none, without a new signature. It updates the same client and returns the new credentials: `account` moves to the wallet and subscriptions stay open. Failures are reported as `BindCredentialsError`.
 - Add `secureClient.refreshCredentials()` to renew the session on demand. A call made during a renewal joins it, and failures are reported as `RefreshCredentialsError`.

@@ -2,9 +2,9 @@ import {
   type AccessTokenResponse,
   AccessTokenResponseSchema,
   type BearerCredentials,
-  type CookieSessionResponse,
-  CookieSessionResponseSchema,
   type IssuedIdentity,
+  type CookieSessionResponse as SessionMetadata,
+  CookieSessionResponseSchema as SessionMetadataSchema,
   type TokenResponse,
   TokenResponseSchema,
 } from '@polymarket/bindings';
@@ -19,10 +19,12 @@ import {
   RequestRejectedError,
   TransportError,
   UnexpectedResponseError,
+  UserInputError,
 } from './errors';
 import { DEFAULT_REQUEST_TIMEOUT_MS, withAbort } from './request-options';
 import type { ServiceClient } from './ServiceClient';
 import {
+  notifyRefreshFailed,
   RENEWAL_LEAD_MS,
   type RefreshFailed,
   SessionRenewal,
@@ -51,7 +53,7 @@ export interface AuthSession<Credentials extends SessionCredentials> {
 }
 
 type BearerSessionRequests = {
-  refresh(refreshToken: string, signal: AbortSignal): Promise<TokenResponse>;
+  refresh(refreshToken: string, signal?: AbortSignal): Promise<TokenResponse>;
   bind(
     accessToken: string,
     wallet: EvmAddress,
@@ -104,7 +106,7 @@ export function createBearerSession(
 /** @internal */
 export function createCookieSession(
   api: ServiceClient,
-  issued: CookieSessionResponse,
+  issued: SessionMetadata,
   callbacks?: SessionCallbacks,
 ): AuthSession<null> & RequestAuthentication {
   return new Session(
@@ -114,12 +116,97 @@ export function createCookieSession(
   );
 }
 
+/** @internal */
+export async function restoreBearerSession(
+  api: ServiceClient,
+  signer: EvmAddress,
+  credentials: BearerCredentials,
+  callbacks: SessionCallbacks,
+): Promise<TokenResponse> {
+  const state = await restoreSession(
+    api,
+    signer,
+    credentials,
+    new BearerDelivery(bearerSessionRequests(api)),
+    callbacks,
+  );
+  return {
+    ...state.credentials,
+    identity: state.identity,
+    expiresIn: state.expiresIn,
+  };
+}
+
+/** @internal */
+export function restoreCookieSession(
+  api: ServiceClient,
+  signer: EvmAddress,
+  callbacks: SessionCallbacks,
+): Promise<SessionMetadata> {
+  return restoreSession(api, signer, null, new CookieDelivery(api), callbacks);
+}
+
+async function restoreSession<C extends SessionCredentials>(
+  api: ServiceClient,
+  signer: EvmAddress,
+  credentials: C,
+  delivery: SessionDelivery<C>,
+  callbacks: SessionCallbacks,
+): Promise<SessionState<C>> {
+  const lookup = (current: C, retries?: number) =>
+    api.get('/v1/auth/session', {
+      ...delivery.prepare(current),
+      schema: SessionMetadataSchema,
+      retries,
+    });
+
+  let metadata: SessionMetadata;
+  let renewed: SessionState<C> | undefined;
+  try {
+    metadata = await lookup(credentials);
+  } catch (error) {
+    if (!canRefreshLookup(error, credentials)) throw error;
+    try {
+      renewed = await delivery.refresh(credentials);
+    } catch (error) {
+      notifyRefreshFailed(callbacks.onRefreshFailed, error);
+      throw error;
+    }
+    metadata = await lookup(renewed.credentials, 0);
+  }
+
+  if (!isSameEvmAddress(metadata.identity.signer, signer))
+    throw new UserInputError(
+      'The saved session belongs to a different signer.',
+    );
+
+  if (renewed?.credentials)
+    notifyCredentialsChanged(
+      callbacks.onCredentialsChanged,
+      renewed.credentials,
+    );
+  return { ...metadata, credentials: renewed?.credentials ?? credentials };
+}
+
+function canRefreshLookup(
+  error: unknown,
+  credentials: SessionCredentials,
+): boolean {
+  if (!(error instanceof RequestRejectedError) || error.status !== 401)
+    return false;
+  // A browser that dropped its expired access cookie receives invalid_access_token.
+  return (
+    error.code === 'expired_access_token' ||
+    (credentials === null && error.code === 'invalid_access_token')
+  );
+}
+
 type Prepared = Pick<RequestInit, 'headers' | 'credentials'>;
 interface SessionDelivery<Credentials extends SessionCredentials> {
   prepare(credentials: Credentials): Prepared;
   refresh(
     credentials: Credentials,
-    signal: AbortSignal,
+    signal?: AbortSignal,
   ): Promise<SessionState<Credentials>>;
   bind(
     credentials: Credentials,
@@ -307,15 +394,11 @@ class Session<Credentials extends SessionCredentials>
     this.#renewal.schedule(this.#expiresAt);
     for (const listener of this.#listeners) listener(this.credentials);
     const credentials = this.credentials;
-    if (credentials !== null) {
-      try {
-        void Promise.resolve(
-          this.#callbacks?.onCredentialsChanged?.(credentials),
-        ).catch(() => undefined);
-      } catch {
-        /* Persistence is advisory. */
-      }
-    }
+    if (credentials !== null)
+      notifyCredentialsChanged(
+        this.#callbacks?.onCredentialsChanged,
+        credentials,
+      );
   }
   async #trackWrite(
     write: Promise<SessionState<Credentials>>,
@@ -387,6 +470,17 @@ class Session<Credentials extends SessionCredentials>
   }
 }
 
+function notifyCredentialsChanged(
+  callback: CredentialsChanged | undefined,
+  credentials: BearerCredentials,
+): void {
+  try {
+    void Promise.resolve(callback?.(credentials)).catch(() => undefined);
+  } catch {
+    /* Persistence is advisory. */
+  }
+}
+
 function bearerState({
   accessToken,
   refreshToken,
@@ -410,7 +504,7 @@ class BearerDelivery implements SessionDelivery<BearerCredentials> {
   prepare(credentials: BearerCredentials): Prepared {
     return { headers: bearerHeaders(credentials.accessToken) };
   }
-  async refresh(credentials: BearerCredentials, signal: AbortSignal) {
+  async refresh(credentials: BearerCredentials, signal?: AbortSignal) {
     return bearerState(
       await this.#requests.refresh(credentials.refreshToken, signal),
     );
@@ -442,9 +536,9 @@ class CookieDelivery implements SessionDelivery<null> {
   prepare(): Prepared {
     return { credentials: 'include' };
   }
-  async refresh(_credentials: null, signal: AbortSignal) {
+  async refresh(_credentials: null, signal?: AbortSignal) {
     const next = await this.#api.post('/v1/auth/refresh', {
-      schema: CookieSessionResponseSchema,
+      schema: SessionMetadataSchema,
       signal,
     });
     return { ...next, credentials: null };
@@ -452,7 +546,7 @@ class CookieDelivery implements SessionDelivery<null> {
   async bind(_credentials: null, wallet: EvmAddress, signal: AbortSignal) {
     const next = await this.#api.post('/v1/auth/bind', {
       json: { wallet },
-      schema: CookieSessionResponseSchema,
+      schema: SessionMetadataSchema,
       signal,
     });
     return { ...next, credentials: null };

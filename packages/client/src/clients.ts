@@ -31,7 +31,6 @@ import {
 } from './actions/identity';
 import { PlatformApiKeyAuthorization } from './authorization';
 import { createClientMetadata } from './client-metadata';
-import { restoreCookieSession } from './cookie-session';
 import {
   type ClientCredentials,
   ClientCredentialsSchema,
@@ -68,6 +67,8 @@ import {
   bearerSessionRequests,
   createBearerSession,
   createCookieSession,
+  restoreBearerSession,
+  restoreCookieSession,
 } from './session';
 import type { RefreshFailed } from './session-renewal';
 import type { ApiKeyAuthorization, ApiKeyRequestAuth, Signer } from './types';
@@ -1187,9 +1188,9 @@ export const CreateSecureClientError = makeErrorGuard(
  *
  * @remarks
  * Supplied L2 credentials are migrated without a new wallet signature. Migration
- * failures reject client creation. Saved bearer credentials are renewed once
- * before the client is returned, and credentials without a wallet are bound to
- * the requested wallet. The returned client always has an account wallet.
+ * failures reject client creation. Saved sessions are looked up using their
+ * access token. An expired token triggers one refresh and another lookup.
+ * Credentials without a wallet are bound to the requested wallet.
  * Pass `walletSetup: false` to skip wallet discovery, binding and deployment.
  *
  * @example
@@ -1241,11 +1242,7 @@ export async function createSecureClient(
       throw new UserInputError('A cookie session uses browser credentials.');
     const environment = clientConfig.sessionEnvironment;
     const auth = createAuthService(clientConfig, 'session');
-    const metadata = await restoreCookieSession(auth, params.onRefreshFailed);
-    if (!isSameEvmAddress(metadata.identity.signer, signerAddress))
-      throw new UserInputError(
-        'The browser session belongs to a different signer.',
-      );
+    const metadata = await restoreCookieSession(auth, signerAddress, params);
     if (
       metadata.identity.wallet !== undefined &&
       params.wallet !== undefined &&
@@ -1301,19 +1298,24 @@ export async function createSecureClient(
   const client = new BasePublicClient<ClientActions, ClientActions, 'bearer'>(
     clientConfig,
   ).extend(allActions);
-  let credentials: BearerCredentials;
+  const auth = createAuthService(clientConfig, 'session');
   let wallet: EvmAddress;
   let account: AccountIdentity;
-  // Set for sessions issued by this call; restored sessions have no known lifetime.
-  let issued: TokenResponse | undefined;
+  let issued: TokenResponse;
   const walletSetup = params.walletSetup ?? true;
   const restored =
     params.credentials !== undefined && 'accessToken' in params.credentials;
   if (params.credentials !== undefined && 'accessToken' in params.credentials) {
-    credentials = params.credentials;
-    // The existing refresh on restoration supplies the authoritative identity and lifetime.
+    issued = await restoreBearerSession(
+      auth,
+      signerAddress,
+      params.credentials,
+      params,
+    );
     wallet =
-      params.wallet ?? defaultDepositWallet(client.environment, signerAddress);
+      issued.identity.wallet ??
+      params.wallet ??
+      defaultDepositWallet(client.environment, signerAddress);
     account = resolveAccountIdentity(client.environment, signerAddress, wallet);
   } else {
     // Without wallet setup, a new session carries only a wallet the caller names.
@@ -1344,10 +1346,6 @@ export async function createSecureClient(
             },
             TokenResponseSchema,
           );
-    credentials = {
-      accessToken: issued.accessToken,
-      refreshToken: issued.refreshToken,
-    };
     // A session issued without a requested wallet may still carry one.
     const issuedWallet =
       requested === undefined ? issued.identity.wallet : undefined;
@@ -1387,26 +1385,17 @@ export async function createSecureClient(
   }
   try {
     if (
-      issued !== undefined &&
+      !restored &&
       !issuedFor(issued, signerAddress, walletSetup ? wallet : params.wallet)
     )
       throw new UnexpectedResponseError(
         'The issued session does not match the requested signer and wallet.',
       );
 
-    const auth = createAuthService(clientConfig, 'session');
-    const session = createBearerSession(
-      bearerSessionRequests(auth),
-      issued ?? {
-        ...credentials,
-        identity: { signer: signerAddress },
-        expiresIn: 0,
-      },
-      {
-        onCredentialsChanged: notifyCredentialsChanged,
-        onRefreshFailed: params.onRefreshFailed,
-      },
-    );
+    const session = createBearerSession(bearerSessionRequests(auth), issued, {
+      onCredentialsChanged: notifyCredentialsChanged,
+      onRefreshFailed: params.onRefreshFailed,
+    });
     try {
       secureClient = client.createAuthenticatedClient(
         session,
@@ -1418,9 +1407,7 @@ export async function createSecureClient(
       session.close();
       throw error;
     }
-    await session.prepare();
-    // Another client may have bound or rebound the saved session since it was
-    // stored.
+    if (!restored) await session.prepare();
     const boundWallet = session.identity.wallet;
     assertRequestedWallet(boundWallet);
     if (restored && walletSetup && boundWallet === undefined) {
@@ -1460,13 +1447,10 @@ export async function createSecureClient(
       if (!restored) {
         if (secureClient !== undefined) await secureClient.endAuthentication();
         else
-          await createAuthService(clientConfig, 'session').post(
-            '/v1/auth/logout',
-            {
-              headers: { Authorization: `Bearer ${credentials.accessToken}` },
-              responseType: 'empty',
-            },
-          );
+          await auth.post('/v1/auth/logout', {
+            headers: { Authorization: `Bearer ${issued.accessToken}` },
+            responseType: 'empty',
+          });
       } else if (secureClient !== undefined) {
         secureClient.closeAuthenticationSession();
         await secureClient.closeSubscriptions();

@@ -134,7 +134,6 @@ describe('authorization', () => {
         signer: depositWalletSigner,
         wallet: depositWalletAddress,
       });
-      // Restoring saved credentials renews them before the client returns.
       const restored = await createSecureClient({
         apiKey,
         credentials: loggedIn.credentials,
@@ -144,6 +143,7 @@ describe('authorization', () => {
       });
 
       try {
+        await restored.refreshCredentials();
         await restored.listOpenOrders().firstPage();
         expect(clientIdOf(restored.credentials.accessToken)).toEqual(
           expect.any(String),
@@ -161,7 +161,11 @@ describe('authorization', () => {
           platformKey,
         ]);
       }
-      for (const path of ['/v1/auth/refresh', '/v1/auth/logout']) {
+      for (const path of [
+        '/v1/auth/session',
+        '/v1/auth/refresh',
+        '/v1/auth/logout',
+      ]) {
         expect(headerValues(requests, path, 'x-api-key')).not.toHaveLength(0);
         expect(
           headerValues(requests, path, 'x-api-key').every(
