@@ -159,7 +159,7 @@ describe('clients', () => {
       }
     });
 
-    it('restores saved credentials and reports the renewed pair', async ({
+    it('reports renewed credentials and refresh failure on a restored session', async ({
       depositWalletAddress,
       depositWalletSigner,
       environment,
@@ -171,6 +171,7 @@ describe('clients', () => {
       });
       const saved = initialClient.credentials;
       const changed = vi.fn();
+      const onRefreshFailed = vi.fn();
 
       const secureClient = await createSecureClient({
         environment,
@@ -178,6 +179,7 @@ describe('clients', () => {
         wallet: depositWalletAddress,
         credentials: saved,
         onCredentialsChanged: changed,
+        onRefreshFailed,
       });
 
       try {
@@ -196,14 +198,21 @@ describe('clients', () => {
         expect(first).toEqual(secureClient.credentials);
         expect(changed).toHaveBeenCalledTimes(2);
         expect(changed).toHaveBeenLastCalledWith(first);
+        expect(onRefreshFailed).not.toHaveBeenCalled();
         await secureClient.listOpenOrders().firstPage();
 
         // Logging out the original client revokes the shared refresh session.
-        // Renewal then ends this session, and a later call still rejects.
         await initialClient.endAuthentication();
+        const rejection = { name: 'RequestRejectedError', status: 401 };
+        await expect(secureClient.refreshCredentials()).rejects.toMatchObject(
+          rejection,
+        );
+        expect(onRefreshFailed).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining(rejection),
+        );
+
         await expect(secureClient.refreshCredentials()).rejects.toThrow();
-        const ended = secureClient.refreshCredentials();
-        await expect(ended).rejects.toThrow();
+        expect(onRefreshFailed).toHaveBeenCalledTimes(1);
       } finally {
         await Promise.allSettled([
           secureClient.endAuthentication(),
