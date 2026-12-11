@@ -385,6 +385,8 @@ export type Event = {
   /** Protocol version shared by every market in this event. */
   version?: ProtocolVersion | null;
   parentEventId?: EventId | null;
+  /** Module the event belongs to, such as `"directional"` for a directional event. */
+  moduleType?: string;
   ticker?: string | null;
   slug?: string | null;
   title?: string | null;
@@ -417,6 +419,7 @@ export type Event = {
 export const GammaEventSchema = z.object({
   id: EventIdSchema,
   version: ProtocolVersionSchema.nullish(),
+  moduleType: z.string().nullish(),
   ticker: z.string().nullish(),
   slug: z.string().nullish(),
   title: z.string().nullish(),
@@ -577,6 +580,7 @@ function normalizeEvent(event: GammaEvent): Event {
     id: event.id,
     version: event.version,
     parentEventId: event.parentEventId,
+    moduleType: event.moduleType ?? undefined,
     ticker: event.ticker,
     slug: event.slug,
     title: event.title,

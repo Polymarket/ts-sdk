@@ -76,6 +76,70 @@ describe('UserEventSchema', () => {
     });
   });
 
+  it.each([
+    ['MATCHED', TradeStatus.Matched],
+    ['CONFIRMED', TradeStatus.Confirmed],
+  ])('prefers match_time_micro for matchedAt on a %s trade', (status, expectedStatus) => {
+    const result = UserEventSchema.safeParse({
+      asset_id: '1',
+      event_type: 'trade',
+      fee_rate_bps: '0',
+      id: 'trade-micro',
+      last_update: '1710000001',
+      market: CONDITION_ID,
+      match_time: '1710000000',
+      match_time_micro: '1710000000123456',
+      owner: 'owner-1',
+      price: '0.5',
+      side: 'BUY',
+      size: '1',
+      status,
+      taker_order_id: 'order-micro',
+      timestamp: '1710000000000',
+      type: 'TRADE',
+    });
+
+    if (!result.success) {
+      throw result.error;
+    }
+
+    expect(result.data).toMatchObject({
+      payload: {
+        matchedAt: '2024-03-09T16:00:00.123456Z',
+        status: expectedStatus,
+        updatedAt: '2024-03-09T16:00:01.000Z',
+      },
+      type: 'trade',
+    });
+  });
+
+  it('zero-pads the match_time fallback for matchedAt to six digits', () => {
+    const result = UserEventSchema.safeParse({
+      asset_id: '1',
+      event_type: 'trade',
+      id: 'trade-seconds',
+      market: CONDITION_ID,
+      matchtime: '1710000000',
+      owner: 'owner-1',
+      price: '0.5',
+      side: 'BUY',
+      size: '1',
+      status: 'MATCHED',
+      taker_order_id: 'order-seconds',
+      timestamp: '1710000000000',
+      type: 'TRADE',
+    });
+
+    if (!result.success) {
+      throw result.error;
+    }
+
+    expect(result.data).toMatchObject({
+      payload: { matchedAt: '2024-03-09T16:00:00.000000Z' },
+      type: 'trade',
+    });
+  });
+
   it('still accepts prefixed trade statuses', () => {
     const result = UserEventSchema.safeParse({
       asset_id: '1',

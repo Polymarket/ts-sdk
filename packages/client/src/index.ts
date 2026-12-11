@@ -20,6 +20,7 @@ export { ActivityType, TokenModule } from '@polymarket/bindings/data';
 export type * from '@polymarket/bindings/gamma';
 export {
   ComboKnownStatus,
+  MarketInstrumentKind,
   MarketResolutionStatus,
   ProtocolVersion,
   TeamOrdering,
@@ -49,6 +50,7 @@ export {
   PerpsSortDirection,
   PerpsTimeInForce,
 } from '@polymarket/bindings/perps';
+export type { DirectionalEventId } from '@polymarket/bindings/protocol';
 export type * from '@polymarket/bindings/relayer';
 export type { AuthenticatedServiceClient } from './AuthenticatedServiceClient';
 export * from './abis';

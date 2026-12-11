@@ -223,6 +223,20 @@ export type MarketSportsMetadata = {
   gameStartTime?: IsoDateTimeString | null;
 };
 
+/** How a market's instrument partitions its event's outcome range. */
+export enum MarketInstrumentKind {
+  Threshold = 'threshold',
+  Bucket = 'bucket',
+  Void = 'void',
+}
+
+/** Identifies a market's instrument within its event. */
+export type MarketInstrument = {
+  kind: MarketInstrumentKind;
+  /** Position of the instrument in the event. `1` is the lowest threshold. */
+  index: number;
+};
+
 export type MarketEvent = {
   id: EventId;
   slug: string | null;
@@ -255,6 +269,8 @@ export type Market = {
   resolution: MarketResolution;
   rewards: MarketRewards;
   sports: MarketSportsMetadata;
+  /** Instrument this market represents in its event, when it has one. */
+  instrument?: MarketInstrument;
   events: MarketEvent[];
   tags: MarketTag[];
   /** @deprecated Use the position ID on each outcome. */
@@ -438,6 +454,11 @@ export const GammaMarketSchema = z.object({
   // feeExponent: z.number().nullish(),
   feeType: z.string().nullish(),
   feeSchedule: FeeScheduleSchema.nullish(),
+  instrumentKind: z.preprocess(
+    emptyStringToNull,
+    z.enum(MarketInstrumentKind).nullish(),
+  ),
+  instrumentIndex: z.number().int().nullish(),
 });
 
 /**
@@ -569,6 +590,10 @@ export function normalizeMarket(market: GammaMarket): Market {
       gameId: market.gameId,
       gameStartTime: market.gameStartTime,
     },
+    instrument:
+      market.instrumentKind != null && market.instrumentIndex != null
+        ? { kind: market.instrumentKind, index: market.instrumentIndex }
+        : undefined,
     events: (market.events ?? []).map((event) => ({
       id: event.id,
       slug: event.slug ?? null,

@@ -9,6 +9,7 @@ import {
   ConditionIdSchema,
   type DecimalString,
   DecimalStringSchema,
+  EpochLikeToIsoDateTimeStringSchema,
   type EpochMilliseconds,
   EpochMillisecondsStringSchema,
   EpochMillisecondsToIsoDateTimeStringSchema,
@@ -60,6 +61,26 @@ const OrderBookLevelSchema = z.object({
   price: DecimalStringSchema,
   size: DecimalStringSchema,
 });
+
+// Pads a fallback match time to six fractional digits so it sorts with
+// microsecond match times, such as `.000000Z` before `.000042Z`.
+function toMicrosecondIsoDateTimeString(
+  value: IsoDateTimeString,
+): IsoDateTimeString {
+  return toIsoDateTimeString(
+    value.replace(
+      /(?:\.(\d{1,6}))?Z$/,
+      (_, fraction: string | undefined) =>
+        `.${(fraction ?? '').padEnd(6, '0')}Z`,
+    ),
+  );
+}
+
+function toOptionalMicrosecondIsoDateTimeString(
+  value: IsoDateTimeString | null | undefined,
+): IsoDateTimeString | null | undefined {
+  return value == null ? value : toMicrosecondIsoDateTimeString(value);
+}
 
 const EpochSecondsStringToIsoDateTimeStringSchema = z
   .string()
@@ -733,6 +754,7 @@ export const UserTradeEventSchema = z
     status: TradeStatusSchema,
     match_time: EpochSecondsStringToIsoDateTimeStringSchema.nullish(),
     matchtime: EpochSecondsStringToIsoDateTimeStringSchema.nullish(),
+    match_time_micro: EpochLikeToIsoDateTimeStringSchema.nullish(),
     last_update: EpochSecondsStringToIsoDateTimeStringSchema.nullish(),
     outcome: z.string().nullish(),
     owner: z.string(),
@@ -753,6 +775,7 @@ export const UserTradeEventSchema = z
       fee_rate_bps,
       match_time,
       matchtime,
+      match_time_micro,
       last_update,
       trade_owner,
       maker_address,
@@ -774,7 +797,9 @@ export const UserTradeEventSchema = z
           assetId: asset_id,
           tokenId: asset_id,
           feeRateBps: fee_rate_bps,
-          matchedAt: match_time ?? matchtime,
+          matchedAt:
+            match_time_micro ??
+            toOptionalMicrosecondIsoDateTimeString(match_time ?? matchtime),
           updatedAt: last_update,
           tradeOwner: trade_owner,
           makerAddress: maker_address,
@@ -804,6 +829,10 @@ export type UserTradeEvent = {
     feeRateBps: DecimalString | null | undefined;
     price: DecimalString;
     status: TradeStatus;
+    /**
+     * Match time with six fractional digits. Microsecond precise when
+     * available, otherwise second precise and zero-padded, such as `.000000Z`.
+     */
     matchedAt: IsoDateTimeString | null | undefined;
     updatedAt: IsoDateTimeString | null | undefined;
     outcome?: string | null;

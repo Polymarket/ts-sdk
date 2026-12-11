@@ -107,7 +107,7 @@ describe('Protocol helpers', () => {
     });
 
     it('rejects unsupported protocol modules', () => {
-      expect(() => decodeV2OutcomePositionId(v2Position(4, 1, 0))).toThrow(
+      expect(() => decodeV2OutcomePositionId(v2Position(5, 1, 0))).toThrow(
         /supported protocol v2 module/,
       );
     });
