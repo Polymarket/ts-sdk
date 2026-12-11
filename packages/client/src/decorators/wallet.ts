@@ -464,7 +464,11 @@ export type SecureWalletActions = {
    * Confirmation stays explicit through the returned handle's `wait()`.
    *
    * If wallet state changed since the plan was created, the service rejects
-   * the submission; request a fresh plan and execute that instead.
+   * the submission; request a fresh plan and execute that instead. If the
+   * wallet has not approved the Router to spend its pUSD and positions, the
+   * service also rejects the submission; run
+   * {@link SecureWalletActions.setupTradingApprovals | setupTradingApprovals}
+   * and execute the same plan again.
    *
    * @throws {@link ExecutePlanError}
    * Thrown on failure.
@@ -608,7 +612,7 @@ export type {
 } from '../actions/collateral-return';
 export {
   CollateralReturnKnownOperationKind,
-  CollateralReturnScope,
+  DirectionalPlanKind,
   ExecuteCollateralReturnPlanError,
   ExecutePlanError,
   PlanCollateralReturnError,

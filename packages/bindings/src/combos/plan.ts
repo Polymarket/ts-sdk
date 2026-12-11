@@ -222,26 +222,26 @@ export const CollateralReturnPlanResponseSchema = z
     }),
   );
 
-/** Directional plan scopes. */
-export enum CollateralReturnScope {
-  /** Return collateral from directional positions. */
-  Directional = 'directional',
-  /** Spend pUSD and bucket positions to rebuild threshold positions. */
-  DirectionalSplit = 'directional_split',
+/** What a directional plan does. */
+export enum DirectionalPlanKind {
+  /** Returns collateral from directional positions. */
+  Return = 'directional',
+  /** Spends pUSD and bucket positions to rebuild threshold positions. */
+  Split = 'directional_split',
 }
 
-const CollateralReturnScopeSchema = z.enum(CollateralReturnScope);
+const DirectionalPlanKindSchema = z.enum(DirectionalPlanKind);
 
 /** Request body for planning a directional collateral return or split. */
 export type DirectionalCollateralReturnPlanRequestBody =
   | {
       wallet: EvmAddress;
-      scope: CollateralReturnScope.Directional;
+      scope: 'directional';
     }
   | {
       wallet: EvmAddress;
       operation: 'split';
-      scope: CollateralReturnScope.Directional;
+      scope: 'directional';
       max_pusd_input?: string;
       event_id?: string;
     };
@@ -249,7 +249,7 @@ export type DirectionalCollateralReturnPlanRequestBody =
 /** A directional plan request for one wallet. */
 export type DirectionalCollateralReturnPlanRequest = {
   wallet: EvmAddress;
-  scope: CollateralReturnScope;
+  kind: DirectionalPlanKind;
   /** Maximum pUSD to spend, for split plans. */
   maxSpend?: number;
   eventId?: DirectionalEventId;
@@ -267,8 +267,8 @@ function truncateToSixDecimals(value: number): string {
 export function toDirectionalCollateralReturnPlanRequestBody(
   request: DirectionalCollateralReturnPlanRequest,
 ): DirectionalCollateralReturnPlanRequestBody {
-  if (request.scope === CollateralReturnScope.Directional) {
-    return { wallet: request.wallet, scope: request.scope };
+  if (request.kind === DirectionalPlanKind.Return) {
+    return { wallet: request.wallet, scope: 'directional' };
   }
 
   // A split is an operation on the directional scope. The plan it returns
@@ -276,7 +276,7 @@ export function toDirectionalCollateralReturnPlanRequestBody(
   return {
     wallet: request.wallet,
     operation: 'split',
-    scope: CollateralReturnScope.Directional,
+    scope: 'directional',
     ...(request.maxSpend === undefined
       ? {}
       : { max_pusd_input: truncateToSixDecimals(request.maxSpend) }),
@@ -370,9 +370,11 @@ export type DirectionalCollateralReturnPlanResponse = {
   planHash: HexString;
   chainId: number;
   wallet: EvmAddress;
-  scope: CollateralReturnScope;
+  /** Whether the plan returns collateral or splits. */
+  kind: DirectionalPlanKind;
   blockNumber: bigint;
   startingPusd: DecimalString;
+  /** Net pUSD the plan returns. Negative for a split plan, which spends pUSD. */
   netPusdOut: DecimalString;
   finalPusd: DecimalString;
   operations: DirectionalCollateralReturnOperation[];
@@ -391,7 +393,7 @@ export const DirectionalCollateralReturnPlanResponseSchema = z
     plan_hash: HexStringSchema,
     chain_id: z.number().int(),
     wallet: EvmAddressSchema,
-    scope: CollateralReturnScopeSchema,
+    scope: DirectionalPlanKindSchema,
     block_number: z.string().regex(/^\d+$/).transform(BigInt),
     starting_pusd: DecimalStringSchema,
     net_pusd_out: DecimalStringSchema,
@@ -421,7 +423,7 @@ export const DirectionalCollateralReturnPlanResponseSchema = z
       requiredPositions: response.required_positions,
       requiredPusdInput: response.required_pusd_input,
       routerCalls: response.router_calls,
-      scope: response.scope,
+      kind: response.scope,
       startingPusd: response.starting_pusd,
       truncated: response.truncated,
       wallet: response.wallet,
@@ -430,12 +432,12 @@ export const DirectionalCollateralReturnPlanResponseSchema = z
 
 /**
  * The directional plan fields execution consumes: the plan identifier, the
- * chain, wallet and scope it was computed for, and the ordered Router calls.
+ * chain, wallet and kind it was computed for, and the ordered Router calls.
  */
 export const DirectionalCollateralReturnPlanSchema = z.looseObject({
   planHash: HexStringSchema,
   chainId: z.number().int(),
   wallet: EvmAddressSchema,
-  scope: CollateralReturnScopeSchema,
+  kind: DirectionalPlanKindSchema,
   routerCalls: z.array(CollateralReturnRouterCallSchema),
 });

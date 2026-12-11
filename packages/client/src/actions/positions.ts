@@ -342,23 +342,8 @@ const PrepareSplitDirectionalPositionRequestSchema = z
  * Starts a workflow that splits pUSD and the YES positions of every bucket
  * between two threshold lines into ABOVE at the lower line and BELOW at the
  * higher line.
- *
- * @remarks
- * This is a low-level function. Most SDK consumers should prefer the client instance API.
- *
- * @example
- * ```ts
- * const workflow = await prepareSplitDirectionalPosition(client, {
- *   abovePositionId,
- *   belowPositionId,
- *   amount: 1_000_000n,
- * });
- * ```
- *
- * @throws {@link PrepareSplitPositionError}
- * Thrown on failure.
  */
-export async function prepareSplitDirectionalPosition(
+async function prepareSplitDirectionalPosition(
   client: BaseSecureClient,
   request: PrepareSplitDirectionalPositionRequest,
 ): Promise<SplitPositionWorkflow> {
@@ -809,22 +794,8 @@ const PrepareMergeDirectionalPositionRequestSchema = z
 /**
  * Starts a workflow that merges ABOVE at the lower line and BELOW at the
  * higher line into pUSD and the YES positions of every bucket between them.
- *
- * @remarks
- * This is a low-level function. Most SDK consumers should prefer the client instance API.
- *
- * @example
- * ```ts
- * const workflow = await prepareMergeDirectionalPosition(client, {
- *   abovePositionId,
- *   belowPositionId,
- * });
- * ```
- *
- * @throws {@link PrepareMergePositionsError}
- * Thrown on failure.
  */
-export async function prepareMergeDirectionalPosition(
+async function prepareMergeDirectionalPosition(
   client: BaseSecureClient,
   request: PrepareMergeDirectionalPositionRequest,
 ): Promise<MergePositionsWorkflow> {
