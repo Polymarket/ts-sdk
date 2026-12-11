@@ -283,6 +283,10 @@ export type ClobTrade = {
   transactionHash: string | undefined;
   makerOrders: MakerOrder[];
   matchedAt: IsoDateTimeString;
+  /**
+   * Match time in Unix epoch microseconds as a digit string. Absent on trades
+   * matched before microsecond match times were recorded.
+   */
   matchedAtMicros?: string;
   updatedAt: IsoDateTimeString;
 };

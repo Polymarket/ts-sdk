@@ -808,6 +808,10 @@ export type UserTradeEvent = {
     price: DecimalString;
     status: TradeStatus;
     matchedAt: IsoDateTimeString | null | undefined;
+    /**
+     * Match time in Unix epoch microseconds as a digit string. Absent on trades
+     * matched before microsecond match times were recorded.
+     */
     matchedAtMicros: string | null | undefined;
     updatedAt: IsoDateTimeString | null | undefined;
     outcome?: string | null;
