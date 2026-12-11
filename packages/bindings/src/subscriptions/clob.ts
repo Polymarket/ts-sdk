@@ -9,6 +9,7 @@ import {
   ConditionIdSchema,
   type DecimalString,
   DecimalStringSchema,
+  EpochLikeToIsoDateTimeStringSchema,
   type EpochMilliseconds,
   EpochMillisecondsStringSchema,
   EpochMillisecondsToIsoDateTimeStringSchema,
@@ -733,7 +734,7 @@ export const UserTradeEventSchema = z
     status: TradeStatusSchema,
     match_time: EpochSecondsStringToIsoDateTimeStringSchema.nullish(),
     matchtime: EpochSecondsStringToIsoDateTimeStringSchema.nullish(),
-    match_time_micro: z.string().nullish(),
+    match_time_micro: EpochLikeToIsoDateTimeStringSchema.nullish(),
     last_update: EpochSecondsStringToIsoDateTimeStringSchema.nullish(),
     outcome: z.string().nullish(),
     owner: z.string(),
@@ -776,8 +777,7 @@ export const UserTradeEventSchema = z
           assetId: asset_id,
           tokenId: asset_id,
           feeRateBps: fee_rate_bps,
-          matchedAt: match_time ?? matchtime,
-          matchedAtMicros: match_time_micro,
+          matchedAt: match_time_micro ?? match_time ?? matchtime,
           updatedAt: last_update,
           tradeOwner: trade_owner,
           makerAddress: maker_address,
@@ -807,12 +807,11 @@ export type UserTradeEvent = {
     feeRateBps: DecimalString | null | undefined;
     price: DecimalString;
     status: TradeStatus;
-    matchedAt: IsoDateTimeString | null | undefined;
     /**
-     * Match time in Unix epoch microseconds as a digit string. Absent on trades
-     * matched before microsecond match times were recorded.
+     * Match time. Has microsecond precision when available, otherwise
+     * second precision.
      */
-    matchedAtMicros: string | null | undefined;
+    matchedAt: IsoDateTimeString | null | undefined;
     updatedAt: IsoDateTimeString | null | undefined;
     outcome?: string | null;
     owner: string;

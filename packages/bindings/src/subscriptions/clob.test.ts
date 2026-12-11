@@ -68,7 +68,6 @@ describe('UserEventSchema', () => {
       payload: {
         assetId: '1',
         conditionId: CONDITION_ID,
-        matchedAtMicros: undefined,
         status: TradeStatus.Confirmed,
         tokenId: '1',
       },
@@ -80,7 +79,7 @@ describe('UserEventSchema', () => {
   it.each([
     ['MATCHED', TradeStatus.Matched],
     ['CONFIRMED', TradeStatus.Confirmed],
-  ])('preserves match_time_micro on a %s trade as matchedAtMicros', (status, expectedStatus) => {
+  ])('prefers match_time_micro for matchedAt on a %s trade', (status, expectedStatus) => {
     const result = UserEventSchema.safeParse({
       asset_id: '1',
       event_type: 'trade',
@@ -89,7 +88,7 @@ describe('UserEventSchema', () => {
       last_update: '1710000001',
       market: CONDITION_ID,
       match_time: '1710000000',
-      match_time_micro: '9223372036854775',
+      match_time_micro: '1710000000123456',
       owner: 'owner-1',
       price: '0.5',
       side: 'BUY',
@@ -106,8 +105,7 @@ describe('UserEventSchema', () => {
 
     expect(result.data).toMatchObject({
       payload: {
-        matchedAt: '2024-03-09T16:00:00.000Z',
-        matchedAtMicros: '9223372036854775',
+        matchedAt: '2024-03-09T16:00:00.123456Z',
         status: expectedStatus,
         updatedAt: '2024-03-09T16:00:01.000Z',
       },

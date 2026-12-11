@@ -3,4 +3,4 @@
 '@polymarket/bindings': minor
 ---
 
-- Add `matchedAtMicros` to account trades and user `trade` events: the match time in Unix epoch microseconds as a decimal string, absent on older trades.
+- Account trades and user `trade` events now set `matchedAt` with microsecond precision when the trade has a microsecond match time, such as `2026-05-05T16:00:29.123456Z`. Other trades keep second precision.

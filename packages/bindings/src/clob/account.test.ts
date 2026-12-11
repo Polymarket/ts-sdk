@@ -122,19 +122,18 @@ describe('ClobTradeSchema', () => {
     expect(trade).not.toHaveProperty('market');
     expect(trade.matchedAt).toBe('2026-05-05T16:00:29.000Z');
     expect(trade.updatedAt).toBe('2026-05-05T16:00:40.000Z');
-    expect(trade.matchedAtMicros).toBeUndefined();
   });
 
-  it('preserves the exact match_time_micro digits as matchedAtMicros', () => {
+  it('prefers match_time_micro for matchedAt with microsecond precision', () => {
     const trade = ClobTradeSchema.parse({
       ...baseTrade,
       match_time: '1777996829',
-      match_time_micro: '9223372036854775',
+      match_time_micro: '1777996829000042',
       last_update: '1777996840',
     });
 
-    expect(trade.matchedAtMicros).toBe('9223372036854775');
-    expect(trade.matchedAt).toBe('2026-05-05T16:00:29.000Z');
+    expect(trade).not.toHaveProperty('matchedAtMicros');
+    expect(trade.matchedAt).toBe('2026-05-05T16:00:29.000042Z');
     expect(trade.updatedAt).toBe('2026-05-05T16:00:40.000Z');
   });
 

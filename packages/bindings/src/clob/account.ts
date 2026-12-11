@@ -282,12 +282,11 @@ export type ClobTrade = {
    */
   transactionHash: string | undefined;
   makerOrders: MakerOrder[];
-  matchedAt: IsoDateTimeString;
   /**
-   * Match time in Unix epoch microseconds as a digit string. Absent on trades
-   * matched before microsecond match times were recorded.
+   * Match time. Has microsecond precision when available, otherwise
+   * second precision.
    */
-  matchedAtMicros?: string;
+  matchedAt: IsoDateTimeString;
   updatedAt: IsoDateTimeString;
 };
 
@@ -302,7 +301,7 @@ export const ClobTradeSchema = z
     maker_orders: z.array(MakerOrderSchema),
     market: ConditionIdSchema,
     match_time: EpochLikeToIsoDateTimeStringSchema,
-    match_time_micro: z.string().optional(),
+    match_time_micro: EpochLikeToIsoDateTimeStringSchema.optional(),
     outcome: z.string(),
     owner: z.string(),
     price: DecimalStringSchema,
@@ -341,8 +340,7 @@ export const ClobTradeSchema = z
       updatedAt: last_update,
       makerAddress: maker_address,
       makerOrders: maker_orders,
-      matchedAt: match_time,
-      matchedAtMicros: match_time_micro,
+      matchedAt: match_time_micro ?? match_time,
       takerOrderId: taker_order_id,
       traderSide: trader_side,
       transactionHash: transaction_hash,
