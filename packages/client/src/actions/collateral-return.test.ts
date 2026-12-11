@@ -9,8 +9,10 @@ import { ServiceClient } from '../ServiceClient';
 import type { Signer } from '../types';
 import { SignerType } from '../wallet';
 import {
-  executeCollateralReturnPlan,
+  CollateralReturnScope,
+  executePlan,
   planCollateralReturn,
+  planDirectionalSplit,
 } from './collateral-return';
 
 const SIGNER = expectEvmAddress('0x1111111111111111111111111111111111111111');
@@ -72,6 +74,73 @@ const planWire = {
   },
 };
 
+const DIRECTIONAL_EVENT_ID =
+  '0x044f3ac2e5a585735d4292855e9eb6b238000600000000000000000000';
+const MERGE_TRANSACTION_HASH = `0x${'cd'.repeat(32)}`;
+
+const directionalSplitPlanWire = {
+  plan_hash: PLAN_HASH,
+  chain_id: 137,
+  wallet: WALLET,
+  scope: 'directional_split',
+  block_number: '74000000',
+  starting_pusd: '10.000000',
+  net_pusd_out: '-2.000000',
+  final_pusd: '8.000000',
+  operations: [
+    {
+      kind: 'split_directional',
+      // The wire pads the bytes29 event ID to 32 bytes.
+      event_id: `${DIRECTIONAL_EVENT_ID}000000`,
+      low_line: 1,
+      high_line: 2,
+      amount: '2000000',
+      pusd_out: '0',
+      pusd_in: '2000000',
+      source_merge: {
+        transaction_hash: MERGE_TRANSACTION_HASH,
+        log_index: 3,
+        original_amount: '5000000',
+        outstanding_amount: '2000000',
+      },
+    },
+  ],
+  operation_count: 1,
+  truncated: false,
+  estimated_cost: 175000,
+  required_pusd_input: '2.000000',
+  required_positions: [],
+  position_summary: { consumed: [], created: [] },
+  candidate_position_ids: [],
+  router_calls: [
+    { to: production.contracts.protocolV2Router, data: ROUTER_DATA },
+    { to: production.contracts.protocolV2Router, data: '0xfeedface' },
+  ],
+};
+
+const directionalReturnPlanWire = {
+  ...directionalSplitPlanWire,
+  scope: 'directional',
+  net_pusd_out: '2.000000',
+  final_pusd: '12.000000',
+  operations: [
+    {
+      kind: 'merge_directional',
+      event_id: `${DIRECTIONAL_EVENT_ID}000000`,
+      low_line: 1,
+      high_line: 2,
+      amount: '2000000',
+      pusd_out: '2000000',
+    },
+  ],
+  required_pusd_input: '0.000000',
+};
+
+const SUBMIT_PATHS = [
+  '/v1/collateral-return/submit',
+  '/v1/positions/plan/submit',
+];
+
 const executeParamsWire = { address: RELAY, nonce: '7' };
 const submitResponseWire = {
   state: 'STATE_NEW',
@@ -124,15 +193,18 @@ describe('planCollateralReturn', () => {
   });
 });
 
-describe('executeCollateralReturnPlan', () => {
+describe('executePlan', () => {
   it('signs and submits the planned router call', async () => {
     const { client, collateralReturnPost, signTypedData } = createClient();
     const plan = await planCollateralReturn(client);
 
-    const handle = await executeCollateralReturnPlan(client, { plan });
+    const handle = await executePlan(client, { plan });
 
     expect(handle.transactionId).toBe('tx-1');
     expect(signTypedData).toHaveBeenCalledTimes(1);
+    expect(submitPaths(collateralReturnPost)).toEqual([
+      '/v1/collateral-return/submit',
+    ]);
     expect(findSubmitPayload(collateralReturnPost)).toMatchObject({
       plan_hash: PLAN_HASH,
       envelope: {
@@ -155,9 +227,9 @@ describe('executeCollateralReturnPlan', () => {
     const plan = await planCollateralReturn(client);
     const { client: eoaClient } = createClient({ walletType: WalletType.EOA });
 
-    await expect(
-      executeCollateralReturnPlan(eoaClient, { plan }),
-    ).rejects.toThrow(/Deposit Wallet, Safe Wallet, and Proxy Wallet accounts/);
+    await expect(executePlan(eoaClient, { plan })).rejects.toThrow(
+      /Deposit Wallet, Safe Wallet, and Proxy Wallet accounts/,
+    );
   });
 
   it('submits a Safe envelope carrying the router call for Safe accounts', async () => {
@@ -166,7 +238,7 @@ describe('executeCollateralReturnPlan', () => {
     });
     const plan = await planCollateralReturn(client);
 
-    const handle = await executeCollateralReturnPlan(client, { plan });
+    const handle = await executePlan(client, { plan });
 
     expect(handle.transactionId).toBe('tx-1');
     expect(signMessage).toHaveBeenCalledTimes(1);
@@ -186,7 +258,7 @@ describe('executeCollateralReturnPlan', () => {
     });
     const plan = await planCollateralReturn(client);
 
-    const handle = await executeCollateralReturnPlan(client, { plan });
+    const handle = await executePlan(client, { plan });
 
     expect(handle.transactionId).toBe('tx-1');
     expect(signMessage).toHaveBeenCalledTimes(1);
@@ -210,7 +282,7 @@ describe('executeCollateralReturnPlan', () => {
     const plan = await planCollateralReturn(client);
 
     await expect(
-      executeCollateralReturnPlan(client, {
+      executePlan(client, {
         plan: { ...plan, wallet: SIGNER },
       }),
     ).rejects.toThrow(UserInputError);
@@ -221,7 +293,7 @@ describe('executeCollateralReturnPlan', () => {
     const plan = await planCollateralReturn(client);
 
     await expect(
-      executeCollateralReturnPlan(client, {
+      executePlan(client, {
         plan: { ...plan, chainId: 80002 },
       }),
     ).rejects.toThrow(UserInputError);
@@ -238,7 +310,7 @@ describe('executeCollateralReturnPlan', () => {
     });
     const plan = await planCollateralReturn(client);
 
-    await expect(executeCollateralReturnPlan(client, { plan })).rejects.toThrow(
+    await expect(executePlan(client, { plan })).rejects.toThrow(
       RequestRejectedError,
     );
     expect(countSubmitCalls(collateralReturnPost)).toBe(1);
@@ -256,7 +328,7 @@ describe('executeCollateralReturnPlan', () => {
     });
     const plan = await planCollateralReturn(client);
 
-    const handle = await executeCollateralReturnPlan(client, { plan });
+    const handle = await executePlan(client, { plan });
 
     expect(handle.transactionId).toBe('tx-1');
     expect(signTypedData).toHaveBeenCalledTimes(2);
@@ -275,12 +347,107 @@ describe('executeCollateralReturnPlan', () => {
     });
     const plan = await planCollateralReturn(client);
 
-    const handle = await executeCollateralReturnPlan(client, { plan });
+    const handle = await executePlan(client, { plan });
 
     expect(handle.transactionId).toBe('tx-1');
     const payloads = submitPayloads(collateralReturnPost);
     expect(payloads).toHaveLength(2);
     expect(payloads[1]).toMatchObject({ envelope: { nonce: '9' } });
+  });
+});
+
+describe('planCollateralReturn with the directional scope', () => {
+  it('requests a collateral return on the positions plan route', async () => {
+    const { client, planRequests } = createClient();
+
+    const plan = await planCollateralReturn(client, { scope: 'directional' });
+
+    expect(planRequests).toEqual([
+      {
+        path: '/v1/positions/plan',
+        body: {
+          wallet: WALLET,
+          operation: 'collateral_return',
+          scope: 'directional',
+        },
+      },
+    ]);
+    expect(plan.scope).toBe(CollateralReturnScope.Directional);
+    expect(plan.operations[0]).toMatchObject({
+      eventId: DIRECTIONAL_EVENT_ID,
+      lowLine: 1,
+      highLine: 2,
+      pusdOut: '2',
+    });
+  });
+
+  it('keeps Combo plans on the collateral return route', async () => {
+    const { client, planRequests } = createClient();
+
+    await planCollateralReturn(client);
+
+    expect(planRequests).toEqual([
+      { path: '/v1/collateral-return/plan', body: { wallet: WALLET } },
+    ]);
+  });
+});
+
+describe('planDirectionalSplit', () => {
+  it('requests a split on the positions plan route', async () => {
+    const { client, planRequests } = createClient();
+
+    const plan = await planDirectionalSplit(client, {
+      maxSpend: 2.5,
+      // Threshold line 1 of the event.
+      conditionId: `${DIRECTIONAL_EVENT_ID}8001`,
+    });
+
+    expect(planRequests).toEqual([
+      {
+        path: '/v1/positions/plan',
+        body: {
+          wallet: WALLET,
+          operation: 'split',
+          scope: 'directional',
+          max_pusd_input: '2.5',
+          event_id: `${DIRECTIONAL_EVENT_ID}000000`,
+        },
+      },
+    ]);
+    expect(plan.scope).toBe(CollateralReturnScope.DirectionalSplit);
+    expect(plan.netPusdOut).toBe('-2.000000');
+    expect(plan.operations[0]).toMatchObject({
+      eventId: DIRECTIONAL_EVENT_ID,
+      amount: '2',
+      pusdIn: '2',
+      sourceMerge: {
+        transactionHash: MERGE_TRANSACTION_HASH,
+        logIndex: 3,
+        originalAmount: '5',
+        outstandingAmount: '2',
+      },
+    });
+  });
+
+  it('submits every call of the plan with its scope', async () => {
+    const { client, collateralReturnPost, signTypedData } = createClient();
+    const plan = await planDirectionalSplit(client, { maxSpend: 2.5 });
+
+    await executePlan(client, { plan });
+
+    expect(signTypedData).toHaveBeenCalledTimes(1);
+    expect(submitPaths(collateralReturnPost)).toEqual([
+      '/v1/positions/plan/submit',
+    ]);
+    expect(findSubmitPayload(collateralReturnPost)).toMatchObject({
+      plan_hash: PLAN_HASH,
+      scope: 'directional_split',
+      envelope: {
+        depositWalletParams: {
+          calls: [{ data: ROUTER_DATA }, { data: '0xfeedface' }],
+        },
+      },
+    });
   });
 });
 
@@ -294,18 +461,36 @@ function createClient(options: CreateClientOptions = {}) {
   const plan = { ...planWire, ...options.planOverrides };
   const submitQueue = [...(options.submitResults ?? [])];
 
+  const planRequests: Array<{ path: string; body: unknown }> = [];
+
   const collateralReturnService = new ServiceClient({
     root: 'https://collateral-return.test',
     fetch: async (input) => {
-      if (
-        new URL(new Request(input).url).pathname ===
-        '/v1/collateral-return/plan'
-      ) {
-        return jsonResponse(plan);
+      const request = new Request(input);
+      const path = new URL(request.url).pathname;
+      switch (path) {
+        case '/v1/collateral-return/plan':
+          planRequests.push({ path, body: await request.json() });
+          return jsonResponse(plan);
+        case '/v1/positions/plan': {
+          const body = (await request.json()) as { operation: string };
+          planRequests.push({ path, body });
+          return jsonResponse(
+            body.operation === 'split'
+              ? directionalSplitPlanWire
+              : directionalReturnPlanWire,
+          );
+        }
+        case '/v1/collateral-return/submit':
+        case '/v1/positions/plan/submit': {
+          const result =
+            submitQueue.shift() ?? jsonResponse(submitResponseWire);
+          if (result instanceof Error) throw result;
+          return result;
+        }
+        default:
+          throw new Error(`Unexpected request to ${path}`);
       }
-      const result = submitQueue.shift() ?? jsonResponse(submitResponseWire);
-      if (result instanceof Error) throw result;
-      return result;
     },
   });
   const collateralReturnPost = vi.spyOn(collateralReturnService, 'post');
@@ -342,29 +527,36 @@ function createClient(options: CreateClientOptions = {}) {
   return {
     client,
     collateralReturnPost,
+    planRequests,
     signMessage,
     signTypedData,
   };
 }
 
 function findSubmitPayload(collateralReturnPost: MockInstance): unknown {
-  const submitCall = collateralReturnPost.mock.calls.find(
-    ([path]) => path === '/v1/collateral-return/submit',
+  const submitCall = collateralReturnPost.mock.calls.find(([path]) =>
+    SUBMIT_PATHS.includes(path),
   );
   expect(submitCall).toBeDefined();
 
   return (submitCall?.[1] as { json?: unknown } | undefined)?.json;
 }
 
+function submitPaths(collateralReturnPost: MockInstance): unknown[] {
+  return collateralReturnPost.mock.calls
+    .map(([path]) => path)
+    .filter((path) => SUBMIT_PATHS.includes(path));
+}
+
 function countSubmitCalls(collateralReturnPost: MockInstance): number {
-  return collateralReturnPost.mock.calls.filter(
-    ([path]) => path === '/v1/collateral-return/submit',
+  return collateralReturnPost.mock.calls.filter(([path]) =>
+    SUBMIT_PATHS.includes(path),
   ).length;
 }
 
 function submitPayloads(collateralReturnPost: MockInstance): unknown[] {
   return collateralReturnPost.mock.calls
-    .filter(([path]) => path === '/v1/collateral-return/submit')
+    .filter(([path]) => SUBMIT_PATHS.includes(path))
     .map(([, options]) => (options as { json?: unknown } | undefined)?.json);
 }
 

@@ -3,7 +3,10 @@ import type {
   SecureClient,
 } from '@polymarket/client';
 import {
+  CollateralReturnKnownOperationKind,
+  CollateralReturnScope,
   createSecureClient,
+  production,
   RequestRejectedError,
   WalletType,
 } from '@polymarket/client';
@@ -28,6 +31,47 @@ describe('Collateral return', () => {
     expect(plan.wallet.toLowerCase()).toBe(
       secureClient.account.wallet.toLowerCase(),
     );
+  });
+
+  it('plans directional return and a budgeted split for the same wallet', async ({
+    environment,
+    secureClientWithDepositWallet: client,
+    skip,
+  }) => {
+    if (
+      environment.combos.collateralReturn.rest ===
+      production.combos.collateralReturn.rest
+    ) {
+      return skip(
+        'Requires an explicitly configured staging collateral return endpoint',
+      );
+    }
+
+    const plan = await client.planCollateralReturn({
+      scope: 'directional',
+    });
+    expect(plan.scope).toBe(CollateralReturnScope.Directional);
+    expect(plan.wallet.toLowerCase()).toBe(client.account.wallet.toLowerCase());
+    expect(plan.routerCalls).toHaveLength(plan.operationCount);
+
+    // Any condition of the event scopes the plan: use threshold line 1.
+    const eventId = process.env.POLYMARKET_DCR_EVENT_ID?.slice(0, 60);
+    const split = await client.planDirectionalSplit({
+      maxSpend: 1,
+      conditionId: eventId === undefined ? undefined : `${eventId}8001`,
+    });
+    expect(split.scope).toBe(CollateralReturnScope.DirectionalSplit);
+    expect(split.routerCalls).toHaveLength(split.operationCount);
+    expect(Number(split.requiredPusdInput)).toBeGreaterThanOrEqual(0);
+    expect(Number(split.requiredPusdInput)).toBeLessThanOrEqual(1);
+    expect(Number(split.netPusdOut)).toBe(
+      -Number(split.requiredPusdInput) || 0,
+    );
+    expect(
+      split.operations.every(
+        (op) => op.kind === CollateralReturnKnownOperationKind.SplitDirectional,
+      ),
+    ).toBe(true);
   });
 
   it('plans a collateral return for a Safe Wallet account', async ({
@@ -103,9 +147,9 @@ describe('Collateral return', () => {
 
       // A plan that returns no collateral is re-validated and rejected by the
       // service at submission.
-      await expect(
-        secureClient.executeCollateralReturnPlan({ plan }),
-      ).rejects.toThrow(RequestRejectedError);
+      await expect(secureClient.executePlan({ plan })).rejects.toThrow(
+        RequestRejectedError,
+      );
     },
     300_000,
   );
@@ -127,7 +171,7 @@ describe('Collateral return', () => {
       };
 
       await expect(
-        secureClient.executeCollateralReturnPlan({ plan: tampered }),
+        secureClient.executePlan({ plan: tampered }),
       ).rejects.toThrow(RequestRejectedError);
     },
     300_000,
@@ -207,7 +251,7 @@ async function seedAndExecuteCollateralReturn(
 
   for (;;) {
     try {
-      const handle = await secureClient.executeCollateralReturnPlan({
+      const handle = await secureClient.executePlan({
         plan,
       });
       const outcome = await handle.wait();
@@ -251,7 +295,7 @@ async function seedAndExecuteCollateralReturn(
   // must be rejected in favor of a fresh plan.
   if (executedPlan !== undefined) {
     await expect(
-      secureClient.executeCollateralReturnPlan({ plan: executedPlan }),
+      secureClient.executePlan({ plan: executedPlan }),
     ).rejects.toThrow(RequestRejectedError);
   }
 }

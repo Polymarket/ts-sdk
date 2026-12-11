@@ -3,6 +3,7 @@ import {
   ComboKnownStatus,
   ListMarketsKeysetResponseSchema,
   ListMarketsResponseSchema,
+  MarketInstrumentKind,
   MarketResolutionStatus,
   MarketSchema,
   ProtocolVersion,
@@ -99,6 +100,23 @@ describe('MarketSchema', () => {
     expect(
       MarketSchema.safeParse({ ...rawBinaryMarket, ...fields }).success,
     ).toBe(false);
+  });
+
+  it('exposes the instrument only when both kind and index are present', () => {
+    const market = MarketSchema.parse({
+      ...rawBinaryMarket,
+      instrumentKind: 'bucket',
+      instrumentIndex: 2,
+    });
+
+    expect(market.instrument).toEqual({
+      kind: MarketInstrumentKind.Bucket,
+      index: 2,
+    });
+    expect(
+      MarketSchema.parse({ ...rawBinaryMarket, instrumentKind: 'void' })
+        .instrument,
+    ).toBeUndefined();
   });
 
   it('normalizes binary outcomes', () => {

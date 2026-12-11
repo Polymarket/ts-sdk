@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { EventSchema, TeamOrdering } from './event';
-import { ProtocolVersion } from './market';
+import { MarketInstrumentKind, ProtocolVersion } from './market';
 
 describe('EventSchema', () => {
   it('exposes the protocol version shared by its markets', () => {
@@ -10,6 +10,28 @@ describe('EventSchema', () => {
     });
 
     expect(event.version).toBe(ProtocolVersion.V2);
+  });
+
+  it('identifies a directional event and the instrument of each market', () => {
+    const event = EventSchema.parse({
+      id: '570555',
+      moduleType: 'directional',
+      markets: [
+        {
+          id: '1',
+          outcomes: '["Yes","No"]',
+          instrumentKind: 'threshold',
+          instrumentIndex: 1,
+        },
+        { id: '2', outcomes: '["Yes","No"]' },
+      ],
+    });
+
+    expect(event.moduleType).toBe('directional');
+    expect(event.markets.map((market) => market.instrument)).toEqual([
+      { kind: MarketInstrumentKind.Threshold, index: 1 },
+      undefined,
+    ]);
   });
 
   it('exposes parentEventId as a string event id', () => {
