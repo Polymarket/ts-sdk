@@ -61,7 +61,7 @@ describe('Directional staging round trip', () => {
     await (await client.splitPosition({ conditionId: low, amount })).wait();
     await (await client.splitPosition({ conditionId: high, amount })).wait();
 
-    const merge = await client.mergeDirectional({
+    const merge = await client.mergePositions({
       abovePositionId,
       belowPositionId,
     });
@@ -103,12 +103,12 @@ describe('Directional staging round trip', () => {
       amount,
     ]);
     await (
-      await client.mergeDirectional({ abovePositionId, belowPositionId })
+      await client.mergePositions({ abovePositionId, belowPositionId })
     ).wait();
     expect(await balances(client, ids)).toEqual([0n, amount, amount, 0n]);
 
     await (
-      await client.splitDirectional({
+      await client.splitPosition({
         abovePositionId,
         belowPositionId,
         amount,

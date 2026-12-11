@@ -47,7 +47,9 @@ describe('Collateral return', () => {
       );
     }
 
-    const plan = await client.planDirectionalCollateralReturn();
+    const plan = await client.planCollateralReturn({
+      scope: 'directional',
+    });
     expect(plan.scope).toBe(CollateralReturnScope.Directional);
     expect(plan.wallet.toLowerCase()).toBe(client.account.wallet.toLowerCase());
     expect(plan.routerCalls).toHaveLength(plan.operationCount);

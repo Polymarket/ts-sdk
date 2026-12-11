@@ -48,7 +48,6 @@ import { directionalEventIdOf } from '../protocol';
 import type { RequestOptions } from '../request-options';
 import type { TransactionCall, TransactionHandle } from '../types';
 import { completeWith } from '../workflow';
-import { assertSplitSigner } from './directional';
 import {
   buildDepositWalletExecuteRequest,
   buildProxyWalletExecuteRequest,
@@ -59,6 +58,7 @@ import {
   isRetryableGaslessSubmitError,
   resignDepositWalletExecuteRequest,
 } from './gasless';
+import { assertSplitSigner } from './positions';
 
 export {
   CollateralReturnKnownOperationKind,
@@ -77,22 +77,51 @@ export {
 // and can take well beyond the transport's standard timeout.
 const COLLATERAL_RETURN_REQUEST_TIMEOUT_MS = 2 * 60_000;
 
+/** Positions a collateral return plan draws from. */
+export type PlanCollateralReturnScope = 'combo' | 'directional';
+
+/** Parameters for planning a collateral return from Combo positions. */
+export type PlanComboCollateralReturnRequest = {
+  /** Plans from Combo positions. This is the default. */
+  scope?: 'combo';
+};
+
+/** Parameters for planning a collateral return from directional positions. */
+export type PlanDirectionalCollateralReturnRequest = {
+  /** Plans from the positions held in directional events. */
+  scope: 'directional';
+};
+
+/** Parameters for planning a collateral return. */
+export type PlanCollateralReturnRequest =
+  | PlanComboCollateralReturnRequest
+  | PlanDirectionalCollateralReturnRequest;
+
+const PlanCollateralReturnRequestSchema = z.strictObject({
+  scope: z.enum(['combo', 'directional']).default('combo'),
+});
+
 export type PlanCollateralReturnError =
   | RateLimitError
   | RequestAbortedError
   | RequestRejectedError
   | TransportError
-  | UnexpectedResponseError;
+  | UnexpectedResponseError
+  | UserInputError;
 export const PlanCollateralReturnError = makeErrorGuard(
   RateLimitError,
   RequestAbortedError,
   RequestRejectedError,
   TransportError,
   UnexpectedResponseError,
+  UserInputError,
 );
 
 /**
  * Plans a collateral return for the authenticated account.
+ *
+ * Plans from Combo positions by default. Pass `{ scope: 'directional' }` to
+ * plan from the positions held in directional events.
  *
  * @remarks
  * This is a low-level function. Most SDK consumers should prefer the client instance API.
@@ -100,11 +129,43 @@ export const PlanCollateralReturnError = makeErrorGuard(
  * @throws {@link PlanCollateralReturnError}
  * Thrown on failure.
  */
+export function planCollateralReturn(
+  client: BaseSecureClient,
+  request: PlanDirectionalCollateralReturnRequest,
+  options?: RequestOptions,
+): Promise<DirectionalCollateralReturnPlanResponse>;
+export function planCollateralReturn(
+  client: BaseSecureClient,
+  request?: PlanComboCollateralReturnRequest,
+  options?: RequestOptions,
+): Promise<CollateralReturnPlanResponse>;
+export function planCollateralReturn(
+  client: BaseSecureClient,
+  request?: PlanCollateralReturnRequest,
+  options?: RequestOptions,
+): Promise<
+  CollateralReturnPlanResponse | DirectionalCollateralReturnPlanResponse
+>;
 export async function planCollateralReturn(
   client: BaseSecureClient,
+  request: PlanCollateralReturnRequest = {},
   options?: RequestOptions,
-): Promise<CollateralReturnPlanResponse> {
+): Promise<
+  CollateralReturnPlanResponse | DirectionalCollateralReturnPlanResponse
+> {
+  const { scope } = parseUserInput(request, PlanCollateralReturnRequestSchema);
   assertCollateralReturnAccount(client);
+
+  if (scope === 'directional') {
+    return requestDirectionalPlan(
+      client,
+      {
+        wallet: client.account.wallet,
+        scope: CollateralReturnScope.Directional,
+      },
+      options,
+    );
+  }
 
   return client.combos.postRead('/v1/collateral-return/plan', {
     ...options,
@@ -112,43 +173,6 @@ export async function planCollateralReturn(
     json: { wallet: client.account.wallet },
     schema: CollateralReturnPlanResponseSchema,
   });
-}
-
-export type PlanDirectionalCollateralReturnError =
-  | RateLimitError
-  | RequestAbortedError
-  | RequestRejectedError
-  | TransportError
-  | UnexpectedResponseError;
-export const PlanDirectionalCollateralReturnError = makeErrorGuard(
-  RateLimitError,
-  RequestAbortedError,
-  RequestRejectedError,
-  TransportError,
-  UnexpectedResponseError,
-);
-
-/**
- * Plans a collateral return from the authenticated account's directional
- * positions.
- *
- * @remarks
- * This is a low-level function. Most SDK consumers should prefer the client instance API.
- *
- * @throws {@link PlanDirectionalCollateralReturnError}
- * Thrown on failure.
- */
-export async function planDirectionalCollateralReturn(
-  client: BaseSecureClient,
-  options?: RequestOptions,
-): Promise<DirectionalCollateralReturnPlanResponse> {
-  assertCollateralReturnAccount(client);
-
-  return requestDirectionalPlan(
-    client,
-    { wallet: client.account.wallet, scope: CollateralReturnScope.Directional },
-    options,
-  );
 }
 
 /** Parameters for planning directional splits. */
