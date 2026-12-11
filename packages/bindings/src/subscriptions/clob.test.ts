@@ -113,6 +113,33 @@ describe('UserEventSchema', () => {
     });
   });
 
+  it('zero-pads the match_time fallback for matchedAt to six digits', () => {
+    const result = UserEventSchema.safeParse({
+      asset_id: '1',
+      event_type: 'trade',
+      id: 'trade-seconds',
+      market: CONDITION_ID,
+      matchtime: '1710000000',
+      owner: 'owner-1',
+      price: '0.5',
+      side: 'BUY',
+      size: '1',
+      status: 'MATCHED',
+      taker_order_id: 'order-seconds',
+      timestamp: '1710000000000',
+      type: 'TRADE',
+    });
+
+    if (!result.success) {
+      throw result.error;
+    }
+
+    expect(result.data).toMatchObject({
+      payload: { matchedAt: '2024-03-09T16:00:00.000000Z' },
+      type: 'trade',
+    });
+  });
+
   it('still accepts prefixed trade statuses', () => {
     const result = UserEventSchema.safeParse({
       asset_id: '1',

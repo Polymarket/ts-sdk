@@ -62,6 +62,26 @@ const OrderBookLevelSchema = z.object({
   size: DecimalStringSchema,
 });
 
+// Pads a fallback match time to six fractional digits so it sorts with
+// microsecond match times, such as `.000000Z` before `.000042Z`.
+function toMicrosecondIsoDateTimeString(
+  value: IsoDateTimeString,
+): IsoDateTimeString {
+  return toIsoDateTimeString(
+    value.replace(
+      /(?:\.(\d{1,6}))?Z$/,
+      (_, fraction: string | undefined) =>
+        `.${(fraction ?? '').padEnd(6, '0')}Z`,
+    ),
+  );
+}
+
+function toOptionalMicrosecondIsoDateTimeString(
+  value: IsoDateTimeString | null | undefined,
+): IsoDateTimeString | null | undefined {
+  return value == null ? value : toMicrosecondIsoDateTimeString(value);
+}
+
 const EpochSecondsStringToIsoDateTimeStringSchema = z
   .string()
   .regex(/^\d+$/)
@@ -777,7 +797,9 @@ export const UserTradeEventSchema = z
           assetId: asset_id,
           tokenId: asset_id,
           feeRateBps: fee_rate_bps,
-          matchedAt: match_time_micro ?? match_time ?? matchtime,
+          matchedAt:
+            match_time_micro ??
+            toOptionalMicrosecondIsoDateTimeString(match_time ?? matchtime),
           updatedAt: last_update,
           tradeOwner: trade_owner,
           makerAddress: maker_address,
@@ -808,8 +830,8 @@ export type UserTradeEvent = {
     price: DecimalString;
     status: TradeStatus;
     /**
-     * Match time. Has microsecond precision when available, otherwise
-     * second precision.
+     * Match time with six fractional digits. Microsecond precise when
+     * available, otherwise second precise and zero-padded, such as `.000000Z`.
      */
     matchedAt: IsoDateTimeString | null | undefined;
     updatedAt: IsoDateTimeString | null | undefined;
