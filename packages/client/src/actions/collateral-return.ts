@@ -595,7 +595,12 @@ async function submitCollateralReturnPlan(
   scope: CollateralReturnScope | undefined,
   envelope: CollateralReturnEnvelope,
 ): Promise<TransactionHandle> {
-  const response = await client.combos.post('/v1/collateral-return/submit', {
+  // Combo plans stay on the collateral return route.
+  const path =
+    scope === undefined
+      ? '/v1/collateral-return/submit'
+      : '/v1/positions/plan/submit';
+  const response = await client.combos.post(path, {
     json: {
       envelope,
       plan_hash: planHash,

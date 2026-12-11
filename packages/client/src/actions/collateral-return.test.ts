@@ -136,6 +136,11 @@ const directionalReturnPlanWire = {
   required_pusd_input: '0.000000',
 };
 
+const SUBMIT_PATHS = [
+  '/v1/collateral-return/submit',
+  '/v1/positions/plan/submit',
+];
+
 const executeParamsWire = { address: RELAY, nonce: '7' };
 const submitResponseWire = {
   state: 'STATE_NEW',
@@ -197,6 +202,9 @@ describe('executePlan', () => {
 
     expect(handle.transactionId).toBe('tx-1');
     expect(signTypedData).toHaveBeenCalledTimes(1);
+    expect(submitPaths(collateralReturnPost)).toEqual([
+      '/v1/collateral-return/submit',
+    ]);
     expect(findSubmitPayload(collateralReturnPost)).toMatchObject({
       plan_hash: PLAN_HASH,
       envelope: {
@@ -428,6 +436,9 @@ describe('planDirectionalSplit', () => {
     await executePlan(client, { plan });
 
     expect(signTypedData).toHaveBeenCalledTimes(1);
+    expect(submitPaths(collateralReturnPost)).toEqual([
+      '/v1/positions/plan/submit',
+    ]);
     expect(findSubmitPayload(collateralReturnPost)).toMatchObject({
       plan_hash: PLAN_HASH,
       scope: 'directional_split',
@@ -470,7 +481,8 @@ function createClient(options: CreateClientOptions = {}) {
               : directionalReturnPlanWire,
           );
         }
-        case '/v1/collateral-return/submit': {
+        case '/v1/collateral-return/submit':
+        case '/v1/positions/plan/submit': {
           const result =
             submitQueue.shift() ?? jsonResponse(submitResponseWire);
           if (result instanceof Error) throw result;
@@ -522,23 +534,29 @@ function createClient(options: CreateClientOptions = {}) {
 }
 
 function findSubmitPayload(collateralReturnPost: MockInstance): unknown {
-  const submitCall = collateralReturnPost.mock.calls.find(
-    ([path]) => path === '/v1/collateral-return/submit',
+  const submitCall = collateralReturnPost.mock.calls.find(([path]) =>
+    SUBMIT_PATHS.includes(path),
   );
   expect(submitCall).toBeDefined();
 
   return (submitCall?.[1] as { json?: unknown } | undefined)?.json;
 }
 
+function submitPaths(collateralReturnPost: MockInstance): unknown[] {
+  return collateralReturnPost.mock.calls
+    .map(([path]) => path)
+    .filter((path) => SUBMIT_PATHS.includes(path));
+}
+
 function countSubmitCalls(collateralReturnPost: MockInstance): number {
-  return collateralReturnPost.mock.calls.filter(
-    ([path]) => path === '/v1/collateral-return/submit',
+  return collateralReturnPost.mock.calls.filter(([path]) =>
+    SUBMIT_PATHS.includes(path),
   ).length;
 }
 
 function submitPayloads(collateralReturnPost: MockInstance): unknown[] {
   return collateralReturnPost.mock.calls
-    .filter(([path]) => path === '/v1/collateral-return/submit')
+    .filter(([path]) => SUBMIT_PATHS.includes(path))
     .map(([, options]) => (options as { json?: unknown } | undefined)?.json);
 }
 
