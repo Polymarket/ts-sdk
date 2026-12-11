@@ -1,6 +1,14 @@
 name: Setup
 description: Setup repo tooling and install dependencies
 
+inputs:
+  chainguard-username:
+    description: Chainguard Libraries pull token username.
+    required: true
+  chainguard-password:
+    description: Chainguard Libraries pull token password.
+    required: true
+
 runs:
   using: composite
   steps:
@@ -15,6 +23,16 @@ runs:
       with:
         node-version-file: .nvmrc
         cache: pnpm
+
+    - name: Configure Chainguard Registry
+      shell: bash
+      env:
+        CHAINGUARD_USERNAME: ${{ inputs.chainguard-username }}
+        CHAINGUARD_PASSWORD: ${{ inputs.chainguard-password }}
+      run: |
+        auth=$(printf '%s:%s' "$CHAINGUARD_USERNAME" "$CHAINGUARD_PASSWORD" | base64 -w0)
+        echo "::add-mask::$auth"
+        echo "//libraries.cgr.dev/:_auth=$auth" >> ~/.npmrc
 
     - name: Install Dependencies
       shell: bash

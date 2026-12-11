@@ -16,11 +16,17 @@ jobs:
   verify:
     name: Verify
     uses: ./.github/workflows/verify.yml
+    secrets:
+      CHAINGUARD_JS_USERNAME: ${{ secrets.CHAINGUARD_JS_USERNAME }}
+      CHAINGUARD_JS_PASSWORD: ${{ secrets.CHAINGUARD_JS_PASSWORD }}
 
   test:
     name: Tests
     needs: verify
     uses: ./.github/workflows/tests.yml
+    secrets:
+      CHAINGUARD_JS_USERNAME: ${{ secrets.CHAINGUARD_JS_USERNAME }}
+      CHAINGUARD_JS_PASSWORD: ${{ secrets.CHAINGUARD_JS_PASSWORD }}
 
   integration-tests:
     name: Integration Tests
@@ -59,6 +65,9 @@ jobs:
 
       - name: Set Up Repository
         uses: ./.github/actions/setup
+        with:
+          chainguard-username: ${{ secrets.CHAINGUARD_JS_USERNAME }}
+          chainguard-password: ${{ secrets.CHAINGUARD_JS_PASSWORD }}
 
       - name: Create Or Update Release PR
         id: release
@@ -127,6 +136,9 @@ jobs:
 
       - name: Set Up Repository
         uses: ./.github/actions/setup
+        with:
+          chainguard-username: ${{ secrets.CHAINGUARD_JS_USERNAME }}
+          chainguard-password: ${{ secrets.CHAINGUARD_JS_PASSWORD }}
 
       - name: Disable Prerelease Mode For Canary
         run: if test -f .changeset/pre.json; then mv .changeset/pre.json .changeset/pre.json.disabled; fi

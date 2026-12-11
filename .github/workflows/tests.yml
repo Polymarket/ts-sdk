@@ -2,6 +2,11 @@ name: Tests
 
 on:
   workflow_call:
+    secrets:
+      CHAINGUARD_JS_USERNAME:
+        required: true
+      CHAINGUARD_JS_PASSWORD:
+        required: true
   workflow_dispatch:
 
 permissions:
@@ -18,6 +23,9 @@ jobs:
 
       - name: Set Up Repository
         uses: ./.github/actions/setup
+        with:
+          chainguard-username: ${{ secrets.CHAINGUARD_JS_USERNAME }}
+          chainguard-password: ${{ secrets.CHAINGUARD_JS_PASSWORD }}
 
       - name: Test
         run: pnpm test
