@@ -441,12 +441,30 @@ export const DateLikeToIsoDateTimeStringSchema = z.union([
   ),
   DateLikeStringToIsoDateTimeStringSchema,
 ]);
+// Epochs below 1e12 are seconds and below 1e15 are milliseconds. Millisecond
+// values only reach 1e15 in the year 33658, so larger values are microseconds.
+const EPOCH_MILLISECONDS_MIN = 1_000_000_000_000n;
+const EPOCH_MICROSECONDS_MIN = 1_000_000_000_000_000n;
+
+function epochToIsoDateTimeString(value: bigint): IsoDateTimeString {
+  if (value < EPOCH_MICROSECONDS_MIN) {
+    const milliseconds = value < EPOCH_MILLISECONDS_MIN ? value * 1000n : value;
+    return toIsoDateTimeString(new Date(Number(milliseconds)).toISOString());
+  }
+
+  // Date stops at milliseconds, so append the microsecond fraction directly.
+  const seconds = new Date(Number(value / 1_000_000n) * 1000).toISOString();
+  const fraction = (value % 1_000_000n).toString().padStart(6, '0');
+  return toIsoDateTimeString(seconds.replace(/\.000Z$/, `.${fraction}Z`));
+}
+
 export const EpochLikeToIsoDateTimeStringSchema = z.union([
-  EpochMillisecondsLikeSchema.transform((value) =>
-    toIsoDateTimeString(
-      new Date(value < 1_000_000_000_000 ? value * 1000 : value).toISOString(),
-    ),
-  ),
+  z
+    .union([
+      z.number().int().transform(BigInt),
+      z.string().regex(/^\d+$/).transform(BigInt),
+    ])
+    .transform(epochToIsoDateTimeString),
   DateLikeStringToIsoDateTimeStringSchema,
 ]);
 export const OptionalDateLikeToIsoDateTimeStringSchema = z.union([

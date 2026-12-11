@@ -135,6 +135,12 @@ const SIGNING_ROUTES: readonly SigningRoute[] = [
     '/v1/wallets/collateral-return/submit',
     '/v1/collateral-return/submit',
   ),
+  route('POST', '/v1/wallets/positions/plan', '/v1/positions/plan'),
+  route(
+    'POST',
+    '/v1/wallets/positions/plan/submit',
+    '/v1/positions/plan/submit',
+  ),
   route('GET', '/v1/wallets/execute-params', '/v1/account/transactions/params'),
   route('GET', '/v1/wallets/deployed', '/deployed'),
   route(
@@ -164,7 +170,10 @@ export function predictionSigningRequest(
       /\{[^}]+\}/g,
       () => match[index++] ?? '',
     );
-    if (signingPath === '/v1/collateral-return/submit') {
+    if (
+      signingPath === '/v1/collateral-return/submit' ||
+      signingPath === '/v1/positions/plan/submit'
+    ) {
       // The service forwards the envelope to the wallet relay, which checks the signature.
       const payload = JSON.parse(request.body ?? '{}') as {
         envelope?: unknown;

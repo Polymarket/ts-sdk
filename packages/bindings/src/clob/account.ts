@@ -18,6 +18,7 @@ import {
   type PositionId,
   type TokenId,
   TradeStatusSchema,
+  toIsoDateTimeString,
 } from '../shared';
 
 function createCursorPageSchema<TItem extends z.ZodTypeAny>(item: TItem) {
@@ -282,9 +283,27 @@ export type ClobTrade = {
    */
   transactionHash: string | undefined;
   makerOrders: MakerOrder[];
+  /**
+   * Match time with six fractional digits. Microsecond precise when available,
+   * otherwise second precise and zero-padded, such as `.000000Z`.
+   */
   matchedAt: IsoDateTimeString;
   updatedAt: IsoDateTimeString;
 };
+
+// Pads a fallback match time to six fractional digits so it sorts with
+// microsecond match times, such as `.000000Z` before `.000042Z`.
+function toMicrosecondIsoDateTimeString(
+  value: IsoDateTimeString,
+): IsoDateTimeString {
+  return toIsoDateTimeString(
+    value.replace(
+      /(?:\.(\d{1,6}))?Z$/,
+      (_, fraction: string | undefined) =>
+        `.${(fraction ?? '').padEnd(6, '0')}Z`,
+    ),
+  );
+}
 
 export const ClobTradeSchema = z
   .object({
@@ -297,6 +316,7 @@ export const ClobTradeSchema = z
     maker_orders: z.array(MakerOrderSchema),
     market: ConditionIdSchema,
     match_time: EpochLikeToIsoDateTimeStringSchema,
+    match_time_micro: EpochLikeToIsoDateTimeStringSchema.optional(),
     outcome: z.string(),
     owner: z.string(),
     price: DecimalStringSchema,
@@ -320,6 +340,7 @@ export const ClobTradeSchema = z
       maker_orders,
       market,
       match_time,
+      match_time_micro,
       taker_order_id,
       trader_side,
       transaction_hash,
@@ -334,7 +355,7 @@ export const ClobTradeSchema = z
       updatedAt: last_update,
       makerAddress: maker_address,
       makerOrders: maker_orders,
-      matchedAt: match_time,
+      matchedAt: match_time_micro ?? toMicrosecondIsoDateTimeString(match_time),
       takerOrderId: taker_order_id,
       traderSide: trader_side,
       transactionHash: transaction_hash,

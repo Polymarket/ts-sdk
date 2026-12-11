@@ -1,5 +1,6 @@
 import type { EvmAddress } from '@polymarket/types';
 import { z } from 'zod';
+import { type DirectionalEventId, DirectionalEventIdSchema } from '../protocol';
 import {
   ClobAssetIdSchema,
   type ComboActivityId,
@@ -318,6 +319,8 @@ export type TipActivity = ActivityBase & {
  * not one market.
  */
 export type DirectionalSplitActivity = ActivityBase & {
+  /** Protocol event ID of the range event, when supplied. */
+  eventId?: DirectionalEventId;
   /** A range-event directional split. */
   type: 'DIRECTIONAL_SPLIT';
   /** The collateral amount in USD. */
@@ -336,6 +339,8 @@ export type DirectionalSplitActivity = ActivityBase & {
  * event, not one market.
  */
 export type DirectionalMergeActivity = ActivityBase & {
+  /** Protocol event ID of the range event, when supplied. */
+  eventId?: DirectionalEventId;
   /** A range-event directional merge. */
   type: 'DIRECTIONAL_MERGE';
   /** The collateral amount in USD. */
@@ -597,7 +602,18 @@ export const TradeSchema = z
     transactionHash: trade.transaction_hash,
   })) satisfies z.ZodType<Trade>;
 
-const RawActivitySchema = z
+// Event-level rows, such as directional splits and merges, carry the 29-byte
+// protocol event ID in `condition_id`. Move it to its own field so every
+// condition ID keeps its condition width.
+function moveEventIdFromConditionId(row: unknown): unknown {
+  if (typeof row !== 'object' || row === null) return row;
+  const { condition_id: conditionId, ...rest } = row as Record<string, unknown>;
+  return typeof conditionId === 'string' && conditionId.length === 60
+    ? { ...rest, event_id: conditionId }
+    : row;
+}
+
+const RawActivityObjectSchema = z
   .object({
     proxy_wallet: EvmAddressSchema,
     timestamp: EpochSecondsToMillisecondsSchema,
@@ -605,6 +621,8 @@ const RawActivitySchema = z
       (value) => (value === '' ? undefined : value),
       ConditionIdSchema.optional(),
     ),
+    // An unrecognized event ID drops `eventId` instead of failing the page.
+    event_id: DirectionalEventIdSchema.optional().catch(undefined),
     // New activity types ship independently of SDK releases. Rows with types
     // missing from ActivityType parse with an opaque type instead of failing
     // the page.
@@ -655,6 +673,11 @@ const RawActivitySchema = z
       }
     }
   });
+
+const RawActivitySchema = z.preprocess(
+  moveEventIdFromConditionId,
+  RawActivityObjectSchema,
+);
 
 export const ActivitySchema: z.ZodType<Activity> =
   RawActivitySchema.transform(normalizeActivity);
@@ -786,6 +809,9 @@ function normalizeActivity(activity: RawActivity): Activity {
       return {
         ...base,
         type: activity.type,
+        ...(activity.event_id === undefined
+          ? {}
+          : { eventId: activity.event_id }),
         amount: activity.usdc_size,
         title: activity.title,
         icon: activity.icon ?? null,

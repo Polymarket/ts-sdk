@@ -9,8 +9,13 @@ import {
   ConditionIdSchema,
   MarketIdSchema,
   PositionIdSchema,
+  toPositionId,
 } from '@polymarket/bindings';
 import { WalletType } from '@polymarket/bindings/gamma';
+import {
+  DirectionalConditionIdSchema,
+  isDirectionalConditionId,
+} from '@polymarket/bindings/protocol';
 import {
   type EvmAddress,
   type EvmSignature,
@@ -22,13 +27,17 @@ import {
   ctfMergePositionsCall,
   ctfRedeemPositionsCall,
   ctfSplitPositionCall,
+  decodeErc20BalanceOfResult,
   decodeErc1155BalanceOfBatchResult,
   decodeErc1155BalanceOfResult,
+  erc20BalanceOfCall,
   erc1155BalanceOfBatchCall,
   erc1155BalanceOfCall,
   routerMergeCall,
+  routerMergeDirectionalCall,
   routerRedeemCall,
   routerSplitCall,
+  routerSplitDirectionalCall,
 } from '../abis';
 import type { BaseSecureClient } from '../clients';
 import {
@@ -46,8 +55,13 @@ import {
 import { parseUserInput } from '../input';
 import {
   canonicalizeComboLegs,
+  type DecodedDirectionalPositionId,
+  decodeDirectionalPositionId,
   decodeV2OutcomePositionId,
+  deriveBucketYesPositionId,
   deriveComboPositionContext,
+  deriveOutcomePositionId,
+  isDirectionalPositionId,
 } from '../protocol';
 import {
   expectTransactionHandle,
@@ -55,6 +69,7 @@ import {
   type TransactionCall,
   type TransactionHandle,
 } from '../types';
+import { SignerType } from '../wallet';
 import {
   completeWith,
   type SendMergePositionsTransactionRequest,
@@ -72,6 +87,23 @@ import {
   normalizeMarketPositionContext,
   PositionProtocol,
 } from './positions-market';
+
+// Directional conditions are normalized to bytes31; every other condition ID
+// parses as before.
+const PositionConditionIdSchema = z.union([
+  DirectionalConditionIdSchema,
+  ConditionIdSchema,
+]);
+
+const UINT256_MAX = (1n << 256n) - 1n;
+
+const DirectionalPositionIdSchema = z
+  .string()
+  .regex(/^(?:0|[1-9][0-9]{0,77})$/)
+  .refine(isDirectionalPositionId, 'Expected a directional position ID')
+  .transform(toPositionId);
+
+const DirectionalPairAmountSchema = z.bigint().positive().max(UINT256_MAX);
 
 export type SplitPositionWorkflowRequest =
   | GaslessWorkflowRequest
@@ -102,12 +134,13 @@ export const PrepareSplitPositionError = makeErrorGuard(
  *
  * @remarks
  * The condition ID may identify either a CTF or Polymarket V2 market. The SDK
- * resolves the protocol internally.
+ * resolves the protocol internally. Directional bucket, Void, and threshold
+ * conditions resolve without a market listing.
  */
 export type PrepareSplitMarketPositionRequest = {
   /** Amount of collateral to convert into market positions. */
   amount: bigint;
-  /** Existing market condition ID that identifies the positions to mint. */
+  /** Market or directional condition ID that identifies the positions to mint. */
   conditionId: string | ConditionId;
   /** Optional transaction metadata for workflows that support metadata. */
   metadata?: string;
@@ -115,7 +148,7 @@ export type PrepareSplitMarketPositionRequest = {
 
 const PrepareSplitMarketPositionRequestSchema = z.object({
   amount: z.bigint().min(0n),
-  conditionId: ConditionIdSchema,
+  conditionId: PositionConditionIdSchema,
   metadata: GaslessTransactionMetadataSchema.optional(),
 }) satisfies z.ZodType<PrepareSplitMarketPositionRequest>;
 
@@ -180,7 +213,7 @@ export async function prepareSplitMarketPosition(
       calls: [call],
       metadata:
         params.metadata ??
-        `Split ${params.amount} positions for market ${context.marketId} (condition ${context.conditionId})`,
+        `Split ${params.amount} positions for ${describePositionContext(context)}`,
     });
   }.call(null);
 }
@@ -274,24 +307,125 @@ export async function prepareSplitComboPosition(
 }
 
 /**
+ * Parameters for preparing a directional threshold pair split.
+ *
+ * @remarks
+ * Splitting spends pUSD and the YES position of every bucket between the two
+ * lines. It requires an owner signer.
+ */
+export type PrepareSplitDirectionalPositionRequest = {
+  /** ABOVE (YES) position at the lower threshold line. */
+  abovePositionId: string | PositionId;
+  /** BELOW (NO) position at a higher threshold line of the same event. */
+  belowPositionId: string | PositionId;
+  /**
+   * Pairs to split, in six-decimal base units. Each pair spends one pUSD
+   * base unit and one YES base unit of every bucket between the two lines.
+   */
+  amount: bigint;
+  /** Optional transaction metadata for workflows that support metadata. */
+  metadata?: string;
+};
+
+const PrepareSplitDirectionalPositionRequestSchema = z
+  .object({
+    abovePositionId: DirectionalPositionIdSchema,
+    belowPositionId: DirectionalPositionIdSchema,
+    amount: DirectionalPairAmountSchema,
+    conditionId: z.never().optional(),
+    legs: z.never().optional(),
+    metadata: GaslessTransactionMetadataSchema.optional(),
+  })
+  .transform(resolveThresholdPair);
+
+/**
+ * Starts a workflow that splits pUSD and the YES positions of every bucket
+ * between two threshold lines into ABOVE at the lower line and BELOW at the
+ * higher line.
+ */
+async function prepareSplitDirectionalPosition(
+  client: BaseSecureClient,
+  request: PrepareSplitDirectionalPositionRequest,
+): Promise<SplitPositionWorkflow> {
+  const params = parseUserInput(
+    request,
+    PrepareSplitDirectionalPositionRequestSchema,
+  );
+  assertSplitSigner(client);
+  const bucketIds: PositionId[] = [];
+  for (let index = params.lowLine; index < params.highLine; index += 1) {
+    bucketIds.push(deriveBucketYesPositionId(params.eventId, index));
+  }
+  const [collateral, bucketBalances] = await Promise.all([
+    client.rpc
+      .ethCall(
+        erc20BalanceOfCall(
+          client.environment.contracts.collateralToken,
+          client.account.wallet,
+        ),
+      )
+      .then(decodeErc20BalanceOfResult),
+    readPositionBalances(client, bucketIds),
+  ]);
+  const amount = resolveDirectionalAmount(
+    [
+      { asset: 'pUSD', balance: collateral },
+      ...bucketBalances.map((balance, offset) => ({
+        asset: `bucket ${params.lowLine + offset} YES`,
+        balance,
+      })),
+    ],
+    params.amount,
+  );
+  const call = routerSplitDirectionalCall(
+    client.environment.contracts.protocolV2Router,
+    params.eventId,
+    params.lowLine,
+    params.highLine,
+    amount,
+  );
+
+  return async function* (): SplitPositionWorkflow {
+    if (client.account.walletType === WalletType.EOA) {
+      return expectTransactionHandle(
+        yield sendSplitPositionTransaction(
+          signerTransactionRequest(client.environment.chainId, call),
+        ),
+      );
+    }
+
+    return yield* await prepareGaslessTransaction(client, {
+      calls: [call],
+      metadata:
+        params.metadata ??
+        `Split ${amount} directional pairs between lines ${params.lowLine} and ${params.highLine} of event ${params.eventId}`,
+    });
+  }.call(null);
+}
+
+/**
  * Parameters for preparing a position split.
  *
  * @remarks
- * Provide `conditionId` for an existing market condition or `legs` to derive a
- * Combo condition.
+ * Provide `conditionId` for an existing market condition, `legs` to derive a
+ * Combo condition, or `abovePositionId` and `belowPositionId` for a
+ * directional threshold pair.
  */
 export type PrepareSplitPositionRequest =
   | PrepareSplitMarketPositionRequest
-  | PrepareSplitComboPositionRequest;
+  | PrepareSplitComboPositionRequest
+  | PrepareSplitDirectionalPositionRequest;
 
-const PrepareSplitPositionRequestSchema = z.union([
+const PrepareSplitMarketOrComboPositionRequestSchema = z.union([
   PrepareSplitMarketPositionRequestSchema.extend({
     legs: z.never().optional(),
   }),
   PrepareSplitComboPositionRequestSchema.extend({
     conditionId: z.never().optional(),
   }),
-]) satisfies z.ZodType<PrepareSplitPositionRequest>;
+]) satisfies z.ZodType<
+  PrepareSplitMarketPositionRequest | PrepareSplitComboPositionRequest
+>;
 
 /**
  * Starts a position split workflow.
@@ -303,7 +437,15 @@ export async function prepareSplitPosition(
   client: BaseSecureClient,
   request: PrepareSplitPositionRequest,
 ): Promise<SplitPositionWorkflow> {
-  const params = parseUserInput(request, PrepareSplitPositionRequestSchema);
+  // The pair form validates on its own so its errors name only its fields.
+  if (isDirectionalPairRequest(request)) {
+    return prepareSplitDirectionalPosition(client, request);
+  }
+
+  const params = parseUserInput(
+    request,
+    PrepareSplitMarketOrComboPositionRequestSchema,
+  );
 
   if (params.legs !== undefined) {
     return prepareSplitComboPosition(client, params);
@@ -423,12 +565,13 @@ export const PrepareMergePositionsError = makeErrorGuard(
  *
  * @remarks
  * The condition ID may identify either a CTF or Polymarket V2 market. The SDK
- * resolves the protocol internally.
+ * resolves the protocol internally. Directional bucket, Void, and threshold
+ * conditions resolve without a market listing.
  */
 export type PrepareMergeMarketPositionRequest = {
   /** Amount per complementary market position to merge. */
   amount: bigint | 'max';
-  /** Existing market condition ID that identifies the positions to merge. */
+  /** Market or directional condition ID that identifies the positions to merge. */
   conditionId: string | ConditionId;
   /** Optional transaction metadata for workflows that support metadata. */
   metadata?: string;
@@ -436,7 +579,7 @@ export type PrepareMergeMarketPositionRequest = {
 
 const PrepareMergeMarketPositionRequestSchema = z.object({
   amount: z.union([z.bigint().positive(), z.literal('max')]),
-  conditionId: ConditionIdSchema,
+  conditionId: PositionConditionIdSchema,
   metadata: GaslessTransactionMetadataSchema.optional(),
 }) satisfies z.ZodType<PrepareMergeMarketPositionRequest>;
 
@@ -515,7 +658,7 @@ export async function prepareMergeMarketPosition(
       calls: [call],
       metadata:
         params.metadata ??
-        `Merge ${amount} positions for market ${context.marketId} (condition ${context.conditionId})`,
+        `Merge ${amount} positions for ${describePositionContext(context)}`,
     });
   }.call(null);
 }
@@ -619,24 +762,107 @@ export async function prepareMergeComboPosition(
 }
 
 /**
+ * Parameters for preparing a directional threshold pair merge.
+ */
+export type PrepareMergeDirectionalPositionRequest = {
+  /** ABOVE (YES) position at the lower threshold line. */
+  abovePositionId: string | PositionId;
+  /** BELOW (NO) position at a higher threshold line of the same event. */
+  belowPositionId: string | PositionId;
+  /**
+   * Pairs to merge, in six-decimal base units. Defaults to `'max'`: the
+   * smaller of the two threshold balances.
+   */
+  amount?: bigint | 'max';
+  /** Optional transaction metadata for workflows that support metadata. */
+  metadata?: string;
+};
+
+const PrepareMergeDirectionalPositionRequestSchema = z
+  .object({
+    abovePositionId: DirectionalPositionIdSchema,
+    belowPositionId: DirectionalPositionIdSchema,
+    amount: z
+      .union([DirectionalPairAmountSchema, z.literal('max')])
+      .default('max'),
+    conditionId: z.never().optional(),
+    legs: z.never().optional(),
+    metadata: GaslessTransactionMetadataSchema.optional(),
+  })
+  .transform(resolveThresholdPair);
+
+/**
+ * Starts a workflow that merges ABOVE at the lower line and BELOW at the
+ * higher line into pUSD and the YES positions of every bucket between them.
+ */
+async function prepareMergeDirectionalPosition(
+  client: BaseSecureClient,
+  request: PrepareMergeDirectionalPositionRequest,
+): Promise<MergePositionsWorkflow> {
+  const params = parseUserInput(
+    request,
+    PrepareMergeDirectionalPositionRequestSchema,
+  );
+  const [aboveBalance = 0n, belowBalance = 0n] = await readPositionBalances(
+    client,
+    [params.abovePositionId, params.belowPositionId],
+  );
+  const amount = resolveDirectionalAmount(
+    [
+      { asset: 'ABOVE position', balance: aboveBalance },
+      { asset: 'BELOW position', balance: belowBalance },
+    ],
+    params.amount,
+  );
+  const call = routerMergeDirectionalCall(
+    client.environment.contracts.protocolV2Router,
+    params.eventId,
+    params.lowLine,
+    params.highLine,
+    amount,
+  );
+
+  return async function* (): MergePositionsWorkflow {
+    if (client.account.walletType === WalletType.EOA) {
+      return expectTransactionHandle(
+        yield sendMergePositionsTransaction(
+          signerTransactionRequest(client.environment.chainId, call),
+        ),
+      );
+    }
+
+    return yield* await prepareGaslessTransaction(client, {
+      calls: [call],
+      metadata:
+        params.metadata ??
+        `Merge ${amount} directional pairs between lines ${params.lowLine} and ${params.highLine} of event ${params.eventId}`,
+    });
+  }.call(null);
+}
+
+/**
  * Parameters for preparing a position merge.
  *
  * @remarks
- * Provide `conditionId` for an existing market condition or `legs` to derive a
- * Combo condition.
+ * Provide `conditionId` for an existing market condition, `legs` to derive a
+ * Combo condition, or `abovePositionId` and `belowPositionId` for a
+ * directional threshold pair.
  */
 export type PrepareMergePositionsRequest =
   | PrepareMergeMarketPositionRequest
-  | PrepareMergeComboPositionRequest;
+  | PrepareMergeComboPositionRequest
+  | PrepareMergeDirectionalPositionRequest;
 
-const PrepareMergePositionsRequestSchema = z.union([
+const PrepareMergeMarketOrComboPositionRequestSchema = z.union([
   PrepareMergeMarketPositionRequestSchema.extend({
     legs: z.never().optional(),
   }),
   PrepareMergeComboPositionRequestSchema.extend({
     conditionId: z.never().optional(),
   }),
-]) satisfies z.ZodType<PrepareMergePositionsRequest>;
+]) satisfies z.ZodType<
+  PrepareMergeMarketPositionRequest | PrepareMergeComboPositionRequest
+>;
 
 /**
  * Starts a position merge workflow.
@@ -648,7 +874,15 @@ export async function prepareMergePositions(
   client: BaseSecureClient,
   request: PrepareMergePositionsRequest,
 ): Promise<MergePositionsWorkflow> {
-  const params = parseUserInput(request, PrepareMergePositionsRequestSchema);
+  // The pair form validates on its own so its errors name only its fields.
+  if (isDirectionalPairRequest(request)) {
+    return prepareMergeDirectionalPosition(client, request);
+  }
+
+  const params = parseUserInput(
+    request,
+    PrepareMergeMarketOrComboPositionRequestSchema,
+  );
 
   if (params.legs !== undefined) {
     return prepareMergeComboPosition(client, params);
@@ -798,7 +1032,7 @@ export type PrepareRedeemMarketPositionsRequest =
   | PrepareRedeemMarketPositionsByMarketIdRequest;
 
 const PrepareRedeemMarketPositionsByConditionIdRequestSchema = z.object({
-  conditionId: ConditionIdSchema,
+  conditionId: PositionConditionIdSchema,
   marketId: z.never().optional(),
   amount: z.never().optional(),
   positionId: z.never().optional(),
@@ -872,7 +1106,7 @@ export async function prepareRedeemMarketPositions(
       calls,
       metadata:
         params.metadata ??
-        `Redeem positions for market ${context.marketId} (condition ${context.conditionId})`,
+        `Redeem positions for ${describePositionContext(context)}`,
     });
   }.call(null);
 }
@@ -881,7 +1115,7 @@ export async function prepareRedeemMarketPositions(
  * Parameters for preparing a Polymarket V2 position redemption.
  */
 export type PrepareRedeemPositionRequest = {
-  /** Polymarket V2 YES/NO position ID to redeem. */
+  /** Polymarket V2 YES/NO position ID, or directional position ID, to redeem. */
   positionId: string | PositionId;
   conditionId?: never;
   marketId?: never;
@@ -1115,7 +1349,7 @@ async function* sendRedeemPositionCalls(
 }
 
 type MarketPositionContextBase = {
-  marketId: MarketId;
+  marketId?: MarketId;
   conditionId: ConditionId;
 };
 
@@ -1142,6 +1376,22 @@ async function resolveMarketPositionContext(
   client: BaseSecureClient,
   request: ResolveMarketPositionContextRequest,
 ): Promise<MarketPositionContext> {
+  // Directional conditions resolve without a market listing.
+  if (
+    request.conditionId !== undefined &&
+    isDirectionalConditionId(request.conditionId)
+  ) {
+    return {
+      protocol: PositionProtocol.V2,
+      conditionId: request.conditionId,
+      positionErc1155Address: client.environment.contracts.positionManager,
+      outcomeIds: [
+        deriveOutcomePositionId(request.conditionId, 0),
+        deriveOutcomePositionId(request.conditionId, 1),
+      ],
+    };
+  }
+
   const context =
     request.conditionId !== undefined
       ? `condition ${request.conditionId}`
@@ -1186,6 +1436,12 @@ async function resolveMarketPositionContext(
       ? client.environment.contracts.negRiskAdapter
       : client.environment.contracts.conditionalTokens,
   };
+}
+
+function describePositionContext(context: MarketPositionContext): string {
+  return context.marketId === undefined
+    ? `condition ${context.conditionId}`
+    : `market ${context.marketId} (condition ${context.conditionId})`;
 }
 
 function parseMarketId(id: MarketId): number {
@@ -1301,4 +1557,139 @@ function calculateMaxMergeAmount(balances: readonly bigint[]): bigint {
   invariant(noAmount !== undefined, 'Expected NO position balance');
 
   return yesAmount < noAmount ? yesAmount : noAmount;
+}
+
+type DirectionalPairRequest =
+  | PrepareSplitDirectionalPositionRequest
+  | PrepareMergeDirectionalPositionRequest;
+
+function isDirectionalPairRequest<TRequest extends object>(
+  request: TRequest,
+): request is Extract<TRequest, DirectionalPairRequest> {
+  return (
+    typeof request === 'object' &&
+    request !== null &&
+    ('abovePositionId' in request || 'belowPositionId' in request)
+  );
+}
+
+type ThresholdPairIds = {
+  abovePositionId: PositionId;
+  belowPositionId: PositionId;
+};
+
+function resolveThresholdPair<TParams extends ThresholdPairIds>(
+  params: TParams,
+  ctx: z.RefinementCtx,
+) {
+  const above = expectThreshold(params.abovePositionId, 0);
+  const below = expectThreshold(params.belowPositionId, 1);
+  if (above === undefined) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['abovePositionId'],
+      message: 'Expected an ABOVE threshold position',
+    });
+  }
+  if (below === undefined) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['belowPositionId'],
+      message: 'Expected a BELOW threshold position',
+    });
+  }
+  if (above === undefined || below === undefined) return z.NEVER;
+  if (above.eventId !== below.eventId || above.line >= below.line) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['belowPositionId'],
+      message:
+        'Expected BELOW on a higher line than ABOVE in the same directional event',
+    });
+    return z.NEVER;
+  }
+
+  return {
+    ...params,
+    eventId: above.eventId,
+    lowLine: above.line,
+    highLine: below.line,
+  };
+}
+
+type ThresholdPosition = DecodedDirectionalPositionId & { line: number };
+
+function expectThreshold(
+  positionId: PositionId,
+  outcomeIndex: 0 | 1,
+): ThresholdPosition | undefined {
+  const position = decodeDirectionalPositionId(positionId);
+  return position.line !== undefined && position.outcomeIndex === outcomeIndex
+    ? { ...position, line: position.line }
+    : undefined;
+}
+
+/**
+ * Rejects session keys, which cannot spend the pUSD every directional split
+ * consumes.
+ * @internal
+ */
+export function assertSplitSigner(client: BaseSecureClient): void {
+  if (client.account.signerType === SignerType.SESSION_KEY) {
+    throw new UserInputError('Directional splits require an owner signer.');
+  }
+}
+
+// Bounds each eth_call for events with many buckets.
+const BALANCE_BATCH_SIZE = 200;
+
+async function readPositionBalances(
+  client: BaseSecureClient,
+  positionIds: readonly PositionId[],
+): Promise<bigint[]> {
+  const balances: bigint[] = [];
+  for (let start = 0; start < positionIds.length; start += BALANCE_BATCH_SIZE) {
+    const chunk = positionIds.slice(start, start + BALANCE_BATCH_SIZE);
+    const chunkBalances = decodeErc1155BalanceOfBatchResult(
+      await client.rpc.ethCall(
+        erc1155BalanceOfBatchCall(
+          client.environment.contracts.positionManager,
+          client.account.wallet,
+          chunk,
+        ),
+      ),
+    );
+    if (chunkBalances.length !== chunk.length) {
+      throw new UnexpectedResponseError('Expected one balance per position');
+    }
+    balances.push(...chunkBalances);
+  }
+  return balances;
+}
+
+type AssetBalance = { asset: string; balance: bigint };
+
+function resolveDirectionalAmount(
+  assets: readonly AssetBalance[],
+  requestedAmount: bigint | 'max',
+): bigint {
+  const limiting = assets.reduce((min, asset) =>
+    asset.balance < min.balance ? asset : min,
+  );
+
+  if (limiting.balance === 0n) {
+    throw new UserInputError(`You have no ${limiting.asset} balance`);
+  }
+
+  if (requestedAmount === 'max') {
+    return limiting.balance;
+  }
+
+  if (requestedAmount > limiting.balance) {
+    throw new UserInputError(
+      `Requested amount ${requestedAmount} exceeds the available ${limiting.asset} balance ${limiting.balance}`,
+    );
+  }
+
+  return requestedAmount;
 }

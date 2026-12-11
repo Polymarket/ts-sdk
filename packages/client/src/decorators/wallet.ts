@@ -15,9 +15,16 @@ import {
 } from '../actions/approvals';
 import {
   type CollateralReturnPlanResponse,
-  type ExecuteCollateralReturnPlanRequest,
+  type DirectionalCollateralReturnPlanResponse,
+  type ExecutePlanRequest,
   executeCollateralReturnPlan,
+  executePlan,
+  type PlanCollateralReturnRequest,
+  type PlanComboCollateralReturnRequest,
+  type PlanDirectionalCollateralReturnRequest,
+  type PlanDirectionalSplitRequest,
   planCollateralReturn,
+  planDirectionalSplit,
 } from '../actions/collateral-return';
 import {
   type ConvertWorkflow,
@@ -273,6 +280,21 @@ export type SecureWalletActions<Mode extends AuthMode = 'bearer'> = {
    *
    * // outcome.transactionHash: TxHash
    * ```
+   *
+   * @example Split into a directional threshold pair.
+   * ```ts
+   * // Spends pUSD and the YES position of every bucket between the two
+   * // lines. Requires an owner signer.
+   * const handle = await client.splitPosition({
+   *   abovePositionId,
+   *   belowPositionId,
+   *   amount: 1_000_000n,
+   * });
+   *
+   * const outcome = await handle.wait();
+   *
+   * // outcome.transactionHash: TxHash
+   * ```
    */
   splitPosition(
     request: PrepareSplitPositionRequest,
@@ -300,6 +322,20 @@ export type SecureWalletActions<Mode extends AuthMode = 'bearer'> = {
    * const handle = await client.mergePositions({
    *   amount: 'max',
    *   legs: ['123', '456'],
+   * });
+   *
+   * const outcome = await handle.wait();
+   *
+   * // outcome.transactionHash: TxHash
+   * ```
+   *
+   * @example Merge a directional threshold pair.
+   * ```ts
+   * // Returns pUSD and the YES position of every bucket between the two
+   * // lines. Omit `amount` to merge the smaller of the two balances.
+   * const handle = await client.mergePositions({
+   *   abovePositionId,
+   *   belowPositionId,
    * });
    *
    * const outcome = await handle.wait();
@@ -356,17 +392,22 @@ export type SecureWalletActions<Mode extends AuthMode = 'bearer'> = {
   /**
    * Plans a collateral return for the authenticated account.
    *
+   * Plans from Combo positions by default; `{ scope: 'combo' }` is the
+   * explicit form. Pass `{ scope: 'directional' }` to plan from the positions
+   * held in directional events.
+   *
    * The returned plan is an inspectable artifact: review the collateral it
    * releases, the inputs it consumes, and the residual-position impact, and
    * apply any application-specific limits before executing it with
-   * {@link SecureWalletActions.executeCollateralReturnPlan | executeCollateralReturnPlan}.
+   * {@link SecureWalletActions.executePlan | executePlan}.
    * A truncated plan is one executable chunk of a larger return; execute and
-   * confirm it before requesting the next plan.
+   * confirm it before requesting the next plan. A directional plan without
+   * calls has nothing to execute.
    *
    * @throws {@link PlanCollateralReturnError}
    * Thrown on failure.
    *
-   * @example
+   * @example Plan from Combo positions.
    * ```ts
    * let plan: CollateralReturnPlanResponse;
    *
@@ -375,37 +416,111 @@ export type SecureWalletActions<Mode extends AuthMode = 'bearer'> = {
    *
    *   // Inspect the return and residual-position impact, and apply any
    *   // application-specific limits before signing.
-   *   const handle = await client.executeCollateralReturnPlan({ plan });
+   *   const handle = await client.executePlan({ plan });
    *   await handle.wait();
    * } while (plan.truncated);
    * ```
-   */
-  planCollateralReturn(): Promise<CollateralReturnPlanResponse>;
-  /**
-   * Executes a collateral return plan for the authenticated account.
    *
-   * Execution signs and submits the exact call carried by the plan; nothing is
-   * recomputed on the client, and no approval transactions are run implicitly.
+   * @example Plan from directional positions.
+   * ```ts
+   * const plan = await client.planCollateralReturn({ scope: 'directional' });
+   *
+   * if (plan.routerCalls.length > 0) {
+   *   const handle = await client.executePlan({ plan });
+   *   await handle.wait();
+   * }
+   * ```
+   */
+  planCollateralReturn(
+    request: PlanDirectionalCollateralReturnRequest,
+    options?: RequestOptions,
+  ): Promise<DirectionalCollateralReturnPlanResponse>;
+  planCollateralReturn(
+    request?: PlanComboCollateralReturnRequest,
+    options?: RequestOptions,
+  ): Promise<CollateralReturnPlanResponse>;
+  /**
+   * Plans directional splits that spend up to `maxSpend` pUSD, with bucket YES
+   * positions, to rebuild threshold positions. Requires an owner signer.
+   *
+   * Pass the `conditionId` of any market in a directional event to limit the
+   * plan to that event; the SDK derives the event locally. Omit it to plan
+   * across every directional event.
+   *
+   * Execute the plan with
+   * {@link SecureWalletActions.executePlan | executePlan}. After a truncated
+   * plan confirms, plan again with the remaining budget.
+   *
+   * @throws {@link PlanDirectionalSplitError}
+   * Thrown on failure.
+   *
+   * @example
+   * ```ts
+   * const plan = await client.planDirectionalSplit({
+   *   maxSpend: 25,
+   *   conditionId: '0x123…',
+   * });
+   *
+   * if (plan.routerCalls.length > 0) {
+   *   const handle = await client.executePlan({ plan });
+   *   await handle.wait();
+   * }
+   * ```
+   */
+  planDirectionalSplit(
+    request: PlanDirectionalSplitRequest,
+    options?: RequestOptions,
+  ): Promise<DirectionalCollateralReturnPlanResponse>;
+  /**
+   * Executes a plan for the authenticated account. Accepts collateral return,
+   * directional collateral return and directional split plans.
+   *
+   * Execution signs and submits the exact calls carried by the plan, as one
+   * wallet transaction; nothing is recomputed on the client, and no approval
+   * transactions are run implicitly.
    * Confirmation stays explicit through the returned handle's `wait()`.
    *
    * If wallet state changed since the plan was created, the service rejects
-   * the submission; request a fresh plan and execute that instead.
+   * the submission; request a fresh plan and execute that instead. If the
+   * wallet has not approved the Router to spend its pUSD and positions, the
+   * service also rejects the submission; run
+   * {@link SecureWalletActions.setupTradingApprovals | setupTradingApprovals}
+   * and execute the same plan again.
    *
-   * @throws {@link ExecuteCollateralReturnPlanError}
+   * @throws {@link ExecutePlanError}
    * Thrown on failure.
    *
    * @example
    * ```ts
    * const plan = await client.planCollateralReturn();
    *
-   * const handle = await client.executeCollateralReturnPlan({ plan });
+   * const handle = await client.executePlan({ plan });
    * const outcome = await handle.wait();
    *
    * // outcome.transactionHash: TxHash
    * ```
    */
+  executePlan(request: ExecutePlanRequest): Promise<TransactionHandle>;
+  /**
+   * Executes a collateral return plan for the authenticated account.
+   *
+   * @deprecated Use {@link SecureWalletActions.executePlan | executePlan}. It
+   * takes the same request and also executes directional plans.
+   *
+   * @example
+   * ```ts
+   * // Before
+   * const handle = await client.executeCollateralReturnPlan({ plan });
+   *
+   * // After
+   * const handle = await client.executePlan({ plan });
+   * ```
+   *
+   * @throws {@link ExecutePlanError}
+   * Thrown on failure.
+   */
   executeCollateralReturnPlan(
-    request: ExecuteCollateralReturnPlanRequest,
+    request: ExecutePlanRequest,
   ): Promise<TransactionHandle>;
   /**
    * Fetches the wallet migration of the authenticated account: its state, the
@@ -556,6 +671,29 @@ function publicWalletActions(client: BaseClient): PublicWalletActions {
   };
 }
 
+// `bind` keeps only one signature of an overloaded action, so the overloads
+// are restated here.
+function bindPlanCollateralReturn(client: BaseSecureClient) {
+  function boundPlanCollateralReturn(
+    request: PlanDirectionalCollateralReturnRequest,
+    options?: RequestOptions,
+  ): Promise<DirectionalCollateralReturnPlanResponse>;
+  function boundPlanCollateralReturn(
+    request?: PlanComboCollateralReturnRequest,
+    options?: RequestOptions,
+  ): Promise<CollateralReturnPlanResponse>;
+  function boundPlanCollateralReturn(
+    request?: PlanCollateralReturnRequest,
+    options?: RequestOptions,
+  ): Promise<
+    CollateralReturnPlanResponse | DirectionalCollateralReturnPlanResponse
+  > {
+    return planCollateralReturn(client, request, options);
+  }
+
+  return boundPlanCollateralReturn;
+}
+
 export function walletActions(client: BasePublicClient): PublicWalletActions;
 export function walletActions<Mode extends AuthMode>(
   client: BaseSecureClient<ClientActions, ClientActions, Mode>,
@@ -590,7 +728,8 @@ export function walletActions(
     splitPosition: splitPosition.bind(null, client),
     mergePositions: mergePositions.bind(null, client),
     redeemPositions: redeemPositions.bind(null, client),
-    planCollateralReturn: planCollateralReturn.bind(null, client),
+    planCollateralReturn: bindPlanCollateralReturn(client),
+    planDirectionalSplit: planDirectionalSplit.bind(null, client),
     executeCollateralReturnPlan: executeCollateralReturnPlan.bind(null, client),
     fetchWalletMigration: fetchWalletMigration.bind(null, client),
     previewWalletMigration: previewWalletMigration.bind(null, client),
@@ -598,6 +737,7 @@ export function walletActions(
     cancelWalletMigration: cancelWalletMigration.bind(null, client),
     fetchWalletLeftovers: fetchWalletLeftovers.bind(null, client),
     sweepWalletLeftovers: sweepWalletLeftovers.bind(null, client),
+    executePlan: executePlan.bind(null, client),
   };
 }
 
@@ -625,12 +765,24 @@ export type {
   CollateralReturnPositionAmount,
   CollateralReturnPositionSummary,
   CollateralReturnRouterCall,
+  DirectionalCollateralReturnOperation,
+  DirectionalCollateralReturnPlanResponse,
+  DirectionalMergeSource,
   ExecuteCollateralReturnPlanRequest,
+  ExecutePlanRequest,
+  PlanCollateralReturnRequest,
+  PlanCollateralReturnScope,
+  PlanComboCollateralReturnRequest,
+  PlanDirectionalCollateralReturnRequest,
+  PlanDirectionalSplitRequest,
 } from '../actions/collateral-return';
 export {
   CollateralReturnKnownOperationKind,
+  CollateralReturnScope,
   ExecuteCollateralReturnPlanError,
+  ExecutePlanError,
   PlanCollateralReturnError,
+  PlanDirectionalSplitError,
 } from '../actions/collateral-return';
 export type {
   ConvertWorkflow,

@@ -269,6 +269,23 @@ describe('Range-event activity', () => {
     expect(activity).not.toHaveProperty('amount');
   });
 
+  // DEFIQA-3209: event-level rows key `condition_id` on the 29-byte event ID.
+  it('parses directional split and merge rows keyed on the event ID', () => {
+    const eventId =
+      '0x044f3ac2e5a585735d4292855e9eb6b238000600000000000000000000';
+
+    for (const type of [
+      ActivityType.DIRECTIONAL_SPLIT,
+      ActivityType.DIRECTIONAL_MERGE,
+    ]) {
+      expect(
+        ActivitySchema.parse(
+          activityRow({ type, condition_id: eventId, usdc_size: 25 }),
+        ),
+      ).toEqual(expect.objectContaining({ type, eventId, amount: '25' }));
+    }
+  });
+
   it('keeps range-event rows without display metadata', () => {
     const conditionId = `0x${'d'.repeat(64)}`;
 
