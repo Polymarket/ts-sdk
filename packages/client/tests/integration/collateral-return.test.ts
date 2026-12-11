@@ -4,8 +4,8 @@ import type {
 } from '@polymarket/client';
 import {
   CollateralReturnKnownOperationKind,
+  CollateralReturnScope,
   createSecureClient,
-  DirectionalPlanKind,
   production,
   RequestRejectedError,
   WalletType,
@@ -50,7 +50,7 @@ describe('Collateral return', () => {
     const plan = await client.planCollateralReturn({
       scope: 'directional',
     });
-    expect(plan.kind).toBe(DirectionalPlanKind.Return);
+    expect(plan.scope).toBe(CollateralReturnScope.Directional);
     expect(plan.wallet.toLowerCase()).toBe(client.account.wallet.toLowerCase());
     expect(plan.routerCalls).toHaveLength(plan.operationCount);
 
@@ -60,7 +60,7 @@ describe('Collateral return', () => {
       maxSpend: 1,
       conditionId: eventId === undefined ? undefined : `${eventId}8001`,
     });
-    expect(split.kind).toBe(DirectionalPlanKind.Split);
+    expect(split.scope).toBe(CollateralReturnScope.DirectionalSplit);
     expect(split.routerCalls).toHaveLength(split.operationCount);
     expect(Number(split.requiredPusdInput)).toBeGreaterThanOrEqual(0);
     expect(Number(split.requiredPusdInput)).toBeLessThanOrEqual(1);

@@ -7,11 +7,11 @@ import {
   CollateralReturnPlanResponseSchema,
   CollateralReturnPlanSchema,
   type CollateralReturnRouterCall,
+  CollateralReturnScope,
   type DirectionalCollateralReturnPlanRequest,
   type DirectionalCollateralReturnPlanResponse,
   DirectionalCollateralReturnPlanResponseSchema,
   DirectionalCollateralReturnPlanSchema,
-  DirectionalPlanKind,
   toDirectionalCollateralReturnPlanRequestBody,
 } from '@polymarket/bindings/combos';
 import { WalletType } from '@polymarket/bindings/gamma';
@@ -68,10 +68,10 @@ export {
   type CollateralReturnPositionAmount,
   type CollateralReturnPositionSummary,
   type CollateralReturnRouterCall,
+  CollateralReturnScope,
   type DirectionalCollateralReturnOperation,
   type DirectionalCollateralReturnPlanResponse,
   type DirectionalMergeSource,
-  DirectionalPlanKind,
 } from '@polymarket/bindings/combos';
 
 // Planning and submit re-validation both recompute wallet state server-side
@@ -162,7 +162,7 @@ export async function planCollateralReturn(
       client,
       {
         wallet: client.account.wallet,
-        kind: DirectionalPlanKind.Return,
+        scope: CollateralReturnScope.Directional,
       },
       options,
     );
@@ -246,7 +246,7 @@ export async function planDirectionalSplit(
     client,
     {
       wallet: client.account.wallet,
-      kind: DirectionalPlanKind.Split,
+      scope: CollateralReturnScope.DirectionalSplit,
       maxSpend: params.maxSpend,
       eventId:
         params.conditionId === undefined
@@ -263,7 +263,7 @@ function requestDirectionalPlan(
   options?: RequestOptions,
 ): Promise<DirectionalCollateralReturnPlanResponse> {
   const path =
-    body.kind === DirectionalPlanKind.Split
+    body.scope === CollateralReturnScope.DirectionalSplit
       ? '/v1/positions/plan'
       : '/v1/collateral-return/plan';
 
@@ -272,8 +272,8 @@ function requestDirectionalPlan(
     timeout: options?.timeout ?? COLLATERAL_RETURN_REQUEST_TIMEOUT_MS,
     json: toDirectionalCollateralReturnPlanRequestBody(body),
     schema: DirectionalCollateralReturnPlanResponseSchema.refine(
-      (plan) => plan.kind === body.kind,
-      'Expected a plan matching the requested kind',
+      (plan) => plan.scope === body.scope,
+      'Expected a plan matching the requested scope',
     ),
   });
 }
@@ -291,7 +291,7 @@ export type ExecutePlanRequest = {
         planHash: string;
         chainId: number;
         wallet: string;
-        kind: DirectionalPlanKind;
+        scope: CollateralReturnScope;
         routerCalls: CollateralReturnRouterCall[];
       };
 };
@@ -300,7 +300,7 @@ type ExecutablePlan = {
   planHash: HexString;
   chainId: number;
   wallet: EvmAddress;
-  kind?: DirectionalPlanKind;
+  scope?: CollateralReturnScope;
   routerCalls: CollateralReturnRouterCall[];
 };
 
@@ -315,7 +315,7 @@ const ExecutePlanRequestSchema = z.object({
           planHash: plan.planHash,
           chainId: plan.chainId,
           wallet: plan.wallet,
-          kind: plan.kind,
+          scope: plan.scope,
           routerCalls: plan.routerCalls,
         }),
       ),
@@ -394,7 +394,7 @@ export async function prepareCollateralReturnExecution(
     );
   }
 
-  const { kind } = plan;
+  const { scope } = plan;
   const [first, ...rest] = plan.routerCalls;
   invariant(first !== undefined, 'Expected a plan with at least one call');
   const calls: NonEmptyArray<TransactionCall> = [
@@ -402,7 +402,7 @@ export async function prepareCollateralReturnExecution(
     ...rest.map((call) => ({ ...call, value: 0n })),
   ];
 
-  if (kind !== undefined) {
+  if (scope !== undefined) {
     if (
       calls.some(
         (call) =>
@@ -416,7 +416,7 @@ export async function prepareCollateralReturnExecution(
         'Every directional plan call must target the configured Router.',
       );
     }
-    if (kind === DirectionalPlanKind.Split) {
+    if (scope === CollateralReturnScope.DirectionalSplit) {
       assertSplitSigner(client);
     }
   }
@@ -431,14 +431,14 @@ export async function prepareCollateralReturnExecution(
         const envelope = yield* buildCollateralReturnEnvelope(
           client,
           calls,
-          kind !== undefined,
+          scope !== undefined,
         );
 
         try {
           return await submitCollateralReturnPlan(
             client,
             plan.planHash,
-            kind,
+            scope,
             envelope,
           );
         } catch (error) {
@@ -460,7 +460,7 @@ export async function prepareCollateralReturnExecution(
           return await submitCollateralReturnPlan(
             client,
             plan.planHash,
-            kind,
+            scope,
             resignedEnvelope,
           );
         }
@@ -597,15 +597,14 @@ function buildCollateralReturnEnvelope(
 async function submitCollateralReturnPlan(
   client: BaseSecureClient,
   planHash: HexString,
-  kind: DirectionalPlanKind | undefined,
+  scope: CollateralReturnScope | undefined,
   envelope: CollateralReturnEnvelope,
 ): Promise<TransactionHandle> {
   const response = await client.combos.post('/v1/collateral-return/submit', {
     json: {
       envelope,
       plan_hash: planHash,
-      // The service calls the plan kind its scope.
-      ...(kind === undefined ? {} : { scope: kind }),
+      ...(scope === undefined ? {} : { scope }),
     },
     // A replayed submit could relay the same envelope twice.
     retry: false,

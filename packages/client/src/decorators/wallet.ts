@@ -612,7 +612,7 @@ export type {
 } from '../actions/collateral-return';
 export {
   CollateralReturnKnownOperationKind,
-  DirectionalPlanKind,
+  CollateralReturnScope,
   ExecuteCollateralReturnPlanError,
   ExecutePlanError,
   PlanCollateralReturnError,

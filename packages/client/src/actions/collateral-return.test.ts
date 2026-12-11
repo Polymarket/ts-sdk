@@ -9,7 +9,7 @@ import { ServiceClient } from '../ServiceClient';
 import type { Signer } from '../types';
 import { SignerType } from '../wallet';
 import {
-  DirectionalPlanKind,
+  CollateralReturnScope,
   executePlan,
   planCollateralReturn,
   planDirectionalSplit,
@@ -352,7 +352,7 @@ describe('planDirectionalSplit', () => {
         },
       },
     ]);
-    expect(plan.kind).toBe(DirectionalPlanKind.Split);
+    expect(plan.scope).toBe(CollateralReturnScope.DirectionalSplit);
     expect(plan.netPusdOut).toBe('-2.000000');
     expect(plan.operations[0]).toMatchObject({
       eventId: DIRECTIONAL_EVENT_ID,
@@ -367,7 +367,7 @@ describe('planDirectionalSplit', () => {
     });
   });
 
-  it('submits every call of the plan with its kind as the scope', async () => {
+  it('submits every call of the plan with its scope', async () => {
     const { client, collateralReturnPost, signTypedData } = createClient();
     const plan = await planDirectionalSplit(client, { maxSpend: 2.5 });
 

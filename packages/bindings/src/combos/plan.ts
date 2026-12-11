@@ -222,15 +222,15 @@ export const CollateralReturnPlanResponseSchema = z
     }),
   );
 
-/** What a directional plan does. */
-export enum DirectionalPlanKind {
-  /** Returns collateral from directional positions. */
-  Return = 'directional',
-  /** Spends pUSD and bucket positions to rebuild threshold positions. */
-  Split = 'directional_split',
+/** Directional plan scopes. */
+export enum CollateralReturnScope {
+  /** Return collateral from directional positions. */
+  Directional = 'directional',
+  /** Spend pUSD and bucket positions to rebuild threshold positions. */
+  DirectionalSplit = 'directional_split',
 }
 
-const DirectionalPlanKindSchema = z.enum(DirectionalPlanKind);
+const CollateralReturnScopeSchema = z.enum(CollateralReturnScope);
 
 /** Request body for planning a directional collateral return or split. */
 export type DirectionalCollateralReturnPlanRequestBody =
@@ -249,7 +249,7 @@ export type DirectionalCollateralReturnPlanRequestBody =
 /** A directional plan request for one wallet. */
 export type DirectionalCollateralReturnPlanRequest = {
   wallet: EvmAddress;
-  kind: DirectionalPlanKind;
+  scope: CollateralReturnScope;
   /** Maximum pUSD to spend, for split plans. */
   maxSpend?: number;
   eventId?: DirectionalEventId;
@@ -267,7 +267,7 @@ function truncateToSixDecimals(value: number): string {
 export function toDirectionalCollateralReturnPlanRequestBody(
   request: DirectionalCollateralReturnPlanRequest,
 ): DirectionalCollateralReturnPlanRequestBody {
-  if (request.kind === DirectionalPlanKind.Return) {
+  if (request.scope === CollateralReturnScope.Directional) {
     return { wallet: request.wallet, scope: 'directional' };
   }
 
@@ -370,8 +370,7 @@ export type DirectionalCollateralReturnPlanResponse = {
   planHash: HexString;
   chainId: number;
   wallet: EvmAddress;
-  /** Whether the plan returns collateral or splits. */
-  kind: DirectionalPlanKind;
+  scope: CollateralReturnScope;
   blockNumber: bigint;
   startingPusd: DecimalString;
   /** Net pUSD the plan returns. Negative for a split plan, which spends pUSD. */
@@ -393,7 +392,7 @@ export const DirectionalCollateralReturnPlanResponseSchema = z
     plan_hash: HexStringSchema,
     chain_id: z.number().int(),
     wallet: EvmAddressSchema,
-    scope: DirectionalPlanKindSchema,
+    scope: CollateralReturnScopeSchema,
     block_number: z.string().regex(/^\d+$/).transform(BigInt),
     starting_pusd: DecimalStringSchema,
     net_pusd_out: DecimalStringSchema,
@@ -423,7 +422,7 @@ export const DirectionalCollateralReturnPlanResponseSchema = z
       requiredPositions: response.required_positions,
       requiredPusdInput: response.required_pusd_input,
       routerCalls: response.router_calls,
-      kind: response.scope,
+      scope: response.scope,
       startingPusd: response.starting_pusd,
       truncated: response.truncated,
       wallet: response.wallet,
@@ -432,12 +431,12 @@ export const DirectionalCollateralReturnPlanResponseSchema = z
 
 /**
  * The directional plan fields execution consumes: the plan identifier, the
- * chain, wallet and kind it was computed for, and the ordered Router calls.
+ * chain, wallet and scope it was computed for, and the ordered Router calls.
  */
 export const DirectionalCollateralReturnPlanSchema = z.looseObject({
   planHash: HexStringSchema,
   chainId: z.number().int(),
   wallet: EvmAddressSchema,
-  kind: DirectionalPlanKindSchema,
+  scope: CollateralReturnScopeSchema,
   routerCalls: z.array(CollateralReturnRouterCallSchema),
 });
