@@ -597,6 +597,7 @@ export type {
   CollateralReturnRouterCall,
   DirectionalCollateralReturnOperation,
   DirectionalCollateralReturnPlanResponse,
+  DirectionalMergeSource,
   ExecuteCollateralReturnPlanRequest,
   ExecutePlanRequest,
   PlanCollateralReturnRequest,

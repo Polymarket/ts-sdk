@@ -12,6 +12,7 @@ import type {
   EventId,
   EvmAddress,
   PositionId,
+  TxHash,
 } from '../shared';
 import {
   ComboConditionIdSchema,
@@ -20,6 +21,7 @@ import {
   EventIdSchema,
   EvmAddressSchema,
   PositionIdSchema,
+  TxHashSchema,
 } from '../shared';
 
 const HexStringSchema = z.string().transform((value) => expectHexString(value));
@@ -231,12 +233,18 @@ export enum CollateralReturnScope {
 const CollateralReturnScopeSchema = z.enum(CollateralReturnScope);
 
 /** Request body for planning a directional collateral return or split. */
-export type DirectionalCollateralReturnPlanRequestBody = {
-  wallet: EvmAddress;
-  scope: CollateralReturnScope;
-  max_pusd_input?: string;
-  event_id?: string;
-};
+export type DirectionalCollateralReturnPlanRequestBody =
+  | {
+      wallet: EvmAddress;
+      scope: CollateralReturnScope.Directional;
+    }
+  | {
+      wallet: EvmAddress;
+      operation: 'split';
+      scope: CollateralReturnScope.Directional;
+      max_pusd_input?: string;
+      event_id?: string;
+    };
 
 /** A directional plan request for one wallet. */
 export type DirectionalCollateralReturnPlanRequest = {
@@ -259,9 +267,16 @@ function truncateToSixDecimals(value: number): string {
 export function toDirectionalCollateralReturnPlanRequestBody(
   request: DirectionalCollateralReturnPlanRequest,
 ): DirectionalCollateralReturnPlanRequestBody {
+  if (request.scope === CollateralReturnScope.Directional) {
+    return { wallet: request.wallet, scope: request.scope };
+  }
+
+  // A split is an operation on the directional scope. The plan it returns
+  // carries the `directional_split` scope.
   return {
     wallet: request.wallet,
-    scope: request.scope,
+    operation: 'split',
+    scope: CollateralReturnScope.Directional,
     ...(request.maxSpend === undefined
       ? {}
       : { max_pusd_input: truncateToSixDecimals(request.maxSpend) }),
@@ -271,6 +286,39 @@ export function toDirectionalCollateralReturnPlanRequestBody(
       : { event_id: `${request.eventId}000000` }),
   };
 }
+
+/**
+ * The earlier directional merge that a split operation restores.
+ *
+ * The planner infers this from the wallet's history: it attributes each split
+ * to the newest earlier merges on the same event and pair of lines.
+ */
+export type DirectionalMergeSource = {
+  /** Transaction of the original merge. */
+  transactionHash: TxHash;
+  /** Log index of the merge in that transaction. */
+  logIndex: number;
+  /** Size of the original merge. */
+  originalAmount: DecimalString;
+  /** Part of the merge that was not yet restored when the plan was made. */
+  outstandingAmount: DecimalString;
+};
+
+const DirectionalMergeSourceSchema = z
+  .object({
+    transaction_hash: TxHashSchema,
+    log_index: z.number().int().nonnegative(),
+    original_amount: E6BigIntStringToDecimalStringSchema,
+    outstanding_amount: E6BigIntStringToDecimalStringSchema,
+  })
+  .transform(
+    (source): DirectionalMergeSource => ({
+      transactionHash: source.transaction_hash,
+      logIndex: source.log_index,
+      originalAmount: source.original_amount,
+      outstandingAmount: source.outstanding_amount,
+    }),
+  );
 
 export type DirectionalCollateralReturnOperation = {
   kind: CollateralReturnOperationKind;
@@ -283,6 +331,11 @@ export type DirectionalCollateralReturnOperation = {
   amount: DecimalString;
   pusdOut: DecimalString;
   pusdIn?: DecimalString;
+  /**
+   * The earlier merge this split restores. Absent on splits that do not
+   * restore a merge and on every other operation kind.
+   */
+  sourceMerge?: DirectionalMergeSource;
 };
 
 const DirectionalCollateralReturnOperationSchema = z
@@ -296,6 +349,7 @@ const DirectionalCollateralReturnOperationSchema = z
     amount: E6BigIntStringToDecimalStringSchema,
     pusd_out: E6BigIntStringToDecimalStringSchema,
     pusd_in: E6BigIntStringToDecimalStringSchema.optional(),
+    source_merge: DirectionalMergeSourceSchema.optional(),
   })
   .transform(
     (operation): DirectionalCollateralReturnOperation => ({
@@ -308,6 +362,7 @@ const DirectionalCollateralReturnOperationSchema = z
       amount: operation.amount,
       pusdOut: operation.pusd_out,
       pusdIn: operation.pusd_in,
+      sourceMerge: operation.source_merge,
     }),
   );
 

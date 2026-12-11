@@ -71,6 +71,7 @@ export {
   CollateralReturnScope,
   type DirectionalCollateralReturnOperation,
   type DirectionalCollateralReturnPlanResponse,
+  type DirectionalMergeSource,
 } from '@polymarket/bindings/combos';
 
 // Planning and submit re-validation both recompute wallet state server-side
@@ -261,7 +262,12 @@ function requestDirectionalPlan(
   body: DirectionalCollateralReturnPlanRequest,
   options?: RequestOptions,
 ): Promise<DirectionalCollateralReturnPlanResponse> {
-  return client.combos.postRead('/v1/collateral-return/plan', {
+  const path =
+    body.scope === CollateralReturnScope.DirectionalSplit
+      ? '/v1/positions/plan'
+      : '/v1/collateral-return/plan';
+
+  return client.combos.postRead(path, {
     ...options,
     timeout: options?.timeout ?? COLLATERAL_RETURN_REQUEST_TIMEOUT_MS,
     json: toDirectionalCollateralReturnPlanRequestBody(body),
