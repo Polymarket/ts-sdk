@@ -236,6 +236,7 @@ const CollateralReturnScopeSchema = z.enum(CollateralReturnScope);
 export type DirectionalCollateralReturnPlanRequestBody =
   | {
       wallet: EvmAddress;
+      operation: 'collateral_return';
       scope: 'directional';
     }
   | {
@@ -268,7 +269,11 @@ export function toDirectionalCollateralReturnPlanRequestBody(
   request: DirectionalCollateralReturnPlanRequest,
 ): DirectionalCollateralReturnPlanRequestBody {
   if (request.scope === CollateralReturnScope.Directional) {
-    return { wallet: request.wallet, scope: 'directional' };
+    return {
+      wallet: request.wallet,
+      operation: 'collateral_return',
+      scope: 'directional',
+    };
   }
 
   // A split is an operation on the directional scope. The plan it returns

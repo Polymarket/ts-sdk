@@ -262,12 +262,7 @@ function requestDirectionalPlan(
   body: DirectionalCollateralReturnPlanRequest,
   options?: RequestOptions,
 ): Promise<DirectionalCollateralReturnPlanResponse> {
-  const path =
-    body.scope === CollateralReturnScope.DirectionalSplit
-      ? '/v1/positions/plan'
-      : '/v1/collateral-return/plan';
-
-  return client.combos.postRead(path, {
+  return client.combos.postRead('/v1/positions/plan', {
     ...options,
     timeout: options?.timeout ?? COLLATERAL_RETURN_REQUEST_TIMEOUT_MS,
     json: toDirectionalCollateralReturnPlanRequestBody(body),

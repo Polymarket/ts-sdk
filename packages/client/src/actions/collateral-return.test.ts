@@ -118,6 +118,24 @@ const directionalSplitPlanWire = {
   ],
 };
 
+const directionalReturnPlanWire = {
+  ...directionalSplitPlanWire,
+  scope: 'directional',
+  net_pusd_out: '2.000000',
+  final_pusd: '12.000000',
+  operations: [
+    {
+      kind: 'merge_directional',
+      event_id: `${DIRECTIONAL_EVENT_ID}000000`,
+      low_line: 1,
+      high_line: 2,
+      amount: '2000000',
+      pusd_out: '2000000',
+    },
+  ],
+  required_pusd_input: '0.000000',
+};
+
 const executeParamsWire = { address: RELAY, nonce: '7' };
 const submitResponseWire = {
   state: 'STATE_NEW',
@@ -330,6 +348,42 @@ describe('executePlan', () => {
   });
 });
 
+describe('planCollateralReturn with the directional scope', () => {
+  it('requests a collateral return on the positions plan route', async () => {
+    const { client, planRequests } = createClient();
+
+    const plan = await planCollateralReturn(client, { scope: 'directional' });
+
+    expect(planRequests).toEqual([
+      {
+        path: '/v1/positions/plan',
+        body: {
+          wallet: WALLET,
+          operation: 'collateral_return',
+          scope: 'directional',
+        },
+      },
+    ]);
+    expect(plan.scope).toBe(CollateralReturnScope.Directional);
+    expect(plan.operations[0]).toMatchObject({
+      eventId: DIRECTIONAL_EVENT_ID,
+      lowLine: 1,
+      highLine: 2,
+      pusdOut: '2',
+    });
+  });
+
+  it('keeps Combo plans on the collateral return route', async () => {
+    const { client, planRequests } = createClient();
+
+    await planCollateralReturn(client);
+
+    expect(planRequests).toEqual([
+      { path: '/v1/collateral-return/plan', body: { wallet: WALLET } },
+    ]);
+  });
+});
+
 describe('planDirectionalSplit', () => {
   it('requests a split on the positions plan route', async () => {
     const { client, planRequests } = createClient();
@@ -407,9 +461,15 @@ function createClient(options: CreateClientOptions = {}) {
         case '/v1/collateral-return/plan':
           planRequests.push({ path, body: await request.json() });
           return jsonResponse(plan);
-        case '/v1/positions/plan':
-          planRequests.push({ path, body: await request.json() });
-          return jsonResponse(directionalSplitPlanWire);
+        case '/v1/positions/plan': {
+          const body = (await request.json()) as { operation: string };
+          planRequests.push({ path, body });
+          return jsonResponse(
+            body.operation === 'split'
+              ? directionalSplitPlanWire
+              : directionalReturnPlanWire,
+          );
+        }
         case '/v1/collateral-return/submit': {
           const result =
             submitQueue.shift() ?? jsonResponse(submitResponseWire);
