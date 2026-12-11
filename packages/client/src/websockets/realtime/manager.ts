@@ -4,7 +4,7 @@ import type {
   PriceSubscription,
   SubscriptionHandle,
 } from '../../actions/subscriptions';
-import type { AuthSession } from '../../session';
+import type { BearerSocketSession } from '../authentication';
 import type { WebSocketSubscriptionManager } from '../types';
 import { SocketPool } from './pool';
 
@@ -13,7 +13,7 @@ export type { SubscribeError } from '../../actions/subscriptions';
 export type RealtimeWebSocketManagerOptions = {
   url: string;
   headers?: Record<string, string>;
-  session: AuthSession;
+  session: BearerSocketSession;
 };
 
 /** @internal Manages authenticated realtime prices across shared connections. */

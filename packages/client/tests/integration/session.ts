@@ -1,5 +1,23 @@
-import type { EnvironmentConfig, Signer } from '@polymarket/client';
-import { expect, type MockInstance } from 'vitest';
+import {
+  type EnvironmentConfig,
+  RequestRejectedError,
+  type SecureClient,
+  type Signer,
+} from '@polymarket/client';
+import { expect, type MockInstance, onTestFinished } from 'vitest';
+
+/** Stops each client's renewal timer even when the clients share a session. */
+export function endAuthenticationAfterTest(client: SecureClient): void {
+  onTestFinished(async () => {
+    try {
+      await client.endAuthentication();
+    } catch (error) {
+      // Another client may already have logged out of the same session.
+      if (!(error instanceof RequestRejectedError && error.status === 401))
+        throw error;
+    }
+  });
+}
 
 export type SentRequest = { headers: Headers; url: URL };
 

@@ -1,5 +1,22 @@
 # @polymarket/bindings
 
+## 1.0.0-next.1
+
+### Minor Changes
+
+- d9d105e: **Breaking:** Remove the legacy `comments`, `prices.crypto.binance`, `prices.crypto.chainlink`, `prices.crypto.chainlink.twap`, and `prices.equity.pyth` subscription topics, along with their subscription, event, and event-type exports such as `CommentsSubscription`, `CommentsEvent`, `CryptoPricesSubscription`, `CryptoPricesEvent`, `CryptoPricesChainlinkTwapSubscription`, `CryptoPricesChainlinkTwapEvent`, `EquityPricesSubscription`, and `EquityPricesEvent`. The deprecated `rtds` environment endpoint and fork option are also removed. Use `prices.crypto`, `prices.crypto.twap`, and `prices.equity` with a secure client; 30-second TWAP has no replacement. Use `listComments()` to read comments; live comment and reaction events are no longer available. See the [migration guide](https://docs.polymarket.com/api-reference/live-data/migrating-from-rtds#migrate-sdks-to-polybolt).
+- 581a627: The secure client can migrate an account from its Safe or Proxy wallet to its Deposit Wallet: `fetchWalletMigration`, `previewWalletMigration`, `migrateWallet`, `cancelWalletMigration`, `fetchWalletLeftovers` and `sweepWalletLeftovers`. `migrateWallet` binds the Deposit Wallet to the session when the migration completes, and returns the current wallet and credentials for an account that needs no migration. `migrateWallet`, `sweepWalletLeftovers` and `cancelWalletMigration` accept an abort `signal`. The methods are experimental.
+
+### Patch Changes
+
+- def1fd6: Accept authentication responses that omit `tokenType`.
+- b2d4b77: Combo RFQ runs on the bearer session alone. Without a builder API key, `requestComboQuote`, `acceptComboQuote`, `fetchRfqStatus` and `waitForComboFill` use the requester routes instead of rejecting the call. These RFQs have no builder attribution, their quotes carry the zero builder code, and EOA wallets aren't accepted. With a builder key, nothing changes. The builder RFQ response schema accepts a missing `builder_code` and reads it as the zero builder code.
+- e61d9cf: Use `createSecureClient({ signer })` to sign in and read the bearer pair from `secureClient.credentials`. Read the signer and active wallet from `secureClient.account`. The experimental standalone bearer login is now internal.
+
+  Pass `onRefreshFailed` to receive renewal errors, including scheduled renewals. `onCredentialsChanged` continues to receive new bearer pairs.
+
+  With `authMode: 'cookie'`, `secureClient.credentials` is `null`, and login, migration, refresh, and bind also return `null`.
+
 ## 1.0.0-next.0
 
 ### Major Changes
@@ -23,6 +40,7 @@
 ### Minor Changes
 
 - e6172b5: Add server-only `platformApiKey` and browser-compatible `remotePlatformApiKey` adapters with challenge-only proxying and the shared bearer session lifecycle. Add `createPlatformChallenge` to `@polymarket/client/node` for the backend challenge route. Keep builder or submission authorization alongside the platform key with `submissionApiKey`. Authentication transport errors stay generic for untyped failures and redact credential values.
+
 ## 0.20.0
 
 ### Minor Changes

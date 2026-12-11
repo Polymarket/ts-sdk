@@ -1,6 +1,49 @@
 import { z } from 'zod';
+import { SignatureType, SignatureTypeSchema } from './clob/signature-type';
 import { BearerCredentialsSchema } from './credentials';
+import { WalletType } from './gamma/wallet';
 import { EvmAddressSchema } from './shared';
+
+const walletTypeBySignatureType = {
+  [SignatureType.EOA]: WalletType.EOA,
+  [SignatureType.POLY_PROXY]: WalletType.POLY_PROXY,
+  [SignatureType.POLY_GNOSIS_SAFE]: WalletType.GNOSIS_SAFE,
+  [SignatureType.POLY_1271]: WalletType.DEPOSIT_WALLET,
+} satisfies Record<SignatureType, WalletType>;
+
+/** Session signer and, once bound, the wallet used for this session. */
+const IssuedIdentitySchema = z
+  .object({
+    signer: EvmAddressSchema,
+    wallet: EvmAddressSchema.optional(),
+    signatureType: SignatureTypeSchema.optional(),
+    clobApiKey: z.string().min(1).optional(),
+  })
+  .refine(
+    ({ wallet, signatureType }) =>
+      (wallet === undefined) === (signatureType === undefined),
+    {
+      message: 'A bound wallet requires its address and signature type.',
+    },
+  )
+  .transform(({ signatureType, ...identity }) => ({
+    ...identity,
+    ...(signatureType === undefined
+      ? {}
+      : { walletType: walletTypeBySignatureType[signatureType] }),
+  }));
+export type IssuedIdentity = z.infer<typeof IssuedIdentitySchema>;
+
+/** Identity and remaining lifetime of a browser-managed session. */
+export const CookieSessionResponseSchema = z
+  .object({
+    identity: IssuedIdentitySchema,
+    expiresIn: z.number().int().nonnegative(),
+    accessToken: z.never().optional(),
+    refreshToken: z.never().optional(),
+  })
+  .transform(({ identity, expiresIn }) => ({ identity, expiresIn }));
+export type CookieSessionResponse = z.infer<typeof CookieSessionResponseSchema>;
 
 /**
  * A login, migration or refresh response. `expiresIn` is the access token's
@@ -8,9 +51,11 @@ import { EvmAddressSchema } from './shared';
  * renewal without trusting their own clock against the token's `exp` claim.
  */
 export const TokenResponseSchema = BearerCredentialsSchema.extend({
+  identity: IssuedIdentitySchema,
   expiresIn: z.number().int().positive(),
   refreshExpiresIn: z.number().int().nonnegative(),
-}).transform(({ accessToken, refreshToken, expiresIn }) => ({
+}).transform(({ identity, accessToken, refreshToken, expiresIn }) => ({
+  identity,
   accessToken,
   refreshToken,
   expiresIn,
@@ -23,10 +68,15 @@ export type TokenResponse = z.infer<typeof TokenResponseSchema>;
  */
 export const AccessTokenResponseSchema = z
   .object({
+    identity: IssuedIdentitySchema,
     accessToken: z.string().min(1),
     expiresIn: z.number().int().positive(),
   })
-  .transform(({ accessToken, expiresIn }) => ({ accessToken, expiresIn }));
+  .transform(({ identity, accessToken, expiresIn }) => ({
+    identity,
+    accessToken,
+    expiresIn,
+  }));
 export type AccessTokenResponse = z.infer<typeof AccessTokenResponseSchema>;
 
 const DecimalStringSchema = z.string().regex(/^\d+$/);
@@ -42,7 +92,6 @@ export type OwnershipChallengeRequest = {
   signer: string;
   wallet?: string;
   nonce?: number;
-  verification_token?: string;
 };
 
 /**
@@ -94,8 +143,7 @@ export const OwnershipChallengeSchema = z.object({
 
 export type OwnershipChallenge = z.infer<typeof OwnershipChallengeSchema>;
 
-// Claims are decoded for lifecycle scheduling and identity continuity only.
-// Authentication and signature verification remain the server's responsibility.
+/** Claims in a bearer access token. */
 export const AccessTokenClaimsSchema = z.object({
   exp: z.number().int().positive(),
   sub: EvmAddressSchema,

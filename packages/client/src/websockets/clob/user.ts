@@ -16,7 +16,7 @@ import type {
   UserSubscription,
 } from '../../actions/subscriptions';
 import { RequestRejectedError, TransportError } from '../../errors';
-import type { AuthSession } from '../../session';
+import type { BearerSocketSession } from '../authentication';
 import { SocketAuthentication } from '../authentication';
 import { createSubscriptionHandle } from '../handle';
 import { ClobWebSocketHeartbeat } from '../heartbeat';
@@ -40,7 +40,7 @@ import {
 } from './protocol';
 
 export type ClobUserWebSocketManagerOptions = {
-  session: AuthSession;
+  session: BearerSocketSession;
   headers?: Record<string, string>;
   url: string;
 };
@@ -52,7 +52,7 @@ export class ClobUserWebSocketManager
   #auth: { resolve: () => void; reject: (error: Error) => void } | undefined;
   #authUnavailable = 0;
   readonly #headers: Record<string, string> | undefined;
-  readonly #session: AuthSession;
+  readonly #session: BearerSocketSession;
   readonly #url: string;
   // The wallet that the open subscriptions receive events for.
   #wallet: EvmAddress | undefined;
@@ -94,7 +94,7 @@ export class ClobUserWebSocketManager
     subscription: UserSubscription,
   ): Promise<SubscriptionHandle<UserEvent>> {
     if (!this.#subscriptions.hasActiveSubscriptions())
-      this.#wallet = this.#session.claims.wallet;
+      this.#wallet = this.#session.identity.wallet;
     const { change, entry } = this.#subscriptions.add(subscription, {
       matches: userMatcherFor(subscription),
     });
@@ -112,7 +112,7 @@ export class ClobUserWebSocketManager
    */
   #followWallet(): void {
     if (!this.#subscriptions.hasActiveSubscriptions()) return;
-    const { wallet } = this.#session.claims;
+    const { wallet } = this.#session.identity;
     if (this.#wallet === undefined) {
       this.#wallet = wallet;
       return;

@@ -1,4 +1,3 @@
-import type { BearerCredentials } from '@polymarket/bindings';
 import {
   type WalletLeftovers,
   WalletLeftoversSchema,
@@ -10,7 +9,12 @@ import {
   WalletType,
 } from '@polymarket/bindings/gamma';
 import type { EvmAddress } from '@polymarket/types';
-import type { BaseSecureClient } from '../clients';
+import type {
+  AuthMode,
+  BaseSecureClient,
+  ClientActions,
+  CredentialsFor,
+} from '../clients';
 import {
   CancelledSigningError,
   makeErrorGuard,
@@ -121,14 +125,14 @@ export async function previewWalletMigration(
   });
 }
 
-export type MigrateWalletResult = {
+export type MigrateWalletResult<Mode extends AuthMode = 'bearer'> = {
   /**
    * The Deposit Wallet that the account trades from now. For an account that
    * needs no migration, the current wallet.
    */
   depositWallet: EvmAddress;
   /** The credentials of the session. */
-  credentials: BearerCredentials;
+  credentials: CredentialsFor<Mode>;
 };
 
 export type MigrateWalletError =
@@ -191,10 +195,10 @@ export const MigrateWalletError = makeErrorGuard(
  * Thrown on failure.
  * @experimental May change without notice.
  */
-export async function migrateWallet(
-  client: BaseSecureClient,
+export async function migrateWallet<Mode extends AuthMode>(
+  client: BaseSecureClient<ClientActions, ClientActions, Mode>,
   options: WalletMigrationOptions = {},
-): Promise<MigrateWalletResult> {
+): Promise<MigrateWalletResult<Mode>> {
   const { signal } = options;
   assertNotAborted(signal);
   const step = await runWalletMigrationSteps(

@@ -4,11 +4,15 @@ import {
   type OwnershipChallenge,
   type OwnershipChallengeRequest,
   OwnershipChallengeSchema,
-  type TokenResponse,
   TokenResponseSchema,
 } from '@polymarket/bindings';
 import { z } from 'zod';
-import type { BasePublicClient } from '../clients';
+import type {
+  AuthMode,
+  BasePublicClient,
+  ClientActions,
+  CredentialsFor,
+} from '../clients';
 import { L2CredentialsSchema } from '../credentials';
 import {
   CancelledSigningError,
@@ -27,7 +31,6 @@ import type { Signer } from '../types';
 
 export const AuthenticationInputSchema = z.object({
   wallet: EvmAddressSchema.optional(),
-  verificationToken: z.string().min(1).max(2048).optional(),
   nonce: z.number().int().min(0).max(4294967295).optional(),
 });
 
@@ -38,7 +41,6 @@ export type CreateOwnershipChallengeRequest = {
   wallet?: string;
   /** Selects which derived L2 credential set the login signature also covers. */
   nonce?: number;
-  verificationToken?: string;
 };
 const CreateOwnershipChallengeRequestSchema = AuthenticationInputSchema.extend({
   signerAddress: EvmAddressSchema,
@@ -85,7 +87,6 @@ export async function createOwnershipChallenge(
     signer: params.signerAddress,
     wallet: params.wallet,
     nonce: params.nonce,
-    verification_token: params.verificationToken,
   };
   if (client.apiKey?.createChallenge !== undefined)
     return client.apiKey.createChallenge(challengeRequest, {
@@ -100,7 +101,6 @@ export async function createOwnershipChallenge(
 export type LoginRequest = {
   signer: Signer;
   wallet?: string;
-  verificationToken?: string;
   nonce?: number;
 };
 export type LoginError =
@@ -137,15 +137,17 @@ export async function login(
   const { accessToken, refreshToken } = await issueLoginSession(
     client,
     request,
+    TokenResponseSchema,
   );
   return { accessToken, refreshToken };
 }
 
 /** Logs in and keeps the access-token lifetime for session scheduling. @internal */
-export async function issueLoginSession(
+export async function issueLoginSession<T>(
   client: BasePublicClient,
   request: LoginRequest,
-): Promise<TokenResponse> {
+  schema: z.ZodType<T>,
+): Promise<T> {
   const params = parseUserInput(request, AuthenticationInputSchema);
   let address: string;
   try {
@@ -160,7 +162,6 @@ export async function issueLoginSession(
       signerAddress: signer,
       wallet: params.wallet,
       nonce: params.nonce,
-      verificationToken: params.verificationToken,
     });
   } catch (error) {
     // A wallet the signer cannot use, such as one that was never deployed,
@@ -194,7 +195,7 @@ export async function issueLoginSession(
   }
   return client.auth.post('/v1/auth/login', {
     json: { ownership: { challenge_id: challenge.challengeId, signature } },
-    schema: TokenResponseSchema,
+    schema,
   });
 }
 
@@ -203,7 +204,6 @@ export type MigrateCredentialsRequest = {
   /** Address of the signer that owns the saved credentials. */
   signerAddress: string;
   wallet?: string;
-  verificationToken?: string;
 };
 const MigrateCredentialsRequestSchema = AuthenticationInputSchema.omit({
   nonce: true,
@@ -233,22 +233,19 @@ export const MigrateCredentialsError = makeErrorGuard(
  * The L2 secret is used locally and is never sent.
  * @throws {@link MigrateCredentialsError} Thrown when migration fails.
  */
-export async function migrateCredentials(
-  client: BasePublicClient,
+export function migrateCredentials<Mode extends AuthMode>(
+  client: BasePublicClient<ClientActions, ClientActions, Mode>,
   request: MigrateCredentialsRequest,
-): Promise<BearerCredentials> {
-  const { accessToken, refreshToken } = await issueMigratedSession(
-    client,
-    request,
-  );
-  return { accessToken, refreshToken };
+): Promise<CredentialsFor<Mode>> {
+  return client.migrateCredentials(request);
 }
 
 /** Migrates and keeps the access-token lifetime for session scheduling. @internal */
-export async function issueMigratedSession(
+export async function issueMigratedSession<T>(
   client: BasePublicClient,
   request: MigrateCredentialsRequest,
-): Promise<TokenResponse> {
+  schema: z.ZodType<T>,
+): Promise<T> {
   const params = parseUserInput(request, MigrateCredentialsRequestSchema);
   const timestamp = Math.floor(Date.now() / 1000);
   let signature: string;
@@ -271,8 +268,7 @@ export async function issueMigratedSession(
       clob_passphrase: params.credentials.passphrase,
       clob_signature: signature,
       wallet: params.wallet,
-      verification_token: params.verificationToken,
     },
-    schema: TokenResponseSchema,
+    schema,
   });
 }

@@ -1,9 +1,11 @@
 import process from 'node:process';
 import { invariant } from '@polymarket/types';
 import { z } from 'zod';
+import { PlatformApiKeyAuthorization } from './authorization';
 import { makeErrorGuard, SigningError, UserInputError } from './errors';
 import { buildHmacSignature } from './hmac';
 import { parseUserInput } from './input';
+import { BuilderAuthorization } from './prediction-signing';
 import type { ApiKeyAuthorization, ApiKeyAuthorizationRequest } from './types';
 
 invariant(
@@ -27,18 +29,17 @@ export function builderApiKey(
   return new LocalBuilderApiKey(options);
 }
 
-class LocalBuilderApiKey implements ApiKeyAuthorization {
+class LocalBuilderApiKey extends BuilderAuthorization {
   readonly #credentials: BuilderApiKeyCreds;
 
   constructor(credentials: BuilderApiKeyCreds) {
+    super();
     this.#credentials = credentials;
   }
 
-  get isBuilderKey(): boolean {
-    return true;
-  }
-
-  async authorize(request: ApiKeyAuthorizationRequest): Promise<HeadersInit> {
+  protected override async sign(
+    request: ApiKeyAuthorizationRequest,
+  ): Promise<HeadersInit> {
     try {
       const timestamp = Math.floor(Date.now() / 1000);
 
@@ -81,21 +82,5 @@ export function platformApiKey(key: string): ApiKeyAuthorization {
       .min(1)
       .regex(/^[\x21-\x7e]+$/),
   );
-  return new PlatformAuthorization(secret);
-}
-
-class PlatformAuthorization implements ApiKeyAuthorization {
-  readonly #key: string;
-  constructor(key: string) {
-    this.#key = key;
-  }
-  get isBuilderKey(): boolean {
-    return false;
-  }
-  authorizeGateway(): Promise<Record<string, string>> {
-    return Promise.resolve({ 'X-API-Key': this.#key });
-  }
-  authorize(): Promise<HeadersInit> {
-    return Promise.resolve({});
-  }
+  return new PlatformApiKeyAuthorization(secret);
 }

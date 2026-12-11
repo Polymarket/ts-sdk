@@ -27,9 +27,9 @@ import {
   RequestRejectedError,
   TransportError,
 } from '../../errors';
-import type { AuthSession } from '../../session';
 import type { Signer } from '../../types';
 import type { AccountIdentity } from '../../wallet';
+import type { BearerSocketSession } from '../authentication';
 import { SocketAuthentication } from '../authentication';
 import {
   ReconnectScheduler,
@@ -61,7 +61,7 @@ export type RfqQuoterWebSocketManagerOptions = {
   /** Returns the current account, which can change when the session is bound to a wallet. */
   account: () => AccountIdentity;
   chainId: number;
-  session: AuthSession;
+  session: BearerSocketSession;
   exchange: EvmAddress;
   headers?: Record<string, string>;
   signer: Signer;
@@ -71,7 +71,7 @@ export type RfqQuoterWebSocketManagerOptions = {
 export class RfqQuoterWebSocketManager {
   readonly #account: () => AccountIdentity;
   readonly #chainId: number;
-  readonly #sessionAuth: AuthSession;
+  readonly #sessionAuth: BearerSocketSession;
   readonly #exchange: EvmAddress;
   readonly #headers: Record<string, string> | undefined;
   readonly #signer: Signer;
@@ -171,7 +171,7 @@ export class RfqQuoterWebSocketManager {
 type RfqWebSocketSessionConfig = {
   account: () => AccountIdentity;
   chainId: number;
-  session: AuthSession;
+  session: BearerSocketSession;
   exchange: EvmAddress;
   headers?: Record<string, string>;
   onClose: () => void;
@@ -182,7 +182,6 @@ type RfqWebSocketSessionConfig = {
 class RfqWebSocketSession implements RfqSession, RfqEventController {
   readonly #account: () => AccountIdentity;
   readonly #chainId: number;
-  readonly #sessionAuth: AuthSession;
   readonly #exchange: EvmAddress;
   readonly #headers: Record<string, string> | undefined;
   readonly #onClose: () => void;
@@ -204,7 +203,6 @@ class RfqWebSocketSession implements RfqSession, RfqEventController {
   constructor(options: RfqWebSocketSessionConfig) {
     this.#account = options.account;
     this.#chainId = options.chainId;
-    this.#sessionAuth = options.session;
     this.#exchange = options.exchange;
     this.#headers = options.headers;
     this.#onClose = options.onClose;
@@ -327,7 +325,7 @@ class RfqWebSocketSession implements RfqSession, RfqEventController {
   }
 
   #sendAuthMessage(): void {
-    this.#authToken = this.#sessionAuth.credentials.accessToken;
+    this.#authToken = this.#authentication.handshakeCredentials().accessToken;
     this.#connection.send({
       type: 'auth',
       auth: { accessToken: this.#authToken },

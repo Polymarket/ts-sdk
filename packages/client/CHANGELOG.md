@@ -1,5 +1,40 @@
 # @polymarket/client
 
+## 1.0.0-next.2
+
+### Major Changes
+
+- 9132f52: **Breaking:** `createOwnershipChallenge` takes the signer as `signerAddress`, like `publicClient.migrateCredentials`. `remotePlatformApiKey` sends the same field to your challenge proxy, so a proxy that passes the body to `createOwnershipChallenge` works unchanged; one that reads `signer` from the body must read `signerAddress`. The unused `SetupGaslessWalletError` export is removed.
+- 0a4985a: **Breaking:** Replace `secureClient.upgradeCredentials({ wallet })` with `secureClient.bindCredentials({ wallet })`. Update imports from `UpgradeCredentialsRequest` and `UpgradeCredentialsError` to `BindCredentialsRequest` and `BindCredentialsError`. The bind and wallet setup use `/v1/auth/bind`. A session bound to another wallet now binds the requested wallet in its place, instead of rejecting it with `UserInputError`. That bind ends the open user subscriptions with `TransportError`. A bind renews a token close to expiry first, except after a transient renewal failure. A short-lived bound token renews at once. A bind that times out renews the session before it throws, so `account.wallet` names the wallet that the server reports. `createSecureClient` rejects restored credentials with an explicit `wallet` when another client rebinds the session to another wallet during setup.
+
+### Minor Changes
+
+- fdafc68: Gasless actions run on the bearer session alone: Deposit Wallet deployment, gasless transactions such as `transferErc20`, collateral return, and session-key authorization and revocation no longer require a builder or relayer API key. `createSecureClient` can deploy the default Deposit Wallet without one too. A builder key is still accepted and still signs these requests.
+- b2d4b77: Combo RFQ runs on the bearer session alone. Without a builder API key, `requestComboQuote`, `acceptComboQuote`, `fetchRfqStatus` and `waitForComboFill` use the requester routes instead of rejecting the call. These RFQs have no builder attribution, their quotes carry the zero builder code, and EOA wallets aren't accepted. With a builder key, nothing changes. The builder RFQ response schema accepts a missing `builder_code` and reads it as the zero builder code.
+- e61d9cf: Use `createSecureClient({ signer })` to sign in and read the bearer pair from `secureClient.credentials`. Read the signer and active wallet from `secureClient.account`. The experimental standalone bearer login is now internal.
+
+  Pass `onRefreshFailed` to receive renewal errors, including scheduled renewals. `onCredentialsChanged` continues to receive new bearer pairs.
+
+  With `authMode: 'cookie'`, `secureClient.credentials` is `null`, and login, migration, refresh, and bind also return `null`.
+
+- fbbac8c: A `SecureClient` configured with `platformApiKey` sends the key only while establishing its session: challenge creation, login, wallet binding and L2 credential migration. Requests made on the session carry the session token without `X-API-Key`; the session keeps the application attribution. `PublicClient` still sends the key on each request.
+- fbbac8c: `relayerApiKey` is deprecated and no longer sends anything, because the session authorizes gasless actions. Existing configuration keeps working. A Platform API Key can no longer be combined with a builder key, so the `submissionApiKey` option of `platformApiKey` and `remotePlatformApiKey` is removed.
+- d9d105e: **Breaking:** Remove the legacy `comments`, `prices.crypto.binance`, `prices.crypto.chainlink`, `prices.crypto.chainlink.twap`, and `prices.equity.pyth` subscription topics, along with their subscription, event, and event-type exports such as `CommentsSubscription`, `CommentsEvent`, `CryptoPricesSubscription`, `CryptoPricesEvent`, `CryptoPricesChainlinkTwapSubscription`, `CryptoPricesChainlinkTwapEvent`, `EquityPricesSubscription`, and `EquityPricesEvent`. The deprecated `rtds` environment endpoint and fork option are also removed. Use `prices.crypto`, `prices.crypto.twap`, and `prices.equity` with a secure client; 30-second TWAP has no replacement. Use `listComments()` to read comments; live comment and reaction events are no longer available. See the [migration guide](https://docs.polymarket.com/api-reference/live-data/migrating-from-rtds#migrate-sdks-to-polybolt).
+- 581a627: The secure client can migrate an account from its Safe or Proxy wallet to its Deposit Wallet: `fetchWalletMigration`, `previewWalletMigration`, `migrateWallet`, `cancelWalletMigration`, `fetchWalletLeftovers` and `sweepWalletLeftovers`. `migrateWallet` binds the Deposit Wallet to the session when the migration completes, and returns the current wallet and credentials for an account that needs no migration. `migrateWallet`, `sweepWalletLeftovers` and `cancelWalletMigration` accept an abort `signal`. The methods are experimental.
+
+### Patch Changes
+
+- def1fd6: Accept authentication responses that omit `tokenType`.
+- 29c600e: `PerpsSession.updateLeverage` no longer throws `TransportError` after a successful update. It now returns the leverage and margin mode it applied.
+- 8595073: Keep upper-case error identifiers such as `NOT_ALLOWED` as the error `code` on rejected requests.
+- a057f20: Service client requests now resolve to `undefined` for HTTP 204 No Content without requiring `responseType: 'empty'`. If you supply a response schema, it still validates the result.
+- Updated dependencies [def1fd6]
+- Updated dependencies [b2d4b77]
+- Updated dependencies [e61d9cf]
+- Updated dependencies [d9d105e]
+- Updated dependencies [581a627]
+  - @polymarket/bindings@1.0.0-next.1
+
 ## 1.0.0-next.1
 
 ### Minor Changes
@@ -51,6 +86,7 @@
 - Updated dependencies [ab72845]
 - Updated dependencies [e6172b5]
   - @polymarket/bindings@1.0.0-next.0
+
 ## 0.22.0
 
 ### Minor Changes
