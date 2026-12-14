@@ -4,6 +4,7 @@ import {
   ServiceClient,
   type ServiceClientConfig,
 } from './ServiceClient';
+import { isInvalidRefreshToken } from './session-renewal';
 
 /** @internal */
 export interface RequestAuthentication {
@@ -46,9 +47,14 @@ export class AuthenticatedServiceClient extends ServiceClient {
     )
       return response;
 
-    void response.body?.cancel().catch(() => undefined);
     assertNotAborted(signal);
-    await withAbort(this.#auth.refresh(), signal);
+    try {
+      await withAbort(this.#auth.refresh(), signal);
+    } catch (refreshError) {
+      if (isInvalidRefreshToken(refreshError)) return response;
+      throw refreshError;
+    }
+    void response.body?.cancel().catch(() => undefined);
     return send(prepare);
   }
 }
