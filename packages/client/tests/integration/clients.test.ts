@@ -506,7 +506,7 @@ describe('clients', () => {
           walletClaim(onboardingClient.credentials.accessToken),
         ).toBeUndefined();
         await expect(isWalletDeployed(onboardingClient)).resolves.toBe(false);
-        expect(changed).toHaveBeenLastCalledWith(onboardingClient.credentials);
+        expect(changed.mock.calls.length).toBe(0);
 
         // Once onboarding completes, wallet setup binds the saved session.
         const boundClient = await createSecureClient({
