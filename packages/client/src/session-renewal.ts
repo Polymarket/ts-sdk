@@ -26,6 +26,14 @@ export type RefreshFailed = (
   error: RefreshCredentialsError,
 ) => void | Promise<void>;
 
+export function isInvalidRefreshToken(error: unknown): boolean {
+  return (
+    error instanceof RequestRejectedError &&
+    error.status === 401 &&
+    error.code === 'invalid_refresh_token'
+  );
+}
+
 function notifyRefreshFailed(
   listener: RefreshFailed | undefined,
   error: RefreshCredentialsError,

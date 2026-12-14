@@ -780,18 +780,18 @@ describe('gateway public authentication boundary', () => {
     it.each([
       { status: 401, code: 'invalid_refresh_token' },
       { status: 503, code: 'identity_provider_unavailable' },
-    ])('rejects creation without notifying when refresh returns $status', async ({
+    ])('reports the session lookup rejection or the refresh outage ($status)', async ({
       status,
       code,
     }) => {
       const onCredentialsChanged = vi.fn();
       const onRefreshFailed = vi.fn();
+      const accessCode =
+        mode === 'cookie' ? 'invalid_access_token' : 'expired_access_token';
       const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
         const path = new URL(new Request(input, init).url).pathname;
         if (path === '/v1/auth/session')
-          return mode === 'cookie'
-            ? Response.json({ code: 'invalid_access_token' }, { status: 401 })
-            : expiredAccessToken();
+          return Response.json({ code: accessCode }, { status: 401 });
         expect(path).toBe('/v1/auth/refresh');
         return Response.json({ code }, { status });
       });
@@ -806,7 +806,11 @@ describe('gateway public authentication boundary', () => {
         mode === 'cookie'
           ? createSecureClient({ ...options, authMode: 'cookie' })
           : createSecureClient({ ...options, credentials: saved(tokens()) }),
-      ).rejects.toMatchObject({ name: 'RequestRejectedError', status, code });
+      ).rejects.toMatchObject({
+        name: 'RequestRejectedError',
+        status,
+        code: status === 401 ? accessCode : code,
+      });
       expect(fetch).toHaveBeenCalledTimes(2);
       expect(onRefreshFailed).not.toHaveBeenCalled();
       expect(onCredentialsChanged).not.toHaveBeenCalled();

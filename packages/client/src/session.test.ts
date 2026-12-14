@@ -527,6 +527,26 @@ it.each([
   await expect(session.prepare()).rejects.toThrow('closed');
 });
 
+it('preserves the logout rejection when its refresh token is invalid', async () => {
+  const expired = new RequestRejectedError('Logout rejected', {
+    status: 401,
+    code: 'expired_access_token',
+  });
+  const revoke = vi.fn().mockRejectedValue(expired);
+  const refresh = vi.fn().mockRejectedValue(
+    new RequestRejectedError('Refresh rejected', {
+      status: 401,
+      code: 'invalid_refresh_token',
+    }),
+  );
+  const session = createBearerSession(
+    { ...unusedRequests, logout: revoke, refresh },
+    issue(tokens()),
+  );
+  await expect(session.logout()).rejects.toBe(expired);
+  expect(revoke).toHaveBeenCalledTimes(1);
+});
+
 it('drains a dispatched refresh before revocation without publishing its credentials', async () => {
   vi.useFakeTimers();
   const original = tokens();
