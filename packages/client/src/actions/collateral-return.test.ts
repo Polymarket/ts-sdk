@@ -136,10 +136,7 @@ const directionalReturnPlanWire = {
   required_pusd_input: '0.000000',
 };
 
-const SUBMIT_PATHS = [
-  '/v1/wallets/collateral-return/submit',
-  '/v1/wallets/positions/plan/submit',
-];
+const SUBMIT_PATH = '/v1/positions/plan/submit';
 
 const executeParamsWire = { address: RELAY, nonce: '7' };
 const submitResponseWire = {
@@ -203,7 +200,7 @@ describe('executePlan', () => {
     expect(handle.transactionId).toBe('tx-1');
     expect(signTypedData).toHaveBeenCalledTimes(1);
     expect(submitPaths(collateralReturnPost)).toEqual([
-      '/v1/wallets/collateral-return/submit',
+      '/v1/positions/plan/submit',
     ]);
     expect(findSubmitPayload(collateralReturnPost)).toMatchObject({
       plan_hash: PLAN_HASH,
@@ -364,7 +361,7 @@ describe('planCollateralReturn with the directional scope', () => {
 
     expect(planRequests).toEqual([
       {
-        path: '/v1/wallets/positions/plan',
+        path: '/v1/positions/plan',
         body: {
           wallet: WALLET,
           operation: 'collateral_return',
@@ -381,13 +378,20 @@ describe('planCollateralReturn with the directional scope', () => {
     });
   });
 
-  it('keeps Combo plans on the collateral return route', async () => {
+  it('requests a Combo collateral return on the positions plan route', async () => {
     const { client, planRequests } = createClient();
 
     await planCollateralReturn(client);
 
     expect(planRequests).toEqual([
-      { path: '/v1/wallets/collateral-return/plan', body: { wallet: WALLET } },
+      {
+        path: '/v1/positions/plan',
+        body: {
+          wallet: WALLET,
+          operation: 'collateral_return',
+          scope: 'combo',
+        },
+      },
     ]);
   });
 });
@@ -404,7 +408,7 @@ describe('planDirectionalSplit', () => {
 
     expect(planRequests).toEqual([
       {
-        path: '/v1/wallets/positions/plan',
+        path: '/v1/positions/plan',
         body: {
           wallet: WALLET,
           operation: 'split',
@@ -437,7 +441,7 @@ describe('planDirectionalSplit', () => {
 
     expect(signTypedData).toHaveBeenCalledTimes(1);
     expect(submitPaths(collateralReturnPost)).toEqual([
-      '/v1/wallets/positions/plan/submit',
+      '/v1/positions/plan/submit',
     ]);
     expect(findSubmitPayload(collateralReturnPost)).toMatchObject({
       plan_hash: PLAN_HASH,
@@ -470,20 +474,20 @@ function createClient(options: CreateClientOptions = {}) {
       if (request.method === 'GET') return jsonResponse(executeParamsWire);
       const path = new URL(request.url).pathname;
       switch (path) {
-        case '/v1/wallets/collateral-return/plan':
-          planRequests.push({ path, body: await request.json() });
-          return jsonResponse(plan);
-        case '/v1/wallets/positions/plan': {
-          const body = (await request.json()) as { operation: string };
+        case '/v1/positions/plan': {
+          const body = (await request.json()) as {
+            operation: string;
+            scope: string;
+          };
           planRequests.push({ path, body });
+          if (body.scope === 'combo') return jsonResponse(plan);
           return jsonResponse(
             body.operation === 'split'
               ? directionalSplitPlanWire
               : directionalReturnPlanWire,
           );
         }
-        case '/v1/wallets/collateral-return/submit':
-        case '/v1/wallets/positions/plan/submit': {
+        case '/v1/positions/plan/submit': {
           const result =
             submitQueue.shift() ?? jsonResponse(submitResponseWire);
           if (result instanceof Error) throw result;
@@ -530,8 +534,8 @@ function createClient(options: CreateClientOptions = {}) {
 }
 
 function findSubmitPayload(collateralReturnPost: MockInstance): unknown {
-  const submitCall = collateralReturnPost.mock.calls.find(([path]) =>
-    SUBMIT_PATHS.includes(path),
+  const submitCall = collateralReturnPost.mock.calls.find(
+    ([path]) => path === SUBMIT_PATH,
   );
   expect(submitCall).toBeDefined();
 
@@ -541,18 +545,18 @@ function findSubmitPayload(collateralReturnPost: MockInstance): unknown {
 function submitPaths(collateralReturnPost: MockInstance): unknown[] {
   return collateralReturnPost.mock.calls
     .map(([path]) => path)
-    .filter((path) => SUBMIT_PATHS.includes(path));
+    .filter((path) => path === SUBMIT_PATH);
 }
 
 function countSubmitCalls(collateralReturnPost: MockInstance): number {
-  return collateralReturnPost.mock.calls.filter(([path]) =>
-    SUBMIT_PATHS.includes(path),
+  return collateralReturnPost.mock.calls.filter(
+    ([path]) => path === SUBMIT_PATH,
   ).length;
 }
 
 function submitPayloads(collateralReturnPost: MockInstance): unknown[] {
   return collateralReturnPost.mock.calls
-    .filter(([path]) => SUBMIT_PATHS.includes(path))
+    .filter(([path]) => path === SUBMIT_PATH)
     .map(([, options]) => (options as { json?: unknown } | undefined)?.json);
 }
 

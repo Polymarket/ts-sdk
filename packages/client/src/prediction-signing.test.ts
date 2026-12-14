@@ -49,14 +49,13 @@ describe('predictionSigningRequest', () => {
     });
   });
 
-  it('signs the relayed envelope of a collateral return submission', () => {
+  it.each([
+    '/v1/wallets/collateral-return/submit',
+    '/v1/positions/plan/submit',
+  ])('signs the relayed envelope for %s', (path) => {
     expect(
       predictionSigningRequest(
-        request(
-          'POST',
-          '/v1/wallets/collateral-return/submit',
-          '{"envelope":{"nonce":"1"},"plan_hash":"0x01"}',
-        ),
+        request('POST', path, '{"envelope":{"nonce":"1"},"plan_hash":"0x01"}'),
       ),
     ).toMatchObject({ method: 'POST', path: '/submit', body: '{"nonce":"1"}' });
   });
