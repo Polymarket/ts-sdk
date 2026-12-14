@@ -101,3 +101,10 @@ export type {
 export { ServiceClientRequestError } from './ServiceClient';
 export * from './types';
 export { type AccountIdentity, SignerType } from './wallet';
+export {
+  type BookSnapshotInput,
+  type BookSyncResult,
+  type BookSyncResyncReason,
+  MarketBookSync,
+  type PriceChangeInput,
+} from './websockets/clob/book-sync';

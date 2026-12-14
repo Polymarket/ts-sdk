@@ -2,6 +2,9 @@ import { z } from 'zod';
 import {
   OptionalOrderBookHashSchema,
   type OrderBookHash,
+  type OrderBookSequence,
+  OrderBookSequenceFieldsSchema,
+  toOrderBookSequence,
 } from '../clob/order-book';
 import {
   ClobAssetIdSchema,
@@ -99,50 +102,7 @@ const ExpirationToIsoDateTimeStringSchema = z
   );
 
 export type OrderBookLevel = z.infer<typeof OrderBookLevelSchema>;
-
-/**
- * Position of an order book update in its update stream.
- *
- * Each level update advances `value` by one within the same `epoch`. A book
- * snapshot reports the latest `value` it reflects, or `0` before the first
- * level update. A different `epoch` or a skipped `value` means updates were
- * missed; resubscribe to get a fresh snapshot.
- *
- * Both outcome tokens of a market share one counter, so a level update carries
- * the same `value` on each token's book. Track the sequence per asset. The
- * first snapshot after subscribing may not carry a sequence; start checking
- * from the first one that does.
- */
-export type OrderBookSequence = {
-  /** Identifier of the update stream. A new epoch restarts the counter. */
-  epoch: string;
-  /** Number of level updates in the stream up to and including this one. */
-  value: number;
-};
-
-// The sequence is optional metadata: a malformed or missing field parses as
-// `undefined` instead of failing the book or price change that carries it.
-const OrderBookSequenceFieldsSchema = z.object({
-  epoch: z.string().nullish().catch(undefined),
-  seq: z
-    .union([z.number(), z.string().regex(/^\d+$/).transform(Number)])
-    .pipe(z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER))
-    .nullish()
-    .catch(undefined),
-});
-
-function toOrderBookSequence({
-  epoch,
-  seq,
-}: z.infer<typeof OrderBookSequenceFieldsSchema>):
-  | OrderBookSequence
-  | undefined {
-  if (!epoch || seq == null) {
-    return undefined;
-  }
-
-  return { epoch, value: seq };
-}
+export type { OrderBookSequence };
 
 export const MarketBookEventSchema = z
   .object({

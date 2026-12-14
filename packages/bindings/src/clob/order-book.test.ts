@@ -34,6 +34,26 @@ describe('OrderBookSchema', () => {
     expect(OrderBookSchema.parse({ ...orderBook, hash }).hash).toBeUndefined();
   });
 
+  it('parses epoch and seq into sequence including seq 0', () => {
+    const epoch = '01950f4b-8b1e-7a00-8000-000000000001';
+    expect(
+      OrderBookSchema.parse({ ...orderBook, epoch, seq: 0 }).sequence,
+    ).toEqual({
+      epoch,
+      value: 0,
+    });
+    expect(
+      OrderBookSchema.parse({ ...orderBook, epoch, seq: '42' }).sequence,
+    ).toEqual({
+      epoch,
+      value: 42,
+    });
+    expect(OrderBookSchema.parse(orderBook).sequence).toBeUndefined();
+    expect(
+      OrderBookSchema.parse({ ...orderBook, epoch: '', seq: 1 }).sequence,
+    ).toBeUndefined();
+  });
+
   it('rejects unsupported tick sizes', () => {
     expect(() =>
       OrderBookSchema.parse({ ...orderBook, tick_size: '0.02' }),
