@@ -1,5 +1,16 @@
 # @polymarket/client
 
+## 0.24.0
+
+### Minor Changes
+
+- 51b9f32: Expose optional typed `metadata` on `listPositions()` results. It identifies the token module and includes the instrument kind, index, and bucket count when available for directional positions.
+
+### Patch Changes
+
+- Updated dependencies [51b9f32]
+  - @polymarket/bindings@0.22.0
+
 ## 0.23.0
 
 ### Minor Changes
