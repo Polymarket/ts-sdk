@@ -159,7 +159,7 @@ describe('clients', () => {
       }
     });
 
-    it('reports renewed credentials and refresh failure on a restored session', async ({
+    it('restores valid saved credentials and uses them for account requests', async ({
       depositWalletAddress,
       depositWalletSigner,
       environment,
@@ -171,7 +171,6 @@ describe('clients', () => {
       });
       const saved = initialClient.credentials;
       const changed = vi.fn();
-      const onRefreshFailed = vi.fn();
 
       const secureClient = await createSecureClient({
         environment,
@@ -179,36 +178,13 @@ describe('clients', () => {
         wallet: depositWalletAddress,
         credentials: saved,
         onCredentialsChanged: changed,
-        onRefreshFailed,
       });
 
       try {
         expect(secureClient.credentials).toEqual(saved);
         expect(changed).not.toHaveBeenCalled();
 
-        // Concurrent explicit renewals share one renewal and one notification.
-        const [first, second] = await Promise.all([
-          secureClient.refreshCredentials(),
-          secureClient.refreshCredentials(),
-        ]);
-        expect(second).toEqual(first);
-        expect(first).toEqual(secureClient.credentials);
-        expect(changed).toHaveBeenCalledExactlyOnceWith(first);
-        expect(onRefreshFailed).not.toHaveBeenCalled();
         await secureClient.listOpenOrders().firstPage();
-
-        // Logging out the original client revokes the shared refresh session.
-        await initialClient.endAuthentication();
-        const rejection = { name: 'RequestRejectedError', status: 401 };
-        await expect(secureClient.refreshCredentials()).rejects.toMatchObject(
-          rejection,
-        );
-        expect(onRefreshFailed).toHaveBeenCalledExactlyOnceWith(
-          expect.objectContaining(rejection),
-        );
-
-        await expect(secureClient.refreshCredentials()).rejects.toThrow();
-        expect(onRefreshFailed).toHaveBeenCalledTimes(1);
       } finally {
         await Promise.allSettled([
           secureClient.endAuthentication(),
@@ -567,11 +543,6 @@ describe('clients', () => {
         expect(secureClient.account.walletType).toBe(WalletType.EOA);
         expect(changed).toHaveBeenLastCalledWith(credentials);
         await secureClient.listOpenOrders().firstPage();
-        // Renewal keeps the bound wallet.
-        const renewed = await secureClient.refreshCredentials();
-        expect(walletClaim(renewed.accessToken)).toBe(
-          signerAddress.toLowerCase(),
-        );
       } finally {
         vi.restoreAllMocks();
         await secureClient.endAuthentication();
@@ -731,64 +702,6 @@ describe('clients', () => {
       } finally {
         vi.restoreAllMocks();
         await secureClient.endAuthentication();
-      }
-    });
-
-    it('follows a wallet that another client bound to the shared session', async ({
-      environment,
-      randomEoaSigner,
-    }) => {
-      const signerAddress = await randomEoaSigner.getAddress();
-      const firstClient = await createSecureClient({
-        environment,
-        signer: randomEoaSigner,
-        walletSetup: false,
-      });
-      endAuthenticationAfterTest(firstClient);
-      const saved = firstClient.credentials;
-      const secondClient = await createSecureClient({
-        credentials: saved,
-        environment,
-        signer: randomEoaSigner,
-        walletSetup: false,
-      });
-      endAuthenticationAfterTest(secondClient);
-
-      try {
-        expect(secondClient.account.walletType).toBe(WalletType.DEPOSIT_WALLET);
-
-        await firstClient.bindCredentials({ wallet: signerAddress });
-
-        const renewed = await secondClient.refreshCredentials();
-        expect(walletClaim(renewed.accessToken)).toBe(
-          signerAddress.toLowerCase(),
-        );
-        expect(secondClient.account.wallet.toLowerCase()).toBe(
-          signerAddress.toLowerCase(),
-        );
-        expect(secondClient.account.walletType).toBe(WalletType.EOA);
-        await secondClient.listOpenOrders().firstPage();
-
-        // The renewed credentials already identify the bound wallet.
-        const fetchSpy = vi.spyOn(globalThis, 'fetch');
-        const restoredClient = await createSecureClient({
-          credentials: renewed,
-          environment,
-          signer: randomEoaSigner,
-        });
-        endAuthenticationAfterTest(restoredClient);
-        vi.restoreAllMocks();
-        expect(
-          sentRequests(fetchSpy).filter((request) =>
-            request.url.pathname.endsWith('/v1/auth/bind'),
-          ),
-        ).toHaveLength(0);
-        expect(restoredClient.account.wallet.toLowerCase()).toBe(
-          signerAddress.toLowerCase(),
-        );
-        await restoredClient.listOpenOrders().firstPage();
-      } finally {
-        vi.restoreAllMocks();
       }
     });
 

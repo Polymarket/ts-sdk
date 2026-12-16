@@ -262,7 +262,6 @@ describe('gateway public authentication boundary', () => {
     expect(secure.account.wallet).toBe(wallet);
     await expect(secure.bindCredentials({ wallet })).resolves.toBeNull();
     await expect(secure.bindCredentials({ wallet })).resolves.toBeNull();
-    await expect(secure.refreshCredentials()).resolves.toBeNull();
     await expect(secure.predictions.get('/v1/orders')).resolves.toEqual([]);
     expect(onRefreshFailed).not.toHaveBeenCalled();
     revoked = true;
@@ -287,7 +286,6 @@ describe('gateway public authentication boundary', () => {
       '/v1/auth/refresh',
       '/v1/auth/session',
       '/v1/auth/bind',
-      '/v1/auth/refresh',
       '/v1/orders',
       '/v1/auth/refresh',
       '/v1/auth/logout',
@@ -298,6 +296,7 @@ describe('gateway public authentication boundary', () => {
     'cookie',
     'bearer',
   ] as const)('uses the %s session’s current CLOB key ID for single and batch orders', async (mode) => {
+    vi.useFakeTimers();
     const identity = {
       signer: address,
       wallet: address,
@@ -367,10 +366,10 @@ describe('gateway public authentication boundary', () => {
         'no trading identity',
       );
       clobApiKey = 'key-one';
-      await client.refreshCredentials();
+      await vi.advanceTimersToNextTimerAsync();
       await client.postOrder(order);
       clobApiKey = 'key-two';
-      await client.refreshCredentials();
+      await vi.advanceTimersToNextTimerAsync();
       await client.postOrders([order]);
       expect(owners).toEqual(['key-one', 'key-two']);
     } finally {
@@ -891,6 +890,7 @@ it.each([
 });
 
 it('waits for an in-flight cookie rotation before sending logout', async () => {
+  vi.useFakeTimers();
   const metadata = { identity: { signer: address }, expiresIn: 900 };
   const started = Promise.withResolvers<void>();
   const rotated = Promise.withResolvers<void>();
@@ -913,13 +913,12 @@ it('waits for an in-flight cookie rotation before sending logout', async () => {
       return Response.json(metadata);
     },
   });
-  const refreshing = client.refreshCredentials();
+  await vi.advanceTimersToNextTimerAsync();
   await started.promise;
   const closing = client.endAuthentication();
-  const closed = expect(refreshing).rejects.toThrow('closed');
   expect(paths).toEqual(['/v1/auth/session', '/v1/auth/refresh']);
   rotated.resolve();
-  await Promise.all([closing, closed]);
+  await closing;
   expect(paths).toEqual([
     '/v1/auth/session',
     '/v1/auth/refresh',
@@ -1039,7 +1038,6 @@ describe('logout revocation', () => {
       signer: signer(),
       wallet: address,
     });
-    const session = secure.session;
     const transport = secure.predictions;
     const closing = vi.spyOn(secure.webSockets.clobUser, 'close');
     vi.setSystemTime(Date.now() + 901_000);
@@ -1049,7 +1047,6 @@ describe('logout revocation', () => {
     });
     expect(() => secure.credentials).toThrow('ended authentication');
     await expect(transport.get('/private')).rejects.toThrow('closed');
-    await expect(async () => session.refresh()).rejects.toThrow('closed');
     expect(closing).toHaveBeenCalledTimes(1);
     expect(refreshRequests).toBe(1);
     expect(logoutRequests).toBe(failure === 'refresh' ? 0 : 1);
@@ -1603,6 +1600,7 @@ describe('failed secure-client creation owns newly issued sessions', () => {
     'fresh',
     'migrated',
   ])('defers %s rotation persistence until setup succeeds then resumes normal notifications', async (mode) => {
+    vi.useFakeTimers();
     const wallet = deriveBeaconDepositWalletAddress(
       address,
       environment.walletDerivation,
@@ -1658,7 +1656,7 @@ describe('failed secure-client creation owns newly issued sessions', () => {
     try {
       expect(callsBeforeSetup).toBe(0);
       expect(changed).toHaveBeenCalledExactlyOnceWith(saved(later));
-      await client.session.refresh();
+      await vi.advanceTimersToNextTimerAsync();
       expect(changed).toHaveBeenLastCalledWith(saved(following));
       expect(changed).toHaveBeenCalledTimes(2);
     } finally {
