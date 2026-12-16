@@ -259,11 +259,11 @@ export async function openRetailCredential(
     throw new UnexpectedResponseError(
       'The wallet does not have a resolved Perps account on this deployment.',
     );
-  const fields = {
+  const fields: Omit<PerpsSessionDelegation, 'walletSignature'> = {
     accountId: account.account_id,
     privateKey: Ed25519.randomPrivateKey() as Ed25519PrivateKey,
     expiresAt: Date.now() + expiresIn,
-    nonce: nonce().toString(),
+    nonce: `${nonce()}`,
     scope: TRADING_SCOPE,
   };
   const walletSignature = await authorize(signer, consent(domain, fields));

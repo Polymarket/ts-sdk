@@ -1,10 +1,10 @@
 import { blake3 } from '@noble/hashes/blake3';
 import { utf8ToBytes } from '@noble/hashes/utils';
 import { PerpsAuthDomainSchema } from '@polymarket/bindings/perps';
-import { expectEvmAddress } from '@polymarket/types';
+import { type BigIntString, expectEvmAddress } from '@polymarket/types';
 import * as Secp256k1 from 'ox/Secp256k1';
 import * as Signature from 'ox/Signature';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { UserInputError } from '../../errors';
 import { ServiceClient } from '../../ServiceClient';
 import { privateKey } from '../../viem';
@@ -55,6 +55,8 @@ describe('retail delegation', () => {
     vi.useFakeTimers();
     vi.setSystemTime(vector.timestamp);
     const key = new RetailCredential(vector.credential, domain, owner);
+    expectTypeOf(key.credentials.nonce).toEqualTypeOf<BigIntString>();
+    expect(key.credentials.nonce).toBe(vector.credential.nonce);
     expect(key.digest).toBe(vector.digest);
     expect(
       key.authorization(

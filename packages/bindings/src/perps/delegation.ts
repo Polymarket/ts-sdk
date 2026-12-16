@@ -1,4 +1,4 @@
-import type { EvmSignature, HexString } from '@polymarket/types';
+import type { BigIntString, EvmSignature, HexString } from '@polymarket/types';
 import { z } from 'zod';
 import { EvmAddressSchema } from '../shared';
 
@@ -13,7 +13,7 @@ export type PerpsSessionDelegation = {
   privateKey: Ed25519PrivateKey;
   accountId: PerpsAccountId;
   expiresAt: number;
-  nonce: string;
+  nonce: BigIntString;
   scope: number;
   walletSignature: EvmSignature;
 };
