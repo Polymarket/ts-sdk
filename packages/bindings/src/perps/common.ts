@@ -38,7 +38,7 @@ export type PerpsBuilderEarningId = Tagged<string, 'PerpsBuilderEarningId'>;
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export type PerpsTradeId = Tagged<number, 'PerpsTradeId'>;
+export type PerpsTradeId = Tagged<string, 'PerpsTradeId'>;
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
@@ -106,11 +106,9 @@ export const PerpsBuilderEarningIdSchema = z
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export const PerpsTradeIdSchema = z
-  .number()
-  .int()
-  .nonnegative()
-  .transform(taggedInteger<PerpsTradeId>);
+export const PerpsTradeIdSchema = PerpsUint64Schema.transform(
+  (value) => value as PerpsTradeId,
+);
 
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.

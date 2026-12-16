@@ -282,13 +282,17 @@ describe('Perps actions', () => {
 
         if (params.get('end_timestamp') === '3000') {
           return HttpResponse.json({
-            data: [trade(1, 3000), trade(2, 2000)],
+            data: [trade('1', 3000), trade('18446744073709551614', 2000)],
             more: true,
           });
         }
 
         return HttpResponse.json({
-          data: [trade(2, 2000), trade(3, 2000), trade(4, 1000)],
+          data: [
+            trade('18446744073709551614', 2000),
+            trade('18446744073709551615', 2000),
+            trade('4', 1000),
+          ],
           more: false,
         });
       }),
@@ -302,8 +306,14 @@ describe('Perps actions', () => {
     const first = await pages.firstPage();
     const second = await pages.from(first.nextCursor).firstPage();
 
-    expect(first.items.map((item) => item.tradeId)).toEqual([1, 2]);
-    expect(second.items.map((item) => item.tradeId)).toEqual([3, 4]);
+    expect(first.items.map((item) => item.tradeId)).toEqual([
+      '1',
+      '18446744073709551614',
+    ]);
+    expect(second.items.map((item) => item.tradeId)).toEqual([
+      '18446744073709551615',
+      '4',
+    ]);
     expect(requests.map((params) => params.get('end_timestamp'))).toEqual([
       '3000',
       '2000',
@@ -319,20 +329,20 @@ describe('Perps actions', () => {
 
         if (params.get('end_timestamp') === '3000') {
           return HttpResponse.json({
-            data: [trade(1, 3000), trade(2, 2000)],
+            data: [trade('1', 3000), trade('2', 2000)],
             more: true,
           });
         }
 
         if (params.get('end_timestamp') === '2000') {
           return HttpResponse.json({
-            data: [trade(2, 2000)],
+            data: [trade('2', 2000)],
             more: true,
           });
         }
 
         return HttpResponse.json({
-          data: [trade(3, 1000)],
+          data: [trade('3', 1000)],
           more: false,
         });
       }),
@@ -347,10 +357,10 @@ describe('Perps actions', () => {
     const second = await pages.from(first.nextCursor).firstPage();
     const third = await pages.from(second.nextCursor).firstPage();
 
-    expect(first.items.map((item) => item.tradeId)).toEqual([1, 2]);
+    expect(first.items.map((item) => item.tradeId)).toEqual(['1', '2']);
     expect(second.items).toEqual([]);
     expect(second.hasMore).toBe(true);
-    expect(third.items.map((item) => item.tradeId)).toEqual([3]);
+    expect(third.items.map((item) => item.tradeId)).toEqual(['3']);
     expect(requests.map((params) => params.get('end_timestamp'))).toEqual([
       '3000',
       '2000',
@@ -445,7 +455,7 @@ function funding(timestamp: number) {
   };
 }
 
-function trade(tradeId: number, timestamp: number) {
+function trade(tradeId: string, timestamp: number) {
   return {
     hash: txHash,
     instrument_id: 1,

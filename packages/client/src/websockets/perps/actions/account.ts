@@ -45,6 +45,7 @@ import {
   type PerpsPortfolio,
   type PerpsSortDirection,
   PerpsSortDirectionSchema,
+  PerpsUint64Schema,
   type PerpsWithdrawal,
   type PerpsWithdrawalStatus,
   PerpsWithdrawalStatusSchema,
@@ -336,7 +337,7 @@ export function listPerpsFills(
           return {
             items: response.data,
             hasMore: true,
-            nextCursor: toPaginationCursor(String(last.tradeId)),
+            nextCursor: toPaginationCursor(last.tradeId),
           };
         }),
     params.cursor,
@@ -948,7 +949,7 @@ export function listPerpsPnlHistory(
 const PerpsNotificationsCursorStateSchema = z.object({
   kind: z.literal('perpsNotifications'),
   cursor: z.string().min(1),
-  sinceSeq: z.number().int().nonnegative().optional(),
+  sinceSeq: PerpsUint64Schema.optional(),
   limit: z.number().int().positive().optional(),
 });
 
@@ -957,7 +958,7 @@ type PerpsNotificationsCursorState = z.infer<
 >;
 
 const ListPerpsNotificationsInitialRequestSchema = z.object({
-  sinceSeq: z.number().int().nonnegative().optional(),
+  sinceSeq: PerpsUint64Schema.optional(),
   limit: z.number().int().positive().optional(),
   cursor: PaginationCursorSchema.optional(),
 }) satisfies z.ZodType<
@@ -995,7 +996,7 @@ export type ListPerpsNotificationsRequest =
        * automatically. Merged results should be deduplicated by notification
        * id.
        */
-      sinceSeq?: number;
+      sinceSeq?: string;
       /** Maximum number of notifications per page. */
       limit?: number;
       /** Opaque cursor returned by a previous page. */

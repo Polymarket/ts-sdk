@@ -36,7 +36,7 @@ const baseInstrument = {
   close_only: true,
   display_symbol: 'BTC-USD',
   settlement: {
-    sequence: Number.MAX_SAFE_INTEGER,
+    sequence: '18446744073709551615',
     timestamp: 1751500000001,
     price: '9007199254740993.00000001',
     insurance_debit: '0.000000000000000001',
@@ -185,7 +185,7 @@ describe('PerpsInstrumentSchema', () => {
       closeOnly: true,
       displaySymbol: 'BTC-USD',
       settlement: {
-        sequence: Number.MAX_SAFE_INTEGER,
+        sequence: '18446744073709551615',
         timestamp: 1751500000001,
         price: '9007199254740993.00000001',
         insuranceDebit: '0.000000000000000001',
@@ -265,7 +265,7 @@ describe('PerpsFeeScheduleEntrySchema', () => {
 describe('PerpsPublicTradeSchema', () => {
   it('normalizes placeholder hashes to undefined', () => {
     const trade = PerpsPublicTradeSchema.parse({
-      trade_id: 1,
+      trade_id: '1',
       instrument_id: 6,
       side: 'long',
       price: '1',
@@ -279,7 +279,7 @@ describe('PerpsPublicTradeSchema', () => {
 
   it('preserves valid transaction hashes', () => {
     const trade = PerpsPublicTradeSchema.parse({
-      trade_id: 1,
+      trade_id: '1',
       instrument_id: 6,
       side: 'long',
       price: '1',
@@ -295,7 +295,7 @@ describe('PerpsPublicTradeSchema', () => {
 describe('PerpsPublicTradeUpdateSchema', () => {
   it('normalizes compact placeholder hashes to undefined', () => {
     const trade = PerpsPublicTradeUpdateSchema.parse({
-      tid: 1,
+      tid: '1',
       iid: 6,
       side: 'long',
       p: '1',
@@ -315,7 +315,7 @@ describe('public settlement trades', () => {
     { settlement: true },
   ])('preserves REST and WS flags: %j', (metadata) => {
     const expanded = PerpsPublicTradeSchema.parse({
-      trade_id: 3,
+      trade_id: '3',
       instrument_id: 1,
       side: 'long',
       price: '123.000000000000000001',
@@ -325,7 +325,7 @@ describe('public settlement trades', () => {
       ...metadata,
     });
     const compact = PerpsPublicTradeUpdateSchema.parse({
-      tid: 3,
+      tid: '3',
       iid: 1,
       side: 'long',
       p: '123.000000000000000001',
@@ -392,7 +392,7 @@ describe('Perps market event horizons', () => {
     const wire = {
       ...frame,
       ts: 1_767_225_600_100,
-      sq: 42,
+      sq: '42',
       ets: 1_767_225_600_000,
     };
     expect(PerpsMarketDataEventSchema.parse(wire)).toMatchObject({

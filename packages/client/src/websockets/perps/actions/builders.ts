@@ -6,6 +6,7 @@ import {
   type PerpsBuilderEarning,
   type PerpsBuilderEarningsSummary,
   PerpsBuilderEarningsSummarySchema,
+  PerpsUint64Schema,
 } from '@polymarket/bindings/perps';
 import { z } from 'zod';
 import { snakeCase, toSearchParams } from '../../../actions/params';
@@ -87,7 +88,7 @@ const BuilderReportingRequestSchema = z
   .object({
     start: BuilderReportingIntegerSchema.optional(),
     end: BuilderReportingIntegerSchema.optional(),
-    asOfSequence: BuilderReportingIntegerSchema.optional(),
+    asOfSequence: PerpsUint64Schema.optional(),
   })
   .refine(
     ({ start, end }) =>
@@ -110,7 +111,7 @@ export type ListPerpsBuilderEarningsRequest = {
   /** End in Unix milliseconds. Defaults to the server's current time. */
   end?: number;
   /** Fixed indexed sequence cutoff. Defaults to the latest fully indexed sequence. */
-  asOfSequence?: number;
+  asOfSequence?: string;
 };
 
 /**
@@ -196,7 +197,7 @@ export type FetchPerpsBuilderEarningsSummaryRequest = {
   /** End in Unix milliseconds. Defaults to the server's current time. */
   end?: number;
   /** Fixed indexed sequence cutoff. Defaults to the latest fully indexed sequence. */
-  asOfSequence?: number;
+  asOfSequence?: string;
 };
 
 /**

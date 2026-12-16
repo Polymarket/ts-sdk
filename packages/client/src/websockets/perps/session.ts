@@ -396,7 +396,7 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
   readonly #pending = new Map<number, PendingResponse>();
   readonly #eventWaiters = new Set<EventWaiter>();
   readonly #reconnectScheduler = new ReconnectScheduler();
-  readonly #sequences = new Map<string, number>();
+  readonly #sequences = new Map<string, string>();
   #builderAddress: string | undefined;
   #builderAttribution: PerpsBuilderTermsInput | undefined;
   #builderConsentChange: Promise<unknown> = Promise.resolve();
@@ -1634,7 +1634,7 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
     this.#pending.clear();
   }
 
-  #pushSequenceGapIfNeeded(event: { channel: string; sequence: number }): void {
+  #pushSequenceGapIfNeeded(event: { channel: string; sequence: string }): void {
     if (SERVER_RESYNC_CHANNELS.has(event.channel)) return;
 
     const previousSequence = this.#sequences.get(event.channel);
@@ -1642,7 +1642,7 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
 
     if (
       previousSequence === undefined ||
-      event.sequence === previousSequence + 1
+      BigInt(event.sequence) === BigInt(previousSequence) + 1n
     ) {
       return;
     }

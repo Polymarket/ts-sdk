@@ -16,6 +16,7 @@ import {
   PerpsTradeIdSchema,
   PerpsTxHashSchema,
 } from './common';
+import { PerpsUint64Schema } from './push';
 
 export {
   type PerpsFundingInterval,
@@ -51,7 +52,7 @@ export type PerpsRiskTier = z.infer<typeof PerpsRiskTierSchema>;
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
 export type PerpsInstrumentSettlement = {
-  sequence: number;
+  sequence: string;
   timestamp: EpochMilliseconds;
   price: DecimalString;
   insuranceDebit: DecimalString;
@@ -62,7 +63,7 @@ export type PerpsInstrumentSettlement = {
  */
 export const PerpsInstrumentSettlementSchema = z
   .object({
-    sequence: z.number().int().nonnegative(),
+    sequence: PerpsUint64Schema,
     timestamp: EpochMillisecondsSchema,
     price: DecimalStringSchema,
     insurance_debit: DecimalStringSchema,
@@ -375,7 +376,7 @@ export const PerpsBookSchema = z
     bids: z.array(PerpsBookLevelSchema),
     asks: z.array(PerpsBookLevelSchema),
     timestamp: EpochMillisecondsSchema,
-    sequence: z.number().int().nonnegative(),
+    sequence: PerpsUint64Schema,
   })
   .transform((book) => ({
     instrumentId: book.instrument_id,

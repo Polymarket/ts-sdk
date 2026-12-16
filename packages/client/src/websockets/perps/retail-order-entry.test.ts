@@ -61,7 +61,7 @@ it('confirms the receipt against account updates and retains the exact server ID
               channel: 'orders',
               timestamp: 1,
               eventTimestamp: null,
-              sequence: 1,
+              sequence: '1',
               payload,
             });
           }

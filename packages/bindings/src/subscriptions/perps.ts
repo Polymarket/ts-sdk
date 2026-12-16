@@ -27,9 +27,15 @@ import {
   PerpsAccountFillUpdateSchema,
   PerpsOrderUpdateSchema,
 } from '../perps/orders';
+import { PerpsUint64Schema } from '../perps/push';
 import { type EpochMilliseconds, EpochMillisecondsSchema } from '../shared';
 
-const SequenceSchema = z.number().int().nonnegative();
+// Notifications carry a bounded inbox sequence inside the native account feed.
+const NotificationSequenceSchema = z
+  .number()
+  .int()
+  .nonnegative()
+  .transform(String);
 
 // Wire ets is an unsigned epoch-ms value; zero attests no event horizon.
 const PerpsEventHorizonSchema = EpochMillisecondsSchema.refine(
@@ -59,7 +65,7 @@ const PerpsSessionChannelSchema = z.enum([
 const PerpsUpdateEnvelopeSchema = z.object({
   ts: EpochMillisecondsSchema,
   ets: PerpsEventHorizonSchema,
-  sq: SequenceSchema,
+  sq: PerpsUint64Schema,
 });
 
 /**
@@ -226,15 +232,21 @@ function perpsSessionEventSchema<
   TType extends string,
   TChannel extends z.infer<typeof PerpsSessionChannelSchema>,
   TPayload extends z.ZodType,
->(type: TType, channel: TChannel, payload: TPayload) {
+>(
+  type: TType,
+  channel: TChannel,
+  payload: TPayload,
+  sequenceSchema: z.ZodType<string> = PerpsUint64Schema,
+) {
   return PerpsSessionUpdateEnvelopeSchema.extend({
     ch: z.literal(channel),
+    sq: sequenceSchema,
     data: payload,
   }).transform((message) => {
     const event = message as {
       ch: TChannel;
       data: z.output<TPayload>;
-      sq: number;
+      sq: string;
       ts: number;
       ets: EpochMilliseconds | null;
     };
@@ -382,6 +394,7 @@ export const PerpsNotificationUpdateEventSchema = perpsSessionEventSchema(
   'notification',
   'notifications',
   PerpsNotificationSchema,
+  NotificationSequenceSchema,
 );
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
@@ -402,7 +415,7 @@ export const PerpsNotificationsResyncFrameSchema = z
     ch: z.literal('notifications'),
     ts: EpochMillisecondsSchema,
     ets: PerpsEventHorizonSchema,
-    sq: SequenceSchema,
+    sq: NotificationSequenceSchema,
     type: z.literal('resync'),
   })
   .transform(({ ch, ts, ets, sq }) => ({
@@ -483,8 +496,8 @@ export type PerpsResyncEvent =
       /** Local recovery has no attested event horizon. */
       eventTimestamp?: never;
       channel?: string;
-      previousSequence?: number;
-      sequence?: number;
+      previousSequence?: string;
+      sequence?: string;
     }
   | (z.infer<typeof PerpsNotificationsResyncFrameSchema> & {
       previousSequence?: never;

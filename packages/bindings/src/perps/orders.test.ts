@@ -12,7 +12,7 @@ import {
 } from './orders';
 
 const baseFill = {
-  trade_id: 1,
+  trade_id: '1',
   order_id: '2',
   instrument_id: 6,
   side: 'long',
@@ -409,7 +409,7 @@ describe('settlement account fills', () => {
       ...metadata,
     });
     const compact = PerpsAccountFillUpdateSchema.parse({
-      tid: 1,
+      tid: '1',
       oid: '2',
       iid: 6,
       side: 'long',
@@ -433,7 +433,7 @@ describe('settlement account fills', () => {
 });
 
 const compactFill = {
-  tid: 1,
+  tid: '1',
   oid: '2',
   iid: 6,
   side: 'long',

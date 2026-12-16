@@ -302,13 +302,13 @@ describe('Perps account event horizons', () => {
     const wire = {
       ...frame,
       ts: 1_767_225_600_100,
-      sq: 42,
+      sq: frame.ch === 'notifications' ? 42 : '42',
       ets: 1_767_225_600_000,
     };
     expect(PerpsSessionUpdateEventSchema.parse(wire)).toMatchObject({
       timestamp: wire.ts,
       eventTimestamp: wire.ets,
-      sequence: wire.sq,
+      sequence: '42',
     });
     expect(
       PerpsSessionUpdateEventSchema.parse({ ...wire, ets: 0 }).eventTimestamp,

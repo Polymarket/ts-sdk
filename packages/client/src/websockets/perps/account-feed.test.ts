@@ -90,9 +90,11 @@ describe('Perps account feed', () => {
       account: 7,
       generation_id: 'generation',
       wal_identity: '91',
-      seq: '44',
+      seq: '18446744073709551615',
       delivery: 'changes',
-      changes: [],
+      changes: [
+        { family: 'fill', facts: { trade_id: '18446744073709551615' } },
+      ],
     };
     socket.receive(update);
     expect(options.onPublication).toHaveBeenCalledWith(update);

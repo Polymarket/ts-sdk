@@ -108,7 +108,7 @@ describe('PerpsSubscriptionManager', () => {
         b: [['100', '1']],
       },
       ets: horizon,
-      sq: 10,
+      sq: '10',
       ts: 1_700_000_000_000,
     });
 
@@ -120,7 +120,7 @@ describe('PerpsSubscriptionManager', () => {
           bids: [{ price: '100', quantity: '1' }],
           instrumentId: 1,
         },
-        sequence: 10,
+        sequence: '10',
         timestamp: 1_700_000_000_000,
         eventTimestamp: horizon === 0 ? null : horizon,
         topic: 'perps.book',
@@ -151,7 +151,7 @@ describe('PerpsSubscriptionManager', () => {
         ch: 'future_channel::1',
         data: { hello: 'world' },
         ets: 1_699_999_999_000,
-        sq: 1,
+        sq: '1',
         ts: 1_700_000_000_000,
       },
       validFrame: {
@@ -161,7 +161,7 @@ describe('PerpsSubscriptionManager', () => {
           b: [['100', '1']],
         },
         ets: 1_699_999_999_000,
-        sq: 10,
+        sq: '10',
         ts: 1_700_000_000_000,
       },
     });
@@ -179,7 +179,7 @@ describe('PerpsSubscriptionManager', () => {
       ch: 'trades::1',
       data: [
         {
-          tid: 1,
+          tid: '1',
           iid: 1,
           side: 'long',
           p: '100',
@@ -188,7 +188,7 @@ describe('PerpsSubscriptionManager', () => {
           hash: `0x${'a'.repeat(64)}`,
         },
         {
-          tid: 2,
+          tid: '2',
           iid: 1,
           side: 'short',
           p: '101',
@@ -198,17 +198,17 @@ describe('PerpsSubscriptionManager', () => {
         },
       ],
       ets: 1_699_999_999_000,
-      sq: 5,
+      sq: '5',
       ts: 1_700_000_000_002,
     });
 
     for await (const event of handle) {
       expect(event).toMatchObject({
         payload: [
-          { instrumentId: 1, price: '100', side: 'long', tradeId: 1 },
-          { instrumentId: 1, price: '101', side: 'short', tradeId: 2 },
+          { instrumentId: 1, price: '100', side: 'long', tradeId: '1' },
+          { instrumentId: 1, price: '101', side: 'short', tradeId: '2' },
         ],
-        sequence: 5,
+        sequence: '5',
         topic: 'perps.trades',
         type: 'trade',
       });

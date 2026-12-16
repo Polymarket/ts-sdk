@@ -161,7 +161,7 @@ describe('session notification recovery', () => {
           continue;
         }
         expectTypeOf(event.previousSequence).toEqualTypeOf<
-          number | undefined
+          string | undefined
         >();
         if (event.reason === 'server') {
           expectTypeOf(
@@ -175,7 +175,7 @@ describe('session notification recovery', () => {
             expectTypeOf(event.eventTimestamp).toEqualTypeOf<null>();
           }
           expectTypeOf(event.channel).toEqualTypeOf<'notifications'>();
-          expectTypeOf(event.sequence).toEqualTypeOf<number>();
+          expectTypeOf(event.sequence).toEqualTypeOf<string>();
           expectTypeOf(event.timestamp).toEqualTypeOf<EpochMilliseconds>();
           expectTypeOf(event.previousSequence).toEqualTypeOf<undefined>();
           expectTypeOf(event).not.toHaveProperty('payload');
@@ -185,7 +185,7 @@ describe('session notification recovery', () => {
             'reconnect' | 'sequence_gap'
           >();
           expectTypeOf(event.previousSequence).toEqualTypeOf<
-            number | undefined
+            string | undefined
           >();
         }
       }
@@ -509,7 +509,7 @@ describe('instrument retirement metadata', () => {
           PerpsInstrumentSettlement | undefined
         >();
         if (instrument.settlement) {
-          expectTypeOf(instrument.settlement.sequence).toEqualTypeOf<number>();
+          expectTypeOf(instrument.settlement.sequence).toEqualTypeOf<string>();
           expectTypeOf(
             instrument.settlement.timestamp,
           ).toEqualTypeOf<EpochMilliseconds>();

@@ -41,7 +41,7 @@ describe('Perps portfolio risk data', () => {
       ch: 'portfolio',
       ts: 1_700_000_000_001,
       ets: 1_700_000_000_000,
-      sq: 1,
+      sq: '1',
       data: portfolio,
     });
 

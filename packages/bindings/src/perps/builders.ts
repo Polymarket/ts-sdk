@@ -13,6 +13,7 @@ import {
   PerpsOrderIdSchema,
   PerpsTradeIdSchema,
 } from './common';
+import { PerpsUint64Schema } from './push';
 
 const BuilderDecimalSchema = z
   .string()
@@ -62,7 +63,7 @@ export const PerpsBuilderApprovalSchema = z
     max_fee_rate: BuilderDecimalSchema,
     approval_version: z.number().int().positive(),
     timestamp: EpochMillisecondsSchema,
-    sequence: NonnegativeIntegerSchema,
+    sequence: PerpsUint64Schema,
   })
   .transform((approval) => ({
     trader: approval.trader,
@@ -101,7 +102,7 @@ export const PerpsBuilderEarningSchema = z
     client_order_id: PerpsClientOrderIdSchema.optional(),
     side: z.enum(PerpsLiquidityRole),
     timestamp: EpochMillisecondsSchema,
-    sequence: NonnegativeIntegerSchema,
+    sequence: PerpsUint64Schema,
     notional: BuilderDecimalSchema,
     fee_asset: PerpsAssetSchema,
     fee: BuilderDecimalSchema,
@@ -142,7 +143,7 @@ export type PerpsBuilderEarning = z.infer<typeof PerpsBuilderEarningSchema>;
 const BuilderEarningsWindowSchema = z.object({
   start_timestamp: EpochMillisecondsSchema,
   end_timestamp: EpochMillisecondsSchema,
-  as_of_sequence: NonnegativeIntegerSchema,
+  as_of_sequence: PerpsUint64Schema,
 });
 
 /** @experimental This API may change in a breaking way in any release, including patch releases. */

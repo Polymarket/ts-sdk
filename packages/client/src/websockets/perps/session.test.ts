@@ -692,7 +692,7 @@ describe('PerpsSession', () => {
                       max_fee_rate: approvedMaxFeeRate,
                       approval_version: 1,
                       timestamp: 1_767_225_600_000,
-                      sequence: 1,
+                      sequence: '1',
                     },
                   ],
           }),
@@ -962,7 +962,7 @@ describe('PerpsSession', () => {
           client.addEventListener('message', (message) => {
             const frame = JSON.parse(String(message.data));
             if (frame.chs?.includes('builderFills')) {
-              for (const sequence of [10, 100])
+              for (const sequence of ['10', '100'])
                 client.send(
                   JSON.stringify({
                     ch: 'builderFills',
@@ -981,7 +981,7 @@ describe('PerpsSession', () => {
       );
       const session = createSession({ includeBuilderFills: true });
       await session.connect();
-      for (const sequence of [10, 100]) {
+      for (const sequence of ['10', '100']) {
         await expect(waitForNextEvent(session)).resolves.toMatchObject({
           value: {
             type: 'builderFill',
@@ -1036,27 +1036,31 @@ describe('PerpsSession', () => {
       await session.connect();
 
       const firstEvent = waitForNextEvent(session);
-      await connection.send(balanceUpdate({ balance: '1', sequence: 1 }));
+      await connection.send(
+        balanceUpdate({ balance: '1', sequence: '18446744073709551613' }),
+      );
       await expect(firstEvent).resolves.toMatchObject({
         done: false,
         value: {
           channel: 'balances',
           payload: { asset: 'USDC', balance: '1', value: '1' },
-          sequence: 1,
+          sequence: '18446744073709551613',
           type: 'balance',
         },
       });
 
       const nextEvent = waitForNextEvent(session);
-      await connection.send(balanceUpdate({ balance: '2', sequence: 3 }));
+      await connection.send(
+        balanceUpdate({ balance: '2', sequence: '18446744073709551615' }),
+      );
 
       await expect(nextEvent).resolves.toMatchObject({
         done: false,
         value: {
           channel: 'balances',
-          previousSequence: 1,
+          previousSequence: '18446744073709551613',
           reason: 'sequence_gap',
-          sequence: 3,
+          sequence: '18446744073709551615',
           type: 'resync',
         },
       });
@@ -1065,7 +1069,7 @@ describe('PerpsSession', () => {
         value: {
           channel: 'balances',
           payload: { asset: 'USDC', balance: '2', value: '2' },
-          sequence: 3,
+          sequence: '18446744073709551615',
           type: 'balance',
         },
       });
@@ -1090,7 +1094,7 @@ describe('PerpsSession', () => {
           return { close: () => session.close(), events: session };
         },
         unknownFrame: { ch: 'future_channel', data: { hello: 'world' } },
-        validFrame: balanceUpdate({ balance: '1', sequence: 1 }),
+        validFrame: balanceUpdate({ balance: '1', sequence: '1' }),
       });
     });
 
@@ -1100,17 +1104,19 @@ describe('PerpsSession', () => {
 
       await session.connect();
 
-      await connection.send(fillsUpdate({ sequence: 1, tradeIds: [1, 2] }));
+      await connection.send(
+        fillsUpdate({ sequence: '1', tradeIds: ['1', '2'] }),
+      );
 
       await expect(waitForNextEvent(session)).resolves.toMatchObject({
         done: false,
         value: {
           channel: 'fills',
           payload: [
-            { instrumentId: 1, side: 'long', tradeId: 1 },
-            { instrumentId: 1, side: 'long', tradeId: 2 },
+            { instrumentId: 1, side: 'long', tradeId: '1' },
+            { instrumentId: 1, side: 'long', tradeId: '2' },
           ],
-          sequence: 1,
+          sequence: '1',
           type: 'fill',
         },
       });
@@ -1135,7 +1141,7 @@ describe('PerpsSession', () => {
             id: 3_055_723_280_187_747,
             instrumentId: 1,
           },
-          sequence: 1,
+          sequence: '1',
           type: 'funding',
         },
       });
@@ -1220,8 +1226,8 @@ describe('PerpsSession', () => {
           expect(subscriptions[index * 2]).toContain('orders');
           expect(subscriptions[index * 2]).not.toContain('builderFills');
           expect(subscriptions[index * 2 + 1]).toEqual(['builderFills']);
-          for (const sequence of [1, 2]) {
-            if (sequence === 2) await vi.advanceTimersByTimeAsync(30_000);
+          for (const sequence of ['1', '2']) {
+            if (sequence === '2') await vi.advanceTimersByTimeAsync(30_000);
             const next = waitForNextEvent(session);
             connections[index]?.send(
               JSON.stringify(balanceUpdate({ balance: '1', sequence })),
@@ -1265,7 +1271,7 @@ describe('PerpsSession', () => {
           type: 'resync',
         });
         await expect(serverResync).resolves.toMatchObject({
-          value: { reason: 'server', sequence: 1050, type: 'resync' },
+          value: { reason: 'server', sequence: '1050', type: 'resync' },
         });
 
         const nextEvent = waitForNextEvent(session);
@@ -1314,7 +1320,7 @@ describe('PerpsSession', () => {
           notificationUpdate({ sequence: 1080, type: 'position_opened' }),
         );
         await expect(nextNotification).resolves.toMatchObject({
-          value: { sequence: 1080, type: 'notification' },
+          value: { sequence: '1080', type: 'notification' },
         });
       } finally {
         await session.close();
@@ -2464,7 +2470,7 @@ describe('PerpsSession', () => {
           ch: 'tpsl::1',
           data: { oid: '123', st: status },
           ets: 1_699_999_999_000,
-          sq: index + 1,
+          sq: String(index + 1),
           ts: 1_700_000_000_000,
         });
 
@@ -2473,7 +2479,7 @@ describe('PerpsSession', () => {
           value: {
             channel: 'tpsl::1',
             payload: { orderId: '123', status },
-            sequence: index + 1,
+            sequence: String(index + 1),
             type: 'tpsl',
           },
         });
@@ -2493,14 +2499,14 @@ describe('PerpsSession', () => {
         ch: 'tpsl::1',
         data: { oid: '123', st: 'future_status' },
         ets: 1_699_999_999_000,
-        sq: 1,
+        sq: '1',
         ts: 1_700_000_000_000,
       });
       await connection.send({
         ch: 'tpsl::1',
         data: { oid: '123', st: 'armed' },
         ets: 1_699_999_999_000,
-        sq: 2,
+        sq: '2',
         ts: 1_700_000_000_000,
       });
 
@@ -2511,7 +2517,7 @@ describe('PerpsSession', () => {
         value: {
           channel: 'tpsl::1',
           payload: { orderId: '123', status: 'armed' },
-          sequence: 2,
+          sequence: '2',
           type: 'tpsl',
         },
       });
@@ -2553,7 +2559,7 @@ describe('PerpsSession', () => {
         value: {
           type: 'notification',
           channel: 'notifications',
-          sequence: 1042,
+          sequence: '1042',
           timestamp: 1_767_225_600_000,
           payload: {
             id: NOTIFICATION_ID,
@@ -2593,7 +2599,7 @@ describe('PerpsSession', () => {
             side: 'long',
             orderType: 'take_profit',
           },
-          sequence: 1042,
+          sequence: '1042',
           type: 'notification',
         },
       });
@@ -2624,7 +2630,7 @@ describe('PerpsSession', () => {
           channel: 'notifications',
           reason: 'server',
           eventTimestamp: horizon === 0 ? null : horizon,
-          sequence: 1050,
+          sequence: '1050',
           timestamp: 1_700_000_000_000,
           type: 'resync',
         },
@@ -2638,7 +2644,11 @@ describe('PerpsSession', () => {
         );
         await expect(nextNotification).resolves.toMatchObject({
           done: false,
-          value: { channel: 'notifications', sequence, type: 'notification' },
+          value: {
+            channel: 'notifications',
+            sequence: String(sequence),
+            type: 'notification',
+          },
         });
       }
 
@@ -2663,7 +2673,7 @@ describe('PerpsSession', () => {
         notificationUpdate({ sequence: 10, type: 'position_opened' }),
       );
       await expect(first).resolves.toMatchObject({
-        value: { sequence: 10, type: 'notification' },
+        value: { sequence: '10', type: 'notification' },
       });
 
       const second = waitForNextEvent(session);
@@ -2671,7 +2681,7 @@ describe('PerpsSession', () => {
         notificationUpdate({ sequence: 10, type: 'position_increased' }),
       );
       await expect(second).resolves.toMatchObject({
-        value: { sequence: 10, type: 'notification' },
+        value: { sequence: '10', type: 'notification' },
       });
 
       const third = waitForNextEvent(session);
@@ -2679,7 +2689,7 @@ describe('PerpsSession', () => {
         notificationUpdate({ sequence: 25, type: 'position_reduced' }),
       );
       await expect(third).resolves.toMatchObject({
-        value: { sequence: 25, type: 'notification' },
+        value: { sequence: '25', type: 'notification' },
       });
 
       await session.close();
@@ -2750,7 +2760,7 @@ describe('PerpsSession', () => {
         ),
       );
       const session = createSession();
-      const pages = session.listNotifications({ limit: 1, sinceSeq: 1000 });
+      const pages = session.listNotifications({ limit: 1, sinceSeq: '1000' });
 
       const first = await pages.firstPage();
       // The unknown-type entry in the first page is omitted instead of
@@ -2875,7 +2885,7 @@ describe('PerpsSession', () => {
             cursor,
             start_timestamp: 0,
             end_timestamp: 1000,
-            as_of_sequence: 10,
+            as_of_sequence: '10',
           }),
         ),
       );
@@ -2907,7 +2917,7 @@ describe('PerpsSession', () => {
             cursor,
             start_timestamp: 0,
             end_timestamp: 1000,
-            as_of_sequence: 10,
+            as_of_sequence: '10',
           }),
         ),
       );
@@ -3016,7 +3026,7 @@ describe('PerpsSession', () => {
       );
       const session = createSession();
 
-      const pages: number[][] = [];
+      const pages: string[][] = [];
       for await (const page of session.listFills({
         instrumentId,
         end: 3000,
@@ -3026,7 +3036,7 @@ describe('PerpsSession', () => {
         if (pages.length > MAX_EXPECTED_PAGES) break;
       }
 
-      expect(pages).toEqual([[3, 2], [1]]);
+      expect(pages).toEqual([['3', '2'], ['1']]);
       const filter =
         instrumentId === undefined ? '' : `&instrument_id=${instrumentId}`;
       expect(requests.map((params) => params.toString())).toEqual([
@@ -3071,7 +3081,7 @@ describe('PerpsSession', () => {
         })
         .firstPage();
 
-      expect(first.items.map((fill) => fill.tradeId)).toEqual([43, 44]);
+      expect(first.items.map((fill) => fill.tradeId)).toEqual(['43', '44']);
       expect(first.hasMore).toBe(false);
       expect(first.nextCursor).toBeUndefined();
       expect(requests.map((params) => params.toString())).toEqual([
@@ -3574,7 +3584,7 @@ function mockSuccessfulSessions(): Array<{
   return connections;
 }
 
-function balanceUpdate(request: { balance: string; sequence: number }) {
+function balanceUpdate(request: { balance: string; sequence: string }) {
   return {
     ch: 'balances',
     data: {
@@ -3588,7 +3598,7 @@ function balanceUpdate(request: { balance: string; sequence: number }) {
   };
 }
 
-function fillsUpdate(request: { sequence: number; tradeIds: number[] }) {
+function fillsUpdate(request: { sequence: string; tradeIds: string[] }) {
   return {
     ch: 'fills',
     data: request.tradeIds.map((tid) => ({
@@ -3628,7 +3638,7 @@ function fundingUpdate(request: { id: number }) {
       ts: 1_700_000_000_000,
     },
     ets: 1_699_999_999_000,
-    sq: 1,
+    sq: '1',
     ts: 1_700_000_000_000,
   };
 }
@@ -3653,7 +3663,7 @@ function orderUpdate(status: string, clientOrderId: string) {
       uts: 1_700_000_000_000,
     },
     ets: 1_699_999_999_000,
-    sq: 1,
+    sq: '1',
     ts: 1_700_000_000_000,
   };
 }
@@ -3712,7 +3722,7 @@ function accountFill(tradeId: number, timestamp: number) {
     side: 'long',
     taker: true,
     timestamp,
-    trade_id: tradeId,
+    trade_id: String(tradeId),
   };
 }
 
@@ -3792,6 +3802,6 @@ function builderApproval(
     maxFeeRate: toDecimalString(maxFeeRate),
     approvalVersion,
     timestamp: toEpochMilliseconds(1_767_225_600_000),
-    sequence: approvalVersion,
+    sequence: String(approvalVersion),
   };
 }
