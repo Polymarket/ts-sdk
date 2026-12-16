@@ -4,6 +4,8 @@ export * from './builders';
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
 export * from './chases';
 export * from './common';
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export * from './delegation';
 export * from './funds';
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
 export * from './market';
