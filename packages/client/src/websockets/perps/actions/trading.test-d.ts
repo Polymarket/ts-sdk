@@ -270,6 +270,7 @@ it('exposes trailing intent only on stop-loss legs through session methods', () 
       instrumentId: 1,
       stopLoss: { trailingBps: 200, quantity: '0.25', activationPrice: '105' },
     });
+    // @ts-expect-error Retail entry brackets require fixed-price triggers.
     session.placeOrder({ ...gtcOrder, stopLoss: { trailingBps: 200 } });
     session.placePositionTpSl({
       instrumentId: 1,

@@ -251,7 +251,7 @@ describe('Perps account event horizons', () => {
     {
       ch: 'orders',
       data: {
-        oid: 1,
+        oid: '1',
         iid: 1,
         buy: true,
         p: '1',
@@ -297,7 +297,7 @@ describe('Perps account event horizons', () => {
     },
     { ch: 'builderFills', data: [] },
     { ch: 'notifications', data: DELEVERAGED_NOTIFICATION },
-    { ch: 'tpsl::1', data: { oid: 1, st: 'armed' } },
+    { ch: 'tpsl::1', data: { oid: '1', st: 'armed' } },
   ])('retains event horizons on $ch', (frame) => {
     const wire = {
       ...frame,

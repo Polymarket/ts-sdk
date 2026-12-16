@@ -13,7 +13,7 @@ import {
 
 const baseFill = {
   trade_id: 1,
-  order_id: 2,
+  order_id: '2',
   instrument_id: 6,
   side: 'long',
   price: '1',
@@ -64,7 +64,7 @@ describe('PerpsPostOrderAckSchema', () => {
     const acks = [
       PerpsPostOrderAckSchema.parse({
         coid: '0123456789abcdef0123456789abcdef',
-        oid: 123,
+        oid: '123',
         status: 'ok',
       }),
       PerpsPostOrderAckSchema.parse({
@@ -77,7 +77,7 @@ describe('PerpsPostOrderAckSchema', () => {
     expect(acks).toEqual([
       {
         clientOrderId: '0123456789abcdef0123456789abcdef',
-        orderId: 123,
+        orderId: '123',
         status: 'ok',
       },
       {
@@ -103,7 +103,7 @@ describe('PerpsOrderSchema', () => {
     };
     const rest = PerpsOrderSchema.parse({
       ...fields,
-      order_id: 1,
+      order_id: '1',
       instrument_id: 1,
       price: '100.50',
       quantity: '10',
@@ -115,7 +115,7 @@ describe('PerpsOrderSchema', () => {
     });
     const update = PerpsOrderUpdateSchema.parse({
       ...fields,
-      oid: 1,
+      oid: '1',
       iid: 1,
       p: '100.50',
       qty: '10',
@@ -141,7 +141,7 @@ describe('PerpsOrderSchema', () => {
     'mark_price_unavailable',
   ])('preserves %s in history and private updates', (status) => {
     const history = {
-      order_id: 123,
+      order_id: '123',
       instrument_id: 1,
       buy: true,
       price: '100.000000000000000001',
@@ -173,7 +173,7 @@ describe('PerpsOrderSchema', () => {
       coid: history.client_order_id,
     };
     const orders = FetchPerpsOrdersResponseSchema.parse([
-      { ...history, order_id: 122, status: 'filled' },
+      { ...history, order_id: '122', status: 'filled' },
       history,
     ]);
     expect(orders.map((order) => order.status)).toEqual(['filled', status]);
@@ -202,7 +202,7 @@ describe('PerpsOrderSchema', () => {
       created_timestamp: 1_700_000_000_000,
       filled_quantity: '1',
       instrument_id: 1,
-      order_id: 123,
+      order_id: '123',
       post_only: false,
       price: '100',
       quantity: '2',
@@ -218,7 +218,7 @@ describe('PerpsOrderSchema', () => {
         "clientOrderId": undefined,
         "createdTimestamp": 1700000000000,
         "filledQuantity": "1",
-        "id": 123,
+        "id": "123",
         "instrumentId": 1,
         "postOnly": false,
         "price": "100",
@@ -243,7 +243,7 @@ describe('PerpsOrderUpdateSchema', () => {
       cts: 1_700_000_000_000,
       fill: '0',
       iid: 1,
-      oid: 123,
+      oid: '123',
       p: '100',
       po: false,
       qty: '2',
@@ -259,7 +259,7 @@ describe('PerpsOrderUpdateSchema', () => {
         "clientOrderId": "0123456789abcdef0123456789abcdef",
         "createdTimestamp": 1700000000000,
         "filledQuantity": "0",
-        "id": 123,
+        "id": "123",
         "instrumentId": 1,
         "postOnly": false,
         "price": "100",
@@ -280,13 +280,13 @@ describe('PerpsCancelOrderResultSchema', () => {
   it('normalizes cancel order result identifiers', () => {
     const result = PerpsCancelOrderResultSchema.parse({
       coid: '0123456789abcdef0123456789abcdef',
-      oid: 123,
+      oid: '123',
       status: 'ok',
     });
 
     expect(result).toEqual({
       clientOrderId: '0123456789abcdef0123456789abcdef',
-      orderId: 123,
+      orderId: '123',
       status: 'ok',
     });
   });
@@ -314,14 +314,14 @@ describe('PerpsCancelOrderResultSchema', () => {
   it('preserves cancellation rejection identifiers introduced after release', () => {
     const result = PerpsCancelOrderResultSchema.parse({
       error: 'unknown_error_code_18',
-      oid: 123,
+      oid: '123',
       status: 'err',
     });
 
     expect(result).toEqual({
       clientOrderId: undefined,
       error: 'unknown_error_code_18',
-      orderId: 123,
+      orderId: '123',
       status: 'err',
     });
   });
@@ -335,7 +335,7 @@ describe('PerpsCancelOrderResultSchema', () => {
 
   it('normalizes TP/SL metadata', () => {
     const order = PerpsOrderSchema.parse({
-      order_id: 123,
+      order_id: '123',
       instrument_id: 1,
       buy: false,
       price: '0',
@@ -410,7 +410,7 @@ describe('settlement account fills', () => {
     });
     const compact = PerpsAccountFillUpdateSchema.parse({
       tid: 1,
-      oid: 2,
+      oid: '2',
       iid: 6,
       side: 'long',
       p: '1',
@@ -434,7 +434,7 @@ describe('settlement account fills', () => {
 
 const compactFill = {
   tid: 1,
-  oid: 2,
+  oid: '2',
   iid: 6,
   side: 'long',
   p: '100',

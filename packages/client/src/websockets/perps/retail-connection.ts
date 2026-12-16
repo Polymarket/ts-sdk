@@ -6,7 +6,7 @@ type Options = {
   url: string;
   headers?: Record<string, string>;
   protocol?: string;
-  onOpen(): void;
+  onOpen(): void | Promise<void>;
   onMessage(frame: unknown): void;
   onDisconnect(error: Error): void;
 };
@@ -77,7 +77,9 @@ export class RetailConnection {
           protocol: this.options.protocol,
           onOpen: () => {
             try {
-              this.options.onOpen();
+              const authentication = this.options.onOpen();
+              if (authentication)
+                void authentication.then(handshake.resolve, handshake.reject);
             } catch (error) {
               handshake.reject(error);
             }
@@ -113,6 +115,11 @@ export class RetailConnection {
       this.#ready = true;
       this.#reconnect.resetBackoff();
     } catch (error) {
+      this.options.onDisconnect(
+        error instanceof Error
+          ? error
+          : new TransportError('Perps handshake failed.'),
+      );
       await this.#socket.close();
       throw error;
     } finally {

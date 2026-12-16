@@ -127,7 +127,7 @@ describe('Perps trading actions', () => {
               ],
             }),
           );
-          return schema.parse([{ oid: 1, status: 'ok' }]);
+          return schema.parse([{ oid: '1', status: 'ok' }]);
         },
       };
       await postPerpsOrders(executor, {
@@ -209,7 +209,10 @@ describe('Perps trading actions', () => {
               timestamp: 1739491200000,
             }).message.data,
           );
-          return schema.parse([{ oid: 123, status: 'ok' }]);
+          return schema.parse([
+            { oid: '123', status: 'ok' },
+            { oid: '124', status: 'ok' },
+          ]);
         },
       };
       await postPerpsOrders(executor, {
@@ -330,8 +333,8 @@ describe('Perps trading actions', () => {
           ],
         });
         return schema.parse([
-          { oid: 123, status: 'ok' },
-          { oid: 124, status: 'ok' },
+          { oid: '123', status: 'ok' },
+          { oid: '124', status: 'ok' },
         ]);
       },
     };
@@ -463,8 +466,8 @@ describe('Perps trading actions', () => {
           ],
         });
         return schema.parse([
-          { oid: 123, status: 'ok' },
-          { oid: 124, status: 'ok' },
+          { oid: '123', status: 'ok' },
+          { oid: '124', status: 'ok' },
         ]);
       },
     };
@@ -715,7 +718,7 @@ describe('Perps trading actions', () => {
             type: 'createOrders',
           });
 
-          return responseSchema.parse([{ oid: 123, status: 'ok' }]);
+          return responseSchema.parse([{ oid: '123', status: 'ok' }]);
         },
       };
 
@@ -732,7 +735,7 @@ describe('Perps trading actions', () => {
             },
           ],
         }),
-      ).resolves.toMatchObject([{ orderId: 123, status: 'ok' }]);
+      ).resolves.toMatchObject([{ orderId: '123', status: 'ok' }]);
     });
 
     it('serializes reduce-only entry orders', async () => {
@@ -753,7 +756,7 @@ describe('Perps trading actions', () => {
             type: 'createOrders',
           });
 
-          return responseSchema.parse([{ oid: 123, status: 'ok' }]);
+          return responseSchema.parse([{ oid: '123', status: 'ok' }]);
         },
       };
 
@@ -770,7 +773,7 @@ describe('Perps trading actions', () => {
             },
           ],
         }),
-      ).resolves.toMatchObject([{ orderId: 123, status: 'ok' }]);
+      ).resolves.toMatchObject([{ orderId: '123', status: 'ok' }]);
     });
 
     it('signs isolated margin adjustments with backend-compatible bytes', async () => {
@@ -1000,31 +1003,42 @@ describe('Perps trading actions', () => {
       vi.spyOn(Math, 'random').mockReturnValue(0);
       const { client, requests } = cancelExecutor([
         [
-          { error: 'order_in_flight', oid: 1, status: 'err' },
-          { error: 'unknown_error_code_18', oid: 2, status: 'err' },
-          { oid: 3, status: 'ok' },
+          { error: 'order_in_flight', oid: '1', status: 'err' },
+          { error: 'unknown_error_code_18', oid: '2', status: 'err' },
+          { oid: '3', status: 'ok' },
         ],
-        [{ oid: 1, status: 'ok' }],
+        [{ oid: '1', status: 'ok' }],
       ]);
 
       await expect(
         cancelPerpsOrders(client, {
-          orderIds: [1, 2, 3],
+          orders: [
+            { instrumentId: 1, orderId: '1' },
+            { instrumentId: 1, orderId: '2' },
+            { instrumentId: 1, orderId: '3' },
+          ],
           retry: { maxAttempts: 2, maxElapsedMs: 1_000 },
         }),
       ).resolves.toEqual([
-        { clientOrderId: undefined, orderId: 1, status: 'ok' },
+        { clientOrderId: undefined, orderId: '1', status: 'ok' },
         {
           clientOrderId: undefined,
           error: 'unknown_error_code_18',
-          orderId: 2,
+          orderId: '2',
           status: 'err',
         },
-        { clientOrderId: undefined, orderId: 3, status: 'ok' },
+        { clientOrderId: undefined, orderId: '3', status: 'ok' },
       ]);
       expect(requests.map((request) => request.op)).toEqual([
-        ['cancelOrders', [1, 2, 3]],
-        ['cancelOrders', [1]],
+        [
+          'cancelOrders',
+          [
+            { iid: 1, oid: '1' },
+            { iid: 1, oid: '2' },
+            { iid: 1, oid: '3' },
+          ],
+        ],
+        ['cancelOrders', [{ iid: 1, oid: '1' }]],
       ]);
     });
 
@@ -1045,15 +1059,15 @@ describe('Perps trading actions', () => {
       },
       {
         failure: 'missing result',
-        response: [{ oid: 22, status: 'ok' }],
+        response: [{ oid: '22', status: 'ok' }],
         cause: expect.any(UnexpectedResponseError),
       },
       {
         failure: 'extra result',
         response: [
-          { oid: 22, status: 'ok' },
-          { oid: 44, status: 'ok' },
-          { oid: 55, status: 'ok' },
+          { oid: '22', status: 'ok' },
+          { oid: '44', status: 'ok' },
+          { oid: '55', status: 'ok' },
         ],
         cause: expect.any(UnexpectedResponseError),
       },
@@ -1063,15 +1077,20 @@ describe('Perps trading actions', () => {
     }) => {
       vi.spyOn(Math, 'random').mockReturnValue(0);
       const firstResults = [
-        { oid: 11, status: 'ok' },
-        { error: 'order_in_flight', oid: 22, status: 'err' },
-        { error: 'unknown_error_code_18', oid: 33, status: 'err' },
-        { error: 'order_in_flight', oid: 44, status: 'err' },
+        { oid: '11', status: 'ok' },
+        { error: 'order_in_flight', oid: '22', status: 'err' },
+        { error: 'unknown_error_code_18', oid: '33', status: 'err' },
+        { error: 'order_in_flight', oid: '44', status: 'err' },
       ];
       const { client, requests } = cancelExecutor([firstResults, response]);
 
       const error = await cancelPerpsOrders(client, {
-        orderIds: [11, 22, 33, 44],
+        orders: [
+          { instrumentId: 1, orderId: '11' },
+          { instrumentId: 1, orderId: '22' },
+          { instrumentId: 1, orderId: '33' },
+          { instrumentId: 1, orderId: '44' },
+        ],
       }).catch((error: unknown) => error);
 
       expect(error).toBeInstanceOf(PerpsCancelRetryError);
@@ -1087,8 +1106,22 @@ describe('Perps trading actions', () => {
         expect(error.cause).toBe(response.error);
       }
       expect(requests.map((request) => request.op)).toEqual([
-        ['cancelOrders', [11, 22, 33, 44]],
-        ['cancelOrders', [22, 44]],
+        [
+          'cancelOrders',
+          [
+            { iid: 1, oid: '11' },
+            { iid: 1, oid: '22' },
+            { iid: 1, oid: '33' },
+            { iid: 1, oid: '44' },
+          ],
+        ],
+        [
+          'cancelOrders',
+          [
+            { iid: 1, oid: '22' },
+            { iid: 1, oid: '44' },
+          ],
+        ],
       ]);
     });
 
@@ -1117,7 +1150,12 @@ describe('Perps trading actions', () => {
       ]);
 
       const error = await cancelPerpsOrders(client, {
-        clientOrderIds: [firstId, secondId, thirdId, fourthId],
+        orders: [
+          { instrumentId: 1, clientOrderId: firstId },
+          { instrumentId: 1, clientOrderId: secondId },
+          { instrumentId: 1, clientOrderId: thirdId },
+          { instrumentId: 1, clientOrderId: fourthId },
+        ],
       }).catch((error: unknown) => error);
 
       expect(error).toBeInstanceOf(PerpsCancelRetryError);
@@ -1130,19 +1168,34 @@ describe('Perps trading actions', () => {
         ),
       );
       expect(requests.map((request) => request.op)).toEqual([
-        ['cancelOrdersCOID', [firstId, secondId, thirdId, fourthId]],
-        ['cancelOrdersCOID', [secondId, thirdId, fourthId]],
-        ['cancelOrdersCOID', [fourthId]],
+        [
+          'cancelOrdersCOID',
+          [
+            { iid: 1, coid: firstId },
+            { iid: 1, coid: secondId },
+            { iid: 1, coid: thirdId },
+            { iid: 1, coid: fourthId },
+          ],
+        ],
+        [
+          'cancelOrdersCOID',
+          [
+            { iid: 1, coid: secondId },
+            { iid: 1, coid: thirdId },
+            { iid: 1, coid: fourthId },
+          ],
+        ],
+        ['cancelOrdersCOID', [{ iid: 1, coid: fourthId }]],
       ]);
     });
 
     it.each([
       {
-        request: { orderId: 7 },
-        response: { oid: 7, status: 'err', error: 'order_in_flight' },
+        request: { instrumentId: 1, orderId: '7' },
+        response: { oid: '7', status: 'err', error: 'order_in_flight' },
       },
       {
-        request: { clientOrderId: 'a'.repeat(32) },
+        request: { instrumentId: 1, clientOrderId: 'a'.repeat(32) },
         response: {
           coid: 'a'.repeat(32),
           status: 'err',
@@ -1180,9 +1233,11 @@ describe('Perps trading actions', () => {
     ])('propagates a first-attempt throwable unchanged', async (cause) => {
       const { client, requests } = cancelExecutor([{ error: cause }]);
 
-      await expect(cancelPerpsOrders(client, { orderIds: [1] })).rejects.toBe(
-        cause,
-      );
+      await expect(
+        cancelPerpsOrders(client, {
+          orders: [{ instrumentId: 1, orderId: '1' }],
+        }),
+      ).rejects.toBe(cause);
       expect(requests).toHaveLength(1);
     });
 
@@ -1190,7 +1245,7 @@ describe('Perps trading actions', () => {
       const results = [
         PerpsCancelOrderResultSchema.parse({
           error: 'order_in_flight',
-          oid: 1,
+          oid: '1',
           status: 'err',
         }),
       ];
@@ -1207,7 +1262,7 @@ describe('Perps trading actions', () => {
         {
           clientOrderId: undefined,
           error: 'order_in_flight',
-          orderId: 1,
+          orderId: '1',
           status: 'err',
         },
       ]);
@@ -1221,11 +1276,11 @@ describe('Perps trading actions', () => {
       PerpsKnownCancelOrderErrorCode.OrderNotFound,
     ])('does not retry the terminal %s result', async (error) => {
       const { client, requests } = cancelExecutor([
-        [{ error, oid: 1, status: 'err' }],
+        [{ error, oid: '1', status: 'err' }],
       ]);
 
       const result = await cancelPerpsOrders(client, {
-        orderIds: [1],
+        orders: [{ instrumentId: 1, orderId: '1' }],
         retry: { maxAttempts: 4, maxElapsedMs: 2_000 },
       });
 
@@ -1235,11 +1290,14 @@ describe('Perps trading actions', () => {
 
     it('supports disabling automatic retries', async () => {
       const { client, requests } = cancelExecutor([
-        [{ error: 'order_in_flight', oid: 1, status: 'err' }],
+        [{ error: 'order_in_flight', oid: '1', status: 'err' }],
       ]);
 
       await expect(
-        cancelPerpsOrders(client, { orderIds: [1], retry: false }),
+        cancelPerpsOrders(client, {
+          orders: [{ instrumentId: 1, orderId: '1' }],
+          retry: false,
+        }),
       ).resolves.toMatchObject([
         {
           error: PerpsKnownCancelOrderErrorCode.OrderInFlight,
@@ -1252,20 +1310,20 @@ describe('Perps trading actions', () => {
     it('returns the last in-flight rejection after max attempts', async () => {
       vi.spyOn(Math, 'random').mockReturnValue(0);
       const { client, requests } = cancelExecutor([
-        [{ error: 'order_in_flight', oid: 1, status: 'err' }],
-        [{ error: 'order_in_flight', oid: 1, status: 'err' }],
-        [{ error: 'order_in_flight', oid: 1, status: 'err' }],
+        [{ error: 'order_in_flight', oid: '1', status: 'err' }],
+        [{ error: 'order_in_flight', oid: '1', status: 'err' }],
+        [{ error: 'order_in_flight', oid: '1', status: 'err' }],
       ]);
 
       const result = await cancelPerpsOrders(client, {
-        orderIds: [1],
+        orders: [{ instrumentId: 1, orderId: '1' }],
         retry: { maxAttempts: 3, maxElapsedMs: 2_000 },
       });
 
       expect(result).toMatchObject([
         {
           error: PerpsKnownCancelOrderErrorCode.OrderInFlight,
-          orderId: 1,
+          orderId: '1',
           status: 'err',
         },
       ]);
@@ -1277,7 +1335,7 @@ describe('Perps trading actions', () => {
       vi.spyOn(Math, 'random').mockReturnValue(0.5);
       const rejection = {
         error: 'order_in_flight',
-        oid: 1,
+        oid: '1',
         status: 'err',
       };
       const { client, requests } = cancelExecutor([
@@ -1288,7 +1346,7 @@ describe('Perps trading actions', () => {
       ]);
 
       const result = cancelPerpsOrders(client, {
-        orderIds: [1],
+        orders: [{ instrumentId: 1, orderId: '1' }],
         retry: { maxAttempts: 4, maxElapsedMs: 10_000 },
       });
       await vi.advanceTimersByTimeAsync(0);
@@ -1318,12 +1376,12 @@ describe('Perps trading actions', () => {
       vi.useFakeTimers({ now: 1_000 });
       vi.spyOn(Math, 'random').mockReturnValue(0.5);
       const { client, requests } = cancelExecutor([
-        [{ error: 'order_in_flight', oid: 1, status: 'err' }],
+        [{ error: 'order_in_flight', oid: '1', status: 'err' }],
       ]);
 
       await expect(
         cancelPerpsOrders(client, {
-          orderIds: [1],
+          orders: [{ instrumentId: 1, orderId: '1' }],
           retry: { maxAttempts: 4, maxElapsedMs: 50 },
         }),
       ).resolves.toMatchObject([
@@ -1339,17 +1397,17 @@ describe('Perps trading actions', () => {
       vi.useFakeTimers({ now: 1_000 });
       vi.spyOn(Math, 'random').mockReturnValue(0.5);
       const { client, requests } = cancelExecutor([
-        [{ error: 'order_in_flight', oid: 1, status: 'err' }],
+        [{ error: 'order_in_flight', oid: '1', status: 'err' }],
       ]);
 
       await expect(
         cancelPerpsOrders(client, {
-          orderIds: [1],
+          orders: [{ instrumentId: 1, orderId: '1' }],
           expiresAt: 1_040,
           retry: { maxAttempts: 4, maxElapsedMs: 2_000 },
         }),
       ).resolves.toMatchObject([
-        { error: 'order_in_flight', orderId: 1, status: 'err' },
+        { error: 'order_in_flight', orderId: '1', status: 'err' },
       ]);
       expect(requests).toHaveLength(1);
       expect(requests[0]?.expiresAt).toBe(1_040);
@@ -1370,14 +1428,17 @@ describe('Perps trading actions', () => {
           requests.push(request);
           await firstAttempt;
           return responseSchema.parse([
-            { oid: 1, status: 'ok' },
-            { error: 'order_in_flight', oid: 2, status: 'err' },
+            { oid: '1', status: 'ok' },
+            { error: 'order_in_flight', oid: '2', status: 'err' },
           ]);
         },
       };
 
       const result = cancelPerpsOrders(client, {
-        orderIds: [1, 2],
+        orders: [
+          { instrumentId: 1, orderId: '1' },
+          { instrumentId: 1, orderId: '2' },
+        ],
         signal: controller.signal,
       });
       expect(requests).toHaveLength(1);
@@ -1385,8 +1446,8 @@ describe('Perps trading actions', () => {
       completeAttempt();
 
       await expect(result).resolves.toMatchObject([
-        { orderId: 1, status: 'ok' },
-        { error: 'order_in_flight', orderId: 2, status: 'err' },
+        { orderId: '1', status: 'ok' },
+        { error: 'order_in_flight', orderId: '2', status: 'err' },
       ]);
       expect(requests).toHaveLength(1);
     });
@@ -1397,13 +1458,16 @@ describe('Perps trading actions', () => {
       const controller = new AbortController();
       const { client, requests } = cancelExecutor([
         [
-          { oid: 1, status: 'ok' },
-          { error: 'order_in_flight', oid: 2, status: 'err' },
+          { oid: '1', status: 'ok' },
+          { error: 'order_in_flight', oid: '2', status: 'err' },
         ],
       ]);
 
       const result = cancelPerpsOrders(client, {
-        orderIds: [1, 2],
+        orders: [
+          { instrumentId: 1, orderId: '1' },
+          { instrumentId: 1, orderId: '2' },
+        ],
         retry: { maxAttempts: 4, maxElapsedMs: 2_000 },
         signal: controller.signal,
       });
@@ -1411,11 +1475,11 @@ describe('Perps trading actions', () => {
       controller.abort(new Error('stop retrying'));
 
       await expect(result).resolves.toEqual([
-        { clientOrderId: undefined, orderId: 1, status: 'ok' },
+        { clientOrderId: undefined, orderId: '1', status: 'ok' },
         {
           clientOrderId: undefined,
           error: PerpsKnownCancelOrderErrorCode.OrderInFlight,
-          orderId: 2,
+          orderId: '2',
           status: 'err',
         },
       ]);
@@ -1430,7 +1494,7 @@ describe('Perps trading actions', () => {
 
       await expect(
         cancelPerpsOrders(client, {
-          orderIds: [1],
+          orders: [{ instrumentId: 1, orderId: '1' }],
           signal: controller.signal,
         }),
       ).rejects.toMatchObject({
@@ -1450,7 +1514,10 @@ describe('Perps trading actions', () => {
       const { client, requests } = cancelExecutor([[{ error, status: 'err' }]]);
 
       await expect(
-        cancelPerpsOrders(client, { orderIds: [1], retry: false }),
+        cancelPerpsOrders(client, {
+          orders: [{ instrumentId: 1, orderId: '1' }],
+          retry: false,
+        }),
       ).rejects.toMatchObject({
         message: error,
         name: RequestRejectedError.name,
@@ -1462,29 +1529,38 @@ describe('Perps trading actions', () => {
       vi.spyOn(Math, 'random').mockReturnValue(0);
       const { client, requests } = cancelExecutor([
         [
-          { oid: 1, status: 'ok' },
-          { error: 'order_in_flight', oid: 2, status: 'err' },
+          { oid: '1', status: 'ok' },
+          { error: 'order_in_flight', oid: '2', status: 'err' },
         ],
-        [{ error: 'internal_error', oid: 2, status: 'err' }],
+        [{ error: 'internal_error', oid: '2', status: 'err' }],
       ]);
 
       await expect(
         cancelPerpsOrders(client, {
-          orderIds: [1, 2],
+          orders: [
+            { instrumentId: 1, orderId: '1' },
+            { instrumentId: 1, orderId: '2' },
+          ],
           retry: { maxAttempts: 2, maxElapsedMs: 1_000 },
         }),
       ).resolves.toEqual([
-        { clientOrderId: undefined, orderId: 1, status: 'ok' },
+        { clientOrderId: undefined, orderId: '1', status: 'ok' },
         {
           clientOrderId: undefined,
           error: 'internal_error',
-          orderId: 2,
+          orderId: '2',
           status: 'err',
         },
       ]);
       expect(requests.map((request) => request.op)).toEqual([
-        ['cancelOrders', [1, 2]],
-        ['cancelOrders', [2]],
+        [
+          'cancelOrders',
+          [
+            { iid: 1, oid: '1' },
+            { iid: 1, oid: '2' },
+          ],
+        ],
+        ['cancelOrders', [{ iid: 1, oid: '2' }]],
       ]);
     });
 
@@ -1494,7 +1570,13 @@ describe('Perps trading actions', () => {
       ]);
 
       await expect(
-        cancelPerpsOrders(client, { orderIds: [1, 2], retry: false }),
+        cancelPerpsOrders(client, {
+          orders: [
+            { instrumentId: 1, orderId: '1' },
+            { instrumentId: 1, orderId: '2' },
+          ],
+          retry: false,
+        }),
       ).rejects.toMatchObject({
         message: 'invalid_request',
         name: RequestRejectedError.name,
@@ -1502,10 +1584,16 @@ describe('Perps trading actions', () => {
     });
 
     it('rejects responses with missing batch results', async () => {
-      const { client } = cancelExecutor([[{ oid: 1, status: 'ok' }]]);
+      const { client } = cancelExecutor([[{ oid: '1', status: 'ok' }]]);
 
       await expect(
-        cancelPerpsOrders(client, { orderIds: [1, 2], retry: false }),
+        cancelPerpsOrders(client, {
+          orders: [
+            { instrumentId: 1, orderId: '1' },
+            { instrumentId: 1, orderId: '2' },
+          ],
+          retry: false,
+        }),
       ).rejects.toBeInstanceOf(UnexpectedResponseError);
     });
   });

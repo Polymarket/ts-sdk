@@ -10,6 +10,7 @@ import {
   TxHashSchema,
   toDecimalString,
 } from '../shared';
+import { PerpsUint64Schema } from './push';
 
 type Tagged<T, Tag extends string> = T & { readonly __tag: Tag };
 
@@ -20,7 +21,7 @@ export type PerpsInstrumentId = Tagged<number, 'PerpsInstrumentId'>;
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export type PerpsOrderId = Tagged<number, 'PerpsOrderId'>;
+export type PerpsOrderId = Tagged<string, 'PerpsOrderId'>;
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
@@ -75,11 +76,9 @@ export const PerpsInstrumentIdSchema = z
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export const PerpsOrderIdSchema = z
-  .number()
-  .int()
-  .nonnegative()
-  .transform(taggedInteger<PerpsOrderId>);
+export const PerpsOrderIdSchema = PerpsUint64Schema.transform(
+  (value) => value as PerpsOrderId,
+);
 
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.

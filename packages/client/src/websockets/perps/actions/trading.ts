@@ -227,11 +227,8 @@ export type PerpsTpSlTrigger = {
   activationPrice?: never;
 };
 
-const PerpsTpSlTriggerSchema = z.object({
+const PerpsTpSlTriggerSchema = z.strictObject({
   triggerPrice: PerpsDecimalInputSchema,
-  trailingBps: z.never().optional(),
-  activationPrice: z.never().optional(),
-  gtdExpiry: z.never().optional(),
   limitPrice: PerpsDecimalInputSchema.optional(),
 }) satisfies z.ZodType<PerpsTpSlTrigger>;
 
@@ -305,10 +302,6 @@ const PerpsTrailingStopSchema = z.object({
   gtdExpiry: z.never().optional(),
 }) satisfies z.ZodType<PerpsTrailingStop>;
 
-const PerpsStopLossSchema = z.union([
-  PerpsTpSlTriggerSchema,
-  PerpsTrailingStopSchema,
-]);
 const PerpsPositionStopLossSchema = z.union([
   PerpsPositionTpSlTriggerSchema,
   PerpsTrailingStopSchema.extend({
@@ -319,21 +312,21 @@ const PerpsPositionStopLossSchema = z.union([
 type PerpsTpSlPairRequest =
   | {
       takeProfit: PerpsTpSlTrigger;
-      stopLoss?: PerpsTpSlTrigger | PerpsTrailingStop;
+      stopLoss?: PerpsTpSlTrigger;
     }
   | {
       takeProfit?: PerpsTpSlTrigger;
-      stopLoss: PerpsTpSlTrigger | PerpsTrailingStop;
+      stopLoss: PerpsTpSlTrigger;
     };
 
 const PerpsTpSlPairSchema = z.union([
   z.object({
     takeProfit: PerpsTpSlTriggerSchema,
-    stopLoss: PerpsStopLossSchema.optional(),
+    stopLoss: PerpsTpSlTriggerSchema.optional(),
   }),
   z.object({
     takeProfit: PerpsTpSlTriggerSchema.optional(),
-    stopLoss: PerpsStopLossSchema,
+    stopLoss: PerpsTpSlTriggerSchema,
   }),
 ]) satisfies z.ZodType<PerpsTpSlPairRequest>;
 
@@ -360,6 +353,7 @@ export type PerpsEventCommandExecutor = PerpsCommandExecutor & {
     request: PerpsCommandRequest,
     responseSchema: z.ZodType<TResponse>,
     predicate: (event: PerpsSessionEvent) => event is TEvent,
+    matchesReceipt: (response: TResponse, event: TEvent) => boolean,
   ): Promise<readonly [TResponse, TEvent]>;
 };
 
@@ -407,7 +401,7 @@ export async function postPerpsOrders(
 ): Promise<PerpsPostOrderAck[]> {
   const params = parseUserInput(request, PostPerpsOrdersRequestSchema);
   const builderAttribution = client.builderAttribution;
-  return await client.executeCommand(
+  const results = await client.executeCommand(
     {
       op: [
         'createOrders',
@@ -419,6 +413,11 @@ export async function postPerpsOrders(
     },
     z.array(PerpsPostOrderAckSchema),
   );
+  if (results.length !== params.orders.length)
+    throw new UnexpectedResponseError(
+      'Perps placement receipt did not include one result per order.',
+    );
+  return results;
 }
 
 const PlacePerpsOrderWithTpSlRequestSchema = z.intersection(
@@ -556,7 +555,7 @@ export type PlacePerpsOrderWithTpSlRequest =
       /** Optional take-profit trigger to place with the entry order. */
       takeProfit?: PerpsTpSlTrigger;
       /** Stop-loss trigger to place with the entry order. */
-      stopLoss: PerpsTpSlTrigger | PerpsTrailingStop;
+      stopLoss: PerpsTpSlTrigger;
     }
   | {
       /** Perps instrument identifier to trade. */
@@ -582,7 +581,7 @@ export type PlacePerpsOrderWithTpSlRequest =
       /** Take-profit trigger to place with the entry order. */
       takeProfit: PerpsTpSlTrigger;
       /** Optional stop-loss trigger to place with the entry order. */
-      stopLoss?: PerpsTpSlTrigger | PerpsTrailingStop;
+      stopLoss?: PerpsTpSlTrigger;
     }
   | {
       /** Perps instrument identifier to trade. */
@@ -607,7 +606,7 @@ export type PlacePerpsOrderWithTpSlRequest =
       /** Take-profit trigger to place with the entry order. */
       takeProfit: PerpsTpSlTrigger;
       /** Optional stop-loss trigger to place with the entry order. */
-      stopLoss?: PerpsTpSlTrigger | PerpsTrailingStop;
+      stopLoss?: PerpsTpSlTrigger;
     }
   | {
       /** Perps instrument identifier to trade. */
@@ -632,7 +631,7 @@ export type PlacePerpsOrderWithTpSlRequest =
       /** Optional take-profit trigger to place with the entry order. */
       takeProfit?: PerpsTpSlTrigger;
       /** Stop-loss trigger to place with the entry order. */
-      stopLoss: PerpsTpSlTrigger | PerpsTrailingStop;
+      stopLoss: PerpsTpSlTrigger;
     }
   | {
       /** Perps instrument identifier to trade. */
@@ -656,7 +655,7 @@ export type PlacePerpsOrderWithTpSlRequest =
       /** Take-profit trigger to place with the entry order. */
       takeProfit: PerpsTpSlTrigger;
       /** Optional stop-loss trigger to place with the entry order. */
-      stopLoss?: PerpsTpSlTrigger | PerpsTrailingStop;
+      stopLoss?: PerpsTpSlTrigger;
     }
   | {
       /** Perps instrument identifier to trade. */
@@ -680,7 +679,7 @@ export type PlacePerpsOrderWithTpSlRequest =
       /** Optional take-profit trigger to place with the entry order. */
       takeProfit?: PerpsTpSlTrigger;
       /** Stop-loss trigger to place with the entry order. */
-      stopLoss: PerpsTpSlTrigger | PerpsTrailingStop;
+      stopLoss: PerpsTpSlTrigger;
     }
   | {
       /** Perps instrument identifier to trade. */
@@ -704,7 +703,7 @@ export type PlacePerpsOrderWithTpSlRequest =
       /** Take-profit trigger to place with the entry order. */
       takeProfit: PerpsTpSlTrigger;
       /** Optional stop-loss trigger to place with the entry order. */
-      stopLoss?: PerpsTpSlTrigger | PerpsTrailingStop;
+      stopLoss?: PerpsTpSlTrigger;
     }
   | {
       /** Perps instrument identifier to trade. */
@@ -728,7 +727,7 @@ export type PlacePerpsOrderWithTpSlRequest =
       /** Optional take-profit trigger to place with the entry order. */
       takeProfit?: PerpsTpSlTrigger;
       /** Stop-loss trigger to place with the entry order. */
-      stopLoss: PerpsTpSlTrigger | PerpsTrailingStop;
+      stopLoss: PerpsTpSlTrigger;
     };
 
 /**
@@ -836,7 +835,8 @@ export async function placePerpsOrder(
       expiresAt: params.expiresAt,
     },
     SuccessfulPerpsPostOrderAcksSchema,
-    isOrderUpdateFor(params.clientOrderId),
+    isOrderUpdateFor(params.instrumentId, params.clientOrderId),
+    matchesPlacementReceipt,
   );
   return { order: update.payload };
 }
@@ -859,7 +859,6 @@ async function placePerpsOrderWithTpSl(
         instrumentId: params.instrumentId,
         kind: PerpsTpSlKind.TakeProfit,
         quantity: toDecimalString(params.quantity),
-        builderAttribution,
         trigger: params.takeProfit,
       }),
     );
@@ -871,7 +870,6 @@ async function placePerpsOrderWithTpSl(
         instrumentId: params.instrumentId,
         kind: PerpsTpSlKind.StopLoss,
         quantity: toDecimalString(params.quantity),
-        builderAttribution,
         trigger: params.stopLoss,
       }),
     );
@@ -882,29 +880,31 @@ async function placePerpsOrderWithTpSl(
       op: ['createOrders', orders, PerpsTpSlScope.Order],
       expiresAt: params.expiresAt,
     },
-    SuccessfulPerpsPostOrderAcksSchema,
-    isOrderUpdateFor(params.clientOrderId),
+    z
+      .array(
+        PerpsPostOrderAckSchema.and(
+          z.object({ leg_ids: z.array(PerpsOrderIdSchema) }),
+        ),
+      )
+      .length(1),
+    isOrderUpdateFor(params.instrumentId, params.clientOrderId),
+    matchesPlacementReceipt,
   );
 
-  let triggerIndex = 1;
+  const parent = acknowledgements[0];
+  const legIds = parent?.status === 'ok' ? parent.leg_ids : undefined;
+  const expectedCount =
+    Number(params.takeProfit !== undefined) +
+    Number(params.stopLoss !== undefined);
+  if (legIds?.length !== expectedCount)
+    throw new UnexpectedResponseError(
+      'Perps bracket receipt did not identify all attached legs.',
+    );
   const tpSl: PerpsPlacedTpSlOrders = {};
-  if (params.takeProfit !== undefined) {
-    tpSl.takeProfit = placedOrderFrom(
-      expectPresent(
-        acknowledgements[triggerIndex++],
-        'Expected Perps take-profit acknowledgement.',
-      ),
-    );
-  }
-  if (params.stopLoss !== undefined) {
-    tpSl.stopLoss = placedOrderFrom(
-      expectPresent(
-        acknowledgements[triggerIndex],
-        'Expected Perps stop-loss acknowledgement.',
-      ),
-    );
-  }
-
+  if (params.takeProfit !== undefined)
+    tpSl.takeProfit = { orderId: expectPresent(legIds[0]) };
+  if (params.stopLoss !== undefined)
+    tpSl.stopLoss = { orderId: expectPresent(legIds[legIds.length - 1]) };
   return { order: update.payload, tpSl };
 }
 
@@ -1113,91 +1113,67 @@ export type PerpsCancelOptions = {
   signal?: AbortSignal;
 };
 
-const CancelPerpsOrderRequestSchema = z.union([
-  PerpsCancelOptionsSchema.extend({
-    orderId: PerpsOrderIdSchema,
-    clientOrderId: z.undefined().optional(),
-  }),
-  PerpsCancelOptionsSchema.extend({
-    clientOrderId: PerpsClientOrderIdSchema,
-    orderId: z.undefined().optional(),
-  }),
-]) satisfies z.ZodType<CancelPerpsOrderRequest>;
+const byOrderId = z.strictObject({
+  instrumentId: PerpsInstrumentIdSchema,
+  orderId: PerpsOrderIdSchema,
+});
+const byClientId = z.strictObject({
+  instrumentId: PerpsInstrumentIdSchema,
+  clientOrderId: PerpsClientOrderIdSchema,
+});
+type OrderTarget = {
+  instrumentId: number;
+  orderId: string;
+  clientOrderId?: never;
+};
+type ClientOrderTarget = {
+  instrumentId: number;
+  clientOrderId: string;
+  orderId?: never;
+};
 
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
 export type CancelPerpsOrderRequest = PerpsCancelOptions &
-  (
-    | {
-        /** Order identifier to cancel. */
-        orderId: number;
-        clientOrderId?: never;
-      }
-    | {
-        /** Caller-supplied idempotency identifier to cancel. */
-        clientOrderId: string;
-        orderId?: never;
-      }
-  );
+  (OrderTarget | ClientOrderTarget);
 
-/**
- * @remarks
- * First-attempt failures propagate unchanged. A later attempt failure throws
- * {@link PerpsCancelRetryError} with the last received results, the original
- * request positions retried in the failed attempt, and the original cause.
- *
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
 export async function cancelPerpsOrder(
   client: PerpsCommandExecutor,
   request: CancelPerpsOrderRequest,
 ): Promise<PerpsCancelOrderResult> {
-  const params = parseUserInput(request, CancelPerpsOrderRequestSchema);
-  const [result] =
-    params.orderId !== undefined
+  const { instrumentId, orderId, clientOrderId, ...options } = parseUserInput(
+    request,
+    z.union([
+      PerpsCancelOptionsSchema.extend({
+        ...byOrderId.shape,
+        clientOrderId: z.never().optional(),
+      }),
+      PerpsCancelOptionsSchema.extend({
+        ...byClientId.shape,
+        orderId: z.never().optional(),
+      }),
+    ]),
+  );
+  const results =
+    orderId !== undefined
       ? await cancelPerpsOrders(client, {
-          orderIds: [params.orderId],
-          expiresAt: params.expiresAt,
-          retry: params.retry,
-          signal: params.signal,
+          ...options,
+          orders: [{ instrumentId, orderId }],
         })
       : await cancelPerpsOrders(client, {
-          clientOrderIds: [params.clientOrderId],
-          expiresAt: params.expiresAt,
-          retry: params.retry,
-          signal: params.signal,
+          ...options,
+          orders: [{ instrumentId, clientOrderId }],
         });
-  return expectPresent(result, 'Expected Perps cancel order result.');
+  return expectPresent(results[0], 'Expected Perps cancel order result.');
 }
+const CancelPerpsOrdersRequestSchema = PerpsCancelOptionsSchema.extend({
+  orders: z.union([z.array(byOrderId).min(1), z.array(byClientId).min(1)]),
+});
 
-const CancelPerpsOrdersRequestSchema = z.union([
-  PerpsCancelOptionsSchema.extend({
-    orderIds: z.array(PerpsOrderIdSchema).min(1),
-    clientOrderIds: z.undefined().optional(),
-  }),
-  PerpsCancelOptionsSchema.extend({
-    clientOrderIds: z.array(PerpsClientOrderIdSchema).min(1),
-    orderIds: z.undefined().optional(),
-  }),
-]) satisfies z.ZodType<CancelPerpsOrdersRequest>;
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export type CancelPerpsOrdersRequest = PerpsCancelOptions &
-  (
-    | {
-        /** Order identifiers to cancel. */
-        orderIds: number[];
-        clientOrderIds?: never;
-      }
-    | {
-        /** Caller-supplied idempotency identifiers to cancel. */
-        clientOrderIds: string[];
-        orderIds?: never;
-      }
-  );
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export type CancelPerpsOrdersRequest = PerpsCancelOptions & {
+  orders: OrderTarget[] | ClientOrderTarget[];
+};
 
 /**
  * @remarks
@@ -1212,31 +1188,21 @@ export async function cancelPerpsOrders(
   request: CancelPerpsOrdersRequest,
 ): Promise<PerpsCancelOrderResult[]> {
   const params = parseUserInput(request, CancelPerpsOrdersRequestSchema);
-  if (params.orderIds !== undefined) {
-    return await retryPerpsOrderCancellations(
-      params.orderIds,
-      params,
-      async (orderIds) =>
-        await client.executeCommand(
-          {
-            op: ['cancelOrders', orderIds],
-            expiresAt: params.expiresAt,
-          },
-          z.array(PerpsCancelOrderResultSchema),
-        ),
-    );
-  }
-  return await retryPerpsOrderCancellations(
-    params.clientOrderIds,
-    params,
-    async (clientOrderIds) =>
-      await client.executeCommand(
-        {
-          op: ['cancelOrdersCOID', clientOrderIds],
-          expiresAt: params.expiresAt,
-        },
-        z.array(PerpsCancelOrderResultSchema),
-      ),
+  const targets: (
+    | { iid: PerpsInstrumentId; oid: PerpsOrderId }
+    | { iid: PerpsInstrumentId; coid: PerpsClientOrderId }
+  )[] = params.orders.map((order) =>
+    'orderId' in order
+      ? { iid: order.instrumentId, oid: order.orderId }
+      : { iid: order.instrumentId, coid: order.clientOrderId },
+  );
+  const operation =
+    targets[0] && 'oid' in targets[0] ? 'cancelOrders' : 'cancelOrdersCOID';
+  return retryPerpsOrderCancellations(targets, params, (items) =>
+    client.executeCommand(
+      { op: [operation, items], expiresAt: params.expiresAt },
+      z.array(PerpsCancelOrderResultSchema),
+    ),
   );
 }
 
@@ -1788,9 +1754,22 @@ function randomClientOrderId(): PerpsClientOrderId {
   );
 }
 
-function isOrderUpdateFor(clientOrderId: PerpsClientOrderId) {
+function isOrderUpdateFor(
+  instrumentId: PerpsInstrumentId,
+  clientOrderId: PerpsClientOrderId,
+) {
   return (event: PerpsSessionEvent): event is PerpsOrderUpdateEvent =>
-    event.type === 'order' && event.payload.clientOrderId === clientOrderId;
+    event.type === 'order' &&
+    event.payload.instrumentId === instrumentId &&
+    event.payload.clientOrderId === clientOrderId;
+}
+
+function matchesPlacementReceipt(
+  acks: PerpsPostOrderAck[],
+  event: PerpsOrderUpdateEvent,
+): boolean {
+  const parent = acks[0];
+  return parent?.status === 'ok' && parent.orderId === event.payload.id;
 }
 
 function placedOrderFrom(
@@ -1877,14 +1856,14 @@ function toRawPerpsTpSlOrder(request: {
   kind: PerpsTpSlKind;
   quantity: string;
   builderAttribution?: PerpsBuilderTermsInput;
-  trigger: z.output<typeof PerpsStopLossSchema>;
+  trigger: PerpsTpSlTrigger | PerpsTrailingStop;
 }): RawPerpsOrderInput {
   return [
     request.instrumentId,
     request.buy,
     request.trigger.limitPrice === undefined
       ? undefined
-      : toDecimalString(request.trigger.limitPrice),
+      : toDecimalString(String(request.trigger.limitPrice)),
     request.quantity,
     undefined,
     false,
@@ -1893,7 +1872,7 @@ function toRawPerpsTpSlOrder(request: {
     request.trigger.trailingBps === undefined
       ? [
           request.trigger.limitPrice === undefined ? true : undefined,
-          toDecimalString(request.trigger.triggerPrice),
+          toDecimalString(String(request.trigger.triggerPrice)),
           request.kind,
         ]
       : [
@@ -1903,7 +1882,7 @@ function toRawPerpsTpSlOrder(request: {
           request.trigger.trailingBps,
           request.trigger.activationPrice === undefined
             ? undefined
-            : toDecimalString(request.trigger.activationPrice),
+            : toDecimalString(String(request.trigger.activationPrice)),
         ],
     undefined,
     request.builderAttribution == null
@@ -2019,10 +1998,9 @@ function toPerpsTpSlTriggerBody(trigger: RawPerpsTpSlTriggerInput) {
   return body;
 }
 
-function withOptionalGroup(
-  body: Record<string, unknown>,
+function withOptionalGroup<T extends { type: string }>(
+  body: T,
   group: unknown,
-): Record<string, unknown> {
-  if (group !== undefined) body.grp = group;
-  return body;
+) {
+  return group === undefined ? body : { ...body, grp: group };
 }

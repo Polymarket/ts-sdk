@@ -59,7 +59,10 @@ describe('Perps integration', () => {
     }
   });
 
-  it.runIf(runMeteredTests)(
+  it.runIf(
+    runMeteredTests &&
+      process.env.POLYMARKET_INTEGRATION_PERPS_TRANSFERS === 'true',
+  )(
     'deposits and withdraws the same Perps amount',
     async ({ secureClientWithDepositWallet }) => {
       const approval = await secureClientWithDepositWallet.approveErc20({
@@ -141,7 +144,10 @@ describe('Perps integration', () => {
           timeInForce: PerpsTimeInForce.GTC,
         });
 
-        const cancelResult = await session.cancelOrder({ orderId: order.id });
+        const cancelResult = await session.cancelOrder({
+          instrumentId: order.instrumentId,
+          orderId: order.id,
+        });
         expect(cancelResult.status).toBe('ok');
       } finally {
         await session.close();
@@ -191,7 +197,14 @@ describe('Perps integration', () => {
         );
       } finally {
         if (orderIds.length > 0) {
-          await session.cancelOrders({ orderIds }).catch(() => undefined);
+          await session
+            .cancelOrders({
+              orders: orderIds.map((orderId) => ({
+                instrumentId: instrument.id,
+                orderId,
+              })),
+            })
+            .catch(() => undefined);
         }
         await session.close();
       }
@@ -230,10 +243,11 @@ describe('Perps integration', () => {
           },
         });
 
-        expect(result.tpSl.takeProfit?.orderId).toEqual(expect.any(Number));
-        expect(result.tpSl.stopLoss?.orderId).toEqual(expect.any(Number));
+        expect(result.tpSl.takeProfit?.orderId).toEqual(expect.any(String));
+        expect(result.tpSl.stopLoss?.orderId).toEqual(expect.any(String));
 
         const cancelResult = await session.cancelOrder({
+          instrumentId: result.order.instrumentId,
           orderId: result.order.id,
         });
         expect(cancelResult.status).toBe('ok');

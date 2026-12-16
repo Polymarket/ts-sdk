@@ -1349,7 +1349,7 @@ describe('PerpsSession', () => {
 
       expect(ack).toMatchObject({
         clientOrderId: '0123456789abcdef0123456789abcdef',
-        orderId: 123,
+        orderId: '123',
         status: 'ok',
       });
       expect(frames[2]).toMatchObject({
@@ -1399,7 +1399,7 @@ describe('PerpsSession', () => {
       ).resolves.toMatchObject({
         order: {
           clientOrderId: '0123456789abcdef0123456789abcdef',
-          id: 123,
+          id: '123',
           restingQuantity: '1.5',
           status,
         },
@@ -1412,7 +1412,7 @@ describe('PerpsSession', () => {
         done: false,
         value: {
           payload: {
-            id: 123,
+            id: '123',
             status,
           },
           type: 'order',
@@ -1526,7 +1526,7 @@ describe('PerpsSession', () => {
         ).resolves.toMatchObject({
           order: {
             clientOrderId: expect.stringMatching(/^[0-9a-f]{32}$/),
-            id: 123,
+            id: '123',
             restingQuantity: '1.5',
             status,
           },
@@ -1620,7 +1620,7 @@ describe('PerpsSession', () => {
         ).resolves.toMatchObject({
           order: {
             clientOrderId: '0123456789abcdef0123456789abcdef',
-            id: 123,
+            id: '123',
             status: 'post_only_rejected',
           },
         });
@@ -1737,7 +1737,7 @@ describe('PerpsSession', () => {
         if (frame.op?.type === 'createOrders') {
           return [
             {
-              oid: 123,
+              oid: '123',
               status: 'ok',
             },
             {
@@ -1774,7 +1774,7 @@ describe('PerpsSession', () => {
           }),
         ).resolves.toEqual([
           {
-            orderId: 123,
+            orderId: '123',
             status: 'ok',
           },
           {
@@ -1818,13 +1818,13 @@ describe('PerpsSession', () => {
         }),
       ).resolves.toEqual({
         order: expect.objectContaining({
-          id: 123,
+          id: '123',
           restingQuantity: '1.5',
           status: 'open',
         }),
         tpSl: {
-          takeProfit: { orderId: 124 },
-          stopLoss: { orderId: 125 },
+          takeProfit: { orderId: '124' },
+          stopLoss: { orderId: '125' },
         },
       });
 
@@ -1868,80 +1868,30 @@ describe('PerpsSession', () => {
       await session.close();
     });
 
-    it('places a GTD entry with a trailing stop loss without expiry on trigger legs', async () => {
+    it('validates attached stops before posting the parent order', async () => {
       const frames = mockOrderPlacementSession({
         status: 'open',
         updateBeforeAck: true,
       });
       const session = createSession();
       await session.connect();
-
-      await expect(
-        session.placeOrder({
-          instrumentId: 1,
-          price: '100.00',
-          quantity: '1.5',
-          side: OrderSide.BUY,
-          timeInForce: PerpsTimeInForce.GTD,
-          gtdExpiry: 1893456000000,
-          stopLoss: {
-            trailingBps: 200,
-            activationPrice: '105.00',
-          },
-          takeProfit: {
-            triggerPrice: '120.00',
-          },
-        }),
-      ).resolves.toEqual({
-        order: expect.objectContaining({
-          id: 123,
-          restingQuantity: '1.5',
-          status: 'open',
-        }),
-        tpSl: {
-          takeProfit: { orderId: 124 },
-          stopLoss: { orderId: 125 },
-        },
-      });
-
-      expect(frames[2]).toMatchObject({
-        id: 3,
-        op: {
-          args: [
-            {
-              buy: true,
-              c: expect.stringMatching(/^[0-9a-f]{32}$/),
-              iid: 1,
-              p: '100.00',
-              po: false,
-              qty: '1.5',
-              tif: 'gtd',
-              gtd_expiry: 1893456000000,
-            },
-            {
-              buy: false,
-              iid: 1,
-              po: false,
-              qty: '1.5',
-              ro: true,
-              tr: { market: true, tpsl: 'tp', trp: '120.00' },
-            },
-            {
-              buy: false,
-              iid: 1,
-              po: false,
-              qty: '1.5',
-              ro: true,
-              tr: { market: true, tpsl: 'sl', trail_bps: 200, act: '105.00' },
-            },
-          ],
-          grp: 'order',
-          type: 'createOrders',
-        },
-        req: 'post',
-      });
-
-      await session.close();
+      try {
+        const before = frames.length;
+        await expect(
+          // @ts-expect-error Persisted JavaScript input can still contain a trailing stop.
+          session.placeOrder({
+            instrumentId: 1,
+            price: '100',
+            quantity: '1',
+            side: OrderSide.BUY,
+            timeInForce: PerpsTimeInForce.GTC,
+            stopLoss: { trailingBps: 200 },
+          }),
+        ).rejects.toBeInstanceOf(UserInputError);
+        expect(frames).toHaveLength(before);
+      } finally {
+        await session.close();
+      }
     });
 
     it('places full-position take-profit and stop-loss triggers', async () => {
@@ -1957,8 +1907,8 @@ describe('PerpsSession', () => {
         }),
       ).resolves.toEqual({
         tpSl: {
-          takeProfit: { orderId: 123 },
-          stopLoss: { orderId: 124 },
+          takeProfit: { orderId: '123' },
+          stopLoss: { orderId: '124' },
         },
       });
 
@@ -2003,7 +1953,7 @@ describe('PerpsSession', () => {
         }),
       ).resolves.toEqual({
         tpSl: {
-          stopLoss: { orderId: 123 },
+          stopLoss: { orderId: '123' },
         },
       });
 
@@ -2363,17 +2313,18 @@ describe('PerpsSession', () => {
 
       await expect(
         session.cancelOrder({
+          instrumentId: 1,
           clientOrderId: '0123456789abcdef0123456789abcdef',
         }),
       ).resolves.toEqual({
         clientOrderId: '0123456789abcdef0123456789abcdef',
-        orderId: 123,
+        orderId: '123',
         status: 'ok',
       });
       expect(frames[2]).toMatchObject({
         id: 3,
         op: {
-          args: ['0123456789abcdef0123456789abcdef'],
+          args: [{ iid: 1, coid: '0123456789abcdef0123456789abcdef' }],
           type: 'cancelOrdersCOID',
         },
         req: 'post',
@@ -2405,6 +2356,7 @@ describe('PerpsSession', () => {
       try {
         await expect(
           session.cancelOrder({
+            instrumentId: 1,
             clientOrderId: '0123456789abcdef0123456789abcdef',
           }),
         ).resolves.toEqual({
@@ -2510,7 +2462,7 @@ describe('PerpsSession', () => {
         const nextEvent = waitForNextEvent(session);
         await connection.send({
           ch: 'tpsl::1',
-          data: { oid: 123, st: status },
+          data: { oid: '123', st: status },
           ets: 1_699_999_999_000,
           sq: index + 1,
           ts: 1_700_000_000_000,
@@ -2520,7 +2472,7 @@ describe('PerpsSession', () => {
           done: false,
           value: {
             channel: 'tpsl::1',
-            payload: { orderId: 123, status },
+            payload: { orderId: '123', status },
             sequence: index + 1,
             type: 'tpsl',
           },
@@ -2539,14 +2491,14 @@ describe('PerpsSession', () => {
       const nextEvent = waitForNextEvent(session);
       await connection.send({
         ch: 'tpsl::1',
-        data: { oid: 123, st: 'future_status' },
+        data: { oid: '123', st: 'future_status' },
         ets: 1_699_999_999_000,
         sq: 1,
         ts: 1_700_000_000_000,
       });
       await connection.send({
         ch: 'tpsl::1',
-        data: { oid: 123, st: 'armed' },
+        data: { oid: '123', st: 'armed' },
         ets: 1_699_999_999_000,
         sq: 2,
         ts: 1_700_000_000_000,
@@ -2558,7 +2510,7 @@ describe('PerpsSession', () => {
         done: false,
         value: {
           channel: 'tpsl::1',
-          payload: { orderId: 123, status: 'armed' },
+          payload: { orderId: '123', status: 'armed' },
           sequence: 2,
           type: 'tpsl',
         },
@@ -3513,6 +3465,17 @@ function responseForFrame(frame: {
       return { status: 'ok' };
     case 'createOrders': {
       const orders = Array.isArray(frame.op.args) ? frame.op.args : [undefined];
+      if (
+        'grp' in (frame.op ?? {}) &&
+        (frame.op as { grp?: string }).grp === 'order'
+      )
+        return [
+          {
+            oid: '123',
+            status: 'ok',
+            leg_ids: orders.slice(1).map((_, index) => String(124 + index)),
+          },
+        ];
       return orders.map((order, index) => ({
         coid:
           typeof order === 'object' &&
@@ -3521,7 +3484,7 @@ function responseForFrame(frame: {
           typeof order.c === 'string'
             ? order.c
             : undefined,
-        oid: 123 + index,
+        oid: String(123 + index),
         status: 'ok',
       }));
     }
@@ -3548,7 +3511,7 @@ function responseForFrame(frame: {
       return [
         {
           coid: '0123456789abcdef0123456789abcdef',
-          oid: 123,
+          oid: '123',
           status: 'ok',
         },
       ];
@@ -3635,7 +3598,7 @@ function fillsUpdate(request: { sequence: number; tradeIds: number[] }) {
       iid: 1,
       liq: false,
       adl: false,
-      oid: 123,
+      oid: '123',
       p: '100.00',
       pep: '100.00',
       pnl: '100.00',
@@ -3679,7 +3642,7 @@ function orderUpdate(status: string, clientOrderId: string) {
       cts: 1_700_000_000_000,
       fill: status === 'filled' ? '1.5' : '0',
       iid: 1,
-      oid: 123,
+      oid: '123',
       p: '100.00',
       po: false,
       qty: '1.5',
@@ -3740,7 +3703,7 @@ function accountFill(tradeId: number, timestamp: number) {
     instrument_id: 1,
     liquidation: false,
     adl: false,
-    order_id: 100 + tradeId,
+    order_id: String(100 + tradeId),
     pnl: '0',
     previous_entry_price: '0',
     previous_size: '0',

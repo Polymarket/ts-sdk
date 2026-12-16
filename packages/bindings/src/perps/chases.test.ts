@@ -17,7 +17,7 @@ const chase = {
   reprices: 3,
   post_only_rejections: 0,
   cts: 1767225600000,
-  oid: 42,
+  oid: '42',
   coid: 'a'.repeat(32),
 };
 
@@ -25,7 +25,7 @@ describe('chase response boundary', () => {
   it('preserves decimal precision, identities and active progress', () => {
     expect(PerpsChaseSchema.parse(chase)).toMatchObject({
       chaseId: chase.chid,
-      orderId: 42,
+      orderId: '42',
       clientOrderId: chase.coid,
       quantity: chase.qty,
       limitPrice: chase.lim,
@@ -52,7 +52,7 @@ describe('chase response boundary', () => {
   });
   it('retains chase identity on REST history and private child order updates', () => {
     const update = {
-      oid: 42,
+      oid: '42',
       iid: 1,
       buy: true,
       p: '100',
@@ -70,7 +70,7 @@ describe('chase response boundary', () => {
     expect(PerpsOrderUpdateSchema.parse(update).chaseId).toBe(chase.chid);
     expect(
       PerpsOrderSchema.parse({
-        order_id: 42,
+        order_id: '42',
         instrument_id: 1,
         buy: true,
         price: '100',

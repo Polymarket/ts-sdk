@@ -256,7 +256,7 @@ const FetchPerpsOrdersRequestSchema =
  */
 export type FetchPerpsOrdersRequest = {
   /** Optional order identifier filter. */
-  orderId?: number;
+  orderId?: string;
   /** Optional caller-supplied idempotency identifier filter. */
   clientOrderId?: string;
   /** Optional Perps instrument identifier filter. */
