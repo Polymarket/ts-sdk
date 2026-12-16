@@ -7,6 +7,7 @@ import {
   type PerpsAuthDomain,
   PerpsAuthDomainSchema,
   type PerpsSessionDelegation,
+  PerpsUint64Schema,
 } from '@polymarket/bindings/perps';
 import {
   type EvmAddress,
@@ -35,10 +36,6 @@ const ACCOUNT_RISK = 1 << 6;
 const TRADING_SCOPE = ORDER_ENTRY | OPEN_ORDERS | ACCOUNT_READ | ACCOUNT_RISK;
 const DEFAULT_CREDENTIAL_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
 
-const uint64 = z
-  .string()
-  .regex(/^(0|[1-9][0-9]{0,19})$/)
-  .refine((value) => value.length < 20 || value <= '18446744073709551615');
 const delegationSchema = z.object({
   accountId: PerpsAccountIdSchema,
   privateKey: z
@@ -46,7 +43,7 @@ const delegationSchema = z.object({
     .regex(/^0x[0-9a-fA-F]{64}$/)
     .transform((value) => value as Ed25519PrivateKey),
   expiresAt: z.number().int().positive(),
-  nonce: uint64,
+  nonce: PerpsUint64Schema,
   scope: z.number().int().positive().max(0xffffffff),
   walletSignature: z
     .string()
@@ -290,6 +287,6 @@ export async function revokeRetailCredential(
       Authorization: key.writeProof('POST', path, JSON.stringify(json)),
     },
     retry: false,
-    schema: z.object({ ok: z.literal(true), wal_sequence: uint64 }),
+    schema: z.object({ ok: z.literal(true), wal_sequence: PerpsUint64Schema }),
   });
 }
