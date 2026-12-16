@@ -93,36 +93,6 @@ describe('ActivitySchema', () => {
     expect(activity).toHaveProperty('outcomeIndex', undefined);
   });
 
-  it('keeps account activity and the cursor when a row has an invalid market ID', () => {
-    const page = ListActivityResponseSchema.parse({
-      data: [
-        activityRow({
-          type: ActivityType.REWARD,
-          condition_id: 'reward-id',
-          usdc_size: 10,
-        }),
-        activityRow({
-          type: ActivityType.YIELD,
-          condition_id: '',
-          usdc_size: 2,
-        }),
-      ],
-      pagination: {
-        limit: 2,
-        offset: 0,
-        has_more: true,
-        next_cursor: 'next-page',
-      },
-    });
-
-    expect(page.items).toMatchObject([
-      { type: ActivityType.REWARD, amount: '10' },
-      { type: ActivityType.YIELD, amount: '2' },
-    ]);
-    expect(page.items[0]).not.toHaveProperty('conditionId');
-    expect(page.nextCursor).toBe('next-page');
-  });
-
   it.each([
     ActivityType.DEPOSIT,
     ActivityType.WITHDRAWAL,

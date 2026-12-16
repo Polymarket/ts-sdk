@@ -602,25 +602,12 @@ export const TradeSchema = z
     transactionHash: trade.transaction_hash,
   })) satisfies z.ZodType<Trade>;
 
-function normalizeActivityWireIds(row: unknown): unknown {
+// Event-level rows, such as directional splits and merges, carry the 29-byte
+// protocol event ID in `condition_id`. Move it to its own field so every
+// condition ID keeps its condition width.
+function moveEventIdFromConditionId(row: unknown): unknown {
   if (typeof row !== 'object' || row === null) return row;
   const { condition_id: conditionId, ...rest } = row as Record<string, unknown>;
-
-  // Account-level activity has no market identity in the SDK.
-  switch (rest.type) {
-    case ActivityType.MIGRATION:
-    case ActivityType.REWARD:
-    case ActivityType.MAKER_REBATE:
-    case ActivityType.REFERRAL_REWARD:
-    case ActivityType.YIELD:
-    case ActivityType.DEPOSIT:
-    case ActivityType.WITHDRAWAL:
-    case ActivityType.TAKER_REBATE:
-    case ActivityType.TIP:
-      return rest;
-  }
-
-  // Event-level rows can carry the 29-byte protocol event ID in condition_id.
   return typeof conditionId === 'string' && conditionId.length === 60
     ? { ...rest, event_id: conditionId }
     : row;
@@ -688,7 +675,7 @@ const RawActivityObjectSchema = z
   });
 
 const RawActivitySchema = z.preprocess(
-  normalizeActivityWireIds,
+  moveEventIdFromConditionId,
   RawActivityObjectSchema,
 );
 
