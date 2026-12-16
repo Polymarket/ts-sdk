@@ -1,4 +1,11 @@
 export {
+  type BookSnapshotInput,
+  type BookSyncResult,
+  type BookSyncResyncReason,
+  MarketBookSync,
+  type PriceChangeInput,
+} from './book-sync';
+export {
   ClobMarketWebSocketManager,
   type ClobMarketWebSocketManagerOptions,
 } from './market';
