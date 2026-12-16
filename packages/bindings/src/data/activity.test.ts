@@ -33,7 +33,10 @@ function activityRow(overrides: Record<string, unknown>) {
 }
 
 describe('ActivitySchema', () => {
-  it('normalizes ordinary trade assets without assuming the protocol', () => {
+  it.each([
+    'normalization-event',
+    '',
+  ])('normalizes an ordinary trade with event_slug %j', (eventSlug) => {
     const assetId = '456';
     const activity = ActivitySchema.parse(
       activityRow({
@@ -48,7 +51,7 @@ describe('ActivitySchema', () => {
         outcome_index: 0,
         title: 'Will this normalize?',
         slug: 'will-this-normalize',
-        event_slug: 'normalization-event',
+        event_slug: eventSlug,
       }),
     );
 
@@ -57,6 +60,7 @@ describe('ActivitySchema', () => {
       isCombo: false,
       assetId,
       tokenId: assetId,
+      eventSlug: eventSlug || undefined,
       shares: '10',
       amount: '5',
       timestamp: 1_700_000_000_000,
@@ -87,6 +91,36 @@ describe('ActivitySchema', () => {
       outcome: 'Yes',
     });
     expect(activity).toHaveProperty('outcomeIndex', undefined);
+  });
+
+  it('keeps account activity and the cursor when a row has an invalid market ID', () => {
+    const page = ListActivityResponseSchema.parse({
+      data: [
+        activityRow({
+          type: ActivityType.REWARD,
+          condition_id: 'reward-id',
+          usdc_size: 10,
+        }),
+        activityRow({
+          type: ActivityType.YIELD,
+          condition_id: '',
+          usdc_size: 2,
+        }),
+      ],
+      pagination: {
+        limit: 2,
+        offset: 0,
+        has_more: true,
+        next_cursor: 'next-page',
+      },
+    });
+
+    expect(page.items).toMatchObject([
+      { type: ActivityType.REWARD, amount: '10' },
+      { type: ActivityType.YIELD, amount: '2' },
+    ]);
+    expect(page.items[0]).not.toHaveProperty('conditionId');
+    expect(page.nextCursor).toBe('next-page');
   });
 
   it.each([
