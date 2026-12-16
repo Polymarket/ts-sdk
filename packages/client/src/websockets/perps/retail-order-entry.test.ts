@@ -3,6 +3,7 @@ import { PerpsOrderSchema, PerpsTimeInForce } from '@polymarket/bindings/perps';
 import { ws } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { ServiceClient } from '../../ServiceClient';
 import { RetailOrderEntry } from './retail-order-entry';
 
 const url = 'wss://orders.example/v1/orders/ws';
@@ -16,6 +17,8 @@ it('confirms the receipt against account updates and retains the exact server ID
   const entry = new RetailOrderEntry({
     url,
     writeProof,
+    api: new ServiceClient({}),
+    resolveInstrument: async () => ({ quantityDecimals: 6, priceDecimals: 2 }),
     fetchPortfolio: () => {
       throw new Error('Unexpected portfolio read');
     },

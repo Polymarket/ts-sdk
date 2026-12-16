@@ -74,7 +74,8 @@ function decimalUnits(value: string): bigint {
   return BigInt(`${whole}${fraction.padEnd(28, '0')}`);
 }
 
-const CreatePerpsChaseRequestSchema = z
+/** @internal */
+export const CreatePerpsChaseRequestSchema = z
   .object({
     instrumentId: z.number().int().min(0).max(4294967295),
     side: OrderSideSchema,

@@ -73,7 +73,8 @@ function decimalUnits(value: string): bigint {
   const [whole = '0', fraction = ''] = value.split('.');
   return BigInt(`${whole}${fraction.padEnd(28, '0')}`);
 }
-const CreatePerpsTwapRequestSchema = z
+/** @internal */
+export const CreatePerpsTwapRequestSchema = z
   .object({
     instrumentId: z.number().int().min(0).max(4294967295),
     side: OrderSideSchema,

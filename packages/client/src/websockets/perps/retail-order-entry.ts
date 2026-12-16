@@ -1,5 +1,6 @@
 import type {
   PerpsCancelOrderResult,
+  PerpsInstrument,
   PerpsPortfolio,
   PerpsPostOrderAck,
 } from '@polymarket/bindings/perps';
@@ -10,7 +11,9 @@ import {
   TimeoutError,
   TransportError,
   UnexpectedResponseError,
+  UserInputError,
 } from '../../errors';
+import type { ServiceClient } from '../../ServiceClient';
 import type { PerpsBuilderTermsInput } from './actions/builder-terms';
 import {
   type CancelAllPerpsOrdersRequest,
@@ -34,6 +37,7 @@ import {
 } from './actions/trading';
 import { RetailOrderSocket } from './order-socket';
 import type { RetailCredential } from './retail-credentials';
+import { placeRetailTrailingStop } from './retail-strategies';
 
 export interface PerpsOrderEntry {
   placeOrder(
@@ -58,6 +62,10 @@ type Options = {
   url: string;
   headers?: Record<string, string>;
   writeProof: RetailCredential['writeProof'];
+  api: ServiceClient;
+  resolveInstrument(
+    id: number,
+  ): Promise<Pick<PerpsInstrument, 'priceDecimals' | 'quantityDecimals'>>;
   fetchPortfolio(): Promise<PerpsPortfolio>;
   getBuilderAttribution(): PerpsBuilderTermsInput | undefined;
 };
@@ -99,6 +107,17 @@ export class RetailOrderEntry implements PerpsOrderEntry {
     return postPerpsOrders(this, request);
   }
   placePositionTpSl(request: PlacePerpsPositionTpSlRequest) {
+    if (this.builderAttribution)
+      throw new UserInputError(
+        'Retail position protection cannot carry builder attribution.',
+      );
+    if (request.stopLoss?.trailingBps !== undefined)
+      return placeRetailTrailingStop(
+        this.options.api,
+        request,
+        this.options.fetchPortfolio,
+        this.options.resolveInstrument,
+      );
     return placePerpsPositionTpSl(this, request);
   }
   cancelOrders(request: CancelPerpsOrdersRequest) {

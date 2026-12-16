@@ -944,7 +944,8 @@ const PerpsPositionTpSlRequiredPairSchema = z.union([
   }),
 ]);
 
-const PlacePerpsPositionTpSlRequestSchema = z.intersection(
+/** @internal */
+export const PlacePerpsPositionTpSlRequestSchema = z.intersection(
   PerpsPositionTpSlRequiredPairSchema,
   z.object({
     instrumentId: PerpsInstrumentIdSchema,
@@ -1747,7 +1748,8 @@ export async function updatePerpsMargin(
   }
 }
 
-function randomClientOrderId(): PerpsClientOrderId {
+/** @internal */
+export function randomClientOrderId(): PerpsClientOrderId {
   const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
   return PerpsClientOrderIdSchema.parse(
     Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join(''),
@@ -1782,7 +1784,8 @@ function placedOrderFrom(
   return { orderId: acknowledgement.orderId };
 }
 
-function positionTpSlExitBuy(
+/** @internal */
+export function positionTpSlExitBuy(
   portfolio: PerpsPortfolio,
   instrumentId: PerpsInstrumentId,
 ): boolean {
