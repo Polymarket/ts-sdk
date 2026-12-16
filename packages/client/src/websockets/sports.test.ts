@@ -93,7 +93,53 @@ describe('SportsWebSocketManager', () => {
     });
   });
 
-  it('drops unknown frames without closing the shared socket', async () => {
+  it.each([
+    {
+      name: 'live ITF scores',
+      frame: {
+        slug: 'itf-loutit1-falck1-2026-12-09',
+        leagueAbbreviation: 'tennis-itf',
+        live: true,
+        ended: false,
+        period: 'S1',
+        score: '3-5',
+        liveState: {
+          sport: 'tennis',
+          tennis: {
+            homePoints: '15',
+            awayPoints: '40',
+            serving: 'away',
+            tiebreak: false,
+          },
+        },
+      },
+    },
+    {
+      name: 'an ITF update before the score is available',
+      frame: {
+        slug: 'itf-loutit1-falck1-2026-12-09',
+        leagueAbbreviation: 'tennis-itf',
+        live: true,
+        ended: false,
+      },
+    },
+  ])('delivers $name without a numeric game ID', async ({ frame }) => {
+    const connection = captureConnection(server, sports);
+    const handle = await manager.subscribe({ topic: 'sports' });
+    const next = waitForNextEvent(handle);
+
+    await connection.send(frame);
+
+    await expect(next).resolves.toMatchObject({
+      done: false,
+      value: { topic: 'sports', type: 'sport_result', payload: frame },
+    });
+  });
+
+  it.each([
+    ['unknown', { event: 'future_event', payload: 'new' }],
+    ['incomplete numeric', { gameId: 123, slug: 'lakers-vs-celtics' }],
+  ])('drops %s frames without closing the shared socket', async (_, unknownFrame) => {
     await expectDropsUnknownFrame({
       expectedEvent: { topic: 'sports', type: 'sport_result' },
       link: sports,
@@ -105,7 +151,7 @@ describe('SportsWebSocketManager', () => {
         const events = await observedManager.subscribe({ topic: 'sports' });
         return { close: () => observedManager.close(), events };
       },
-      unknownFrame: { event: 'future_event', payload: 'new' },
+      unknownFrame,
       validFrame: {
         ended: false,
         gameId: 123,
