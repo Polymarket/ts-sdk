@@ -2,6 +2,7 @@ import type { PerpsCredentials } from '@polymarket/bindings/perps';
 import { describe, expectTypeOf, it } from 'vitest';
 import type {
   ApprovePerpsBuilderFeeRequest,
+  BigIntString,
   CancelAllPerpsOrdersRequest,
   CancelPerpsOrderRequest,
   CancelPerpsOrdersRequest,
@@ -148,6 +149,7 @@ describe('session notification recovery', () => {
       for await (const event of session) {
         expectTypeOf(event).toEqualTypeOf<PerpsSessionEvent>();
         if (event.type !== 'resync') {
+          expectTypeOf(event.sequence).toEqualTypeOf<BigIntString>();
           expectTypeOf(
             event.eventTimestamp,
           ).toEqualTypeOf<EpochMilliseconds | null>();
@@ -161,7 +163,7 @@ describe('session notification recovery', () => {
           continue;
         }
         expectTypeOf(event.previousSequence).toEqualTypeOf<
-          string | undefined
+          BigIntString | undefined
         >();
         if (event.reason === 'server') {
           expectTypeOf(
@@ -175,7 +177,7 @@ describe('session notification recovery', () => {
             expectTypeOf(event.eventTimestamp).toEqualTypeOf<null>();
           }
           expectTypeOf(event.channel).toEqualTypeOf<'notifications'>();
-          expectTypeOf(event.sequence).toEqualTypeOf<string>();
+          expectTypeOf(event.sequence).toEqualTypeOf<BigIntString>();
           expectTypeOf(event.timestamp).toEqualTypeOf<EpochMilliseconds>();
           expectTypeOf(event.previousSequence).toEqualTypeOf<undefined>();
           expectTypeOf(event).not.toHaveProperty('payload');
@@ -185,7 +187,7 @@ describe('session notification recovery', () => {
             'reconnect' | 'sequence_gap'
           >();
           expectTypeOf(event.previousSequence).toEqualTypeOf<
-            string | undefined
+            BigIntString | undefined
           >();
         }
       }
@@ -509,7 +511,9 @@ describe('instrument retirement metadata', () => {
           PerpsInstrumentSettlement | undefined
         >();
         if (instrument.settlement) {
-          expectTypeOf(instrument.settlement.sequence).toEqualTypeOf<string>();
+          expectTypeOf(
+            instrument.settlement.sequence,
+          ).toEqualTypeOf<BigIntString>();
           expectTypeOf(
             instrument.settlement.timestamp,
           ).toEqualTypeOf<EpochMilliseconds>();

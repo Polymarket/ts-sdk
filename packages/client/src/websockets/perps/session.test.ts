@@ -3802,6 +3802,6 @@ function builderApproval(
     maxFeeRate: toDecimalString(maxFeeRate),
     approvalVersion,
     timestamp: toEpochMilliseconds(1_767_225_600_000),
-    sequence: String(approvalVersion),
+    sequence: `${BigInt(approvalVersion)}`,
   };
 }

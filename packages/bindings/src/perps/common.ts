@@ -1,4 +1,4 @@
-import type { PrivateKey } from '@polymarket/types';
+import type { BigIntString, PrivateKey } from '@polymarket/types';
 import { z } from 'zod';
 import {
   type BaseUnits,
@@ -21,7 +21,7 @@ export type PerpsInstrumentId = Tagged<number, 'PerpsInstrumentId'>;
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export type PerpsOrderId = Tagged<string, 'PerpsOrderId'>;
+export type PerpsOrderId = Tagged<BigIntString, 'PerpsOrderId'>;
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
@@ -38,7 +38,7 @@ export type PerpsBuilderEarningId = Tagged<string, 'PerpsBuilderEarningId'>;
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export type PerpsTradeId = Tagged<string, 'PerpsTradeId'>;
+export type PerpsTradeId = Tagged<BigIntString, 'PerpsTradeId'>;
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */

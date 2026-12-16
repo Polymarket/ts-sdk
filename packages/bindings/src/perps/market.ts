@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  type BigIntString,
   type DecimalString,
   DecimalStringSchema,
   type EpochMilliseconds,
@@ -47,12 +48,12 @@ const RawPerpsRiskTierSchema = z
 export type PerpsRiskTier = z.infer<typeof PerpsRiskTierSchema>;
 
 /**
- * Permanent retirement record. Sequence is an exact nonnegative safe integer;
- * larger values are rejected. Timestamp is the cutoff for unapplied funding.
+ * Permanent retirement record. Sequence is an unsigned 64-bit integer string.
+ * Timestamp is the cutoff for unapplied funding.
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
 export type PerpsInstrumentSettlement = {
-  sequence: string;
+  sequence: BigIntString;
   timestamp: EpochMilliseconds;
   price: DecimalString;
   insuranceDebit: DecimalString;

@@ -1,4 +1,4 @@
-import { EvmAddressSchema } from '@polymarket/bindings';
+import { type BigIntString, EvmAddressSchema } from '@polymarket/bindings';
 import type { PerpsPositionSnapshots } from '@polymarket/bindings/perps';
 import {
   type PerpsAccountConfig,
@@ -396,7 +396,7 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
   readonly #pending = new Map<number, PendingResponse>();
   readonly #eventWaiters = new Set<EventWaiter>();
   readonly #reconnectScheduler = new ReconnectScheduler();
-  readonly #sequences = new Map<string, string>();
+  readonly #sequences = new Map<string, BigIntString>();
   #builderAddress: string | undefined;
   #builderAttribution: PerpsBuilderTermsInput | undefined;
   #builderConsentChange: Promise<unknown> = Promise.resolve();
@@ -1634,7 +1634,10 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
     this.#pending.clear();
   }
 
-  #pushSequenceGapIfNeeded(event: { channel: string; sequence: string }): void {
+  #pushSequenceGapIfNeeded(event: {
+    channel: string;
+    sequence: BigIntString;
+  }): void {
     if (SERVER_RESYNC_CHANNELS.has(event.channel)) return;
 
     const previousSequence = this.#sequences.get(event.channel);

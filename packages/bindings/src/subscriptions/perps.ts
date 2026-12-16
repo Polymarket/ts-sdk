@@ -28,14 +28,19 @@ import {
   PerpsOrderUpdateSchema,
 } from '../perps/orders';
 import { PerpsUint64Schema } from '../perps/push';
-import { type EpochMilliseconds, EpochMillisecondsSchema } from '../shared';
+import {
+  type BigIntString,
+  type EpochMilliseconds,
+  EpochMillisecondsSchema,
+} from '../shared';
 
 // Notifications carry a bounded inbox sequence inside the native account feed.
 const NotificationSequenceSchema = z
   .number()
   .int()
   .nonnegative()
-  .transform(String);
+  .transform(String)
+  .pipe(PerpsUint64Schema);
 
 // Wire ets is an unsigned epoch-ms value; zero attests no event horizon.
 const PerpsEventHorizonSchema = EpochMillisecondsSchema.refine(
@@ -236,7 +241,7 @@ function perpsSessionEventSchema<
   type: TType,
   channel: TChannel,
   payload: TPayload,
-  sequenceSchema: z.ZodType<string> = PerpsUint64Schema,
+  sequenceSchema: z.ZodType<BigIntString> = PerpsUint64Schema,
 ) {
   return PerpsSessionUpdateEnvelopeSchema.extend({
     ch: z.literal(channel),
@@ -246,7 +251,7 @@ function perpsSessionEventSchema<
     const event = message as {
       ch: TChannel;
       data: z.output<TPayload>;
-      sq: string;
+      sq: BigIntString;
       ts: number;
       ets: EpochMilliseconds | null;
     };
@@ -496,8 +501,8 @@ export type PerpsResyncEvent =
       /** Local recovery has no attested event horizon. */
       eventTimestamp?: never;
       channel?: string;
-      previousSequence?: string;
-      sequence?: string;
+      previousSequence?: BigIntString;
+      sequence?: BigIntString;
     }
   | (z.infer<typeof PerpsNotificationsResyncFrameSchema> & {
       previousSequence?: never;
