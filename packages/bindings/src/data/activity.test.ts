@@ -33,7 +33,10 @@ function activityRow(overrides: Record<string, unknown>) {
 }
 
 describe('ActivitySchema', () => {
-  it('normalizes ordinary trade assets without assuming the protocol', () => {
+  it.each([
+    'normalization-event',
+    '',
+  ])('normalizes an ordinary trade with event_slug %j', (eventSlug) => {
     const assetId = '456';
     const activity = ActivitySchema.parse(
       activityRow({
@@ -48,7 +51,7 @@ describe('ActivitySchema', () => {
         outcome_index: 0,
         title: 'Will this normalize?',
         slug: 'will-this-normalize',
-        event_slug: 'normalization-event',
+        event_slug: eventSlug,
       }),
     );
 
@@ -57,6 +60,7 @@ describe('ActivitySchema', () => {
       isCombo: false,
       assetId,
       tokenId: assetId,
+      eventSlug: eventSlug || undefined,
       shares: '10',
       amount: '5',
       timestamp: 1_700_000_000_000,
