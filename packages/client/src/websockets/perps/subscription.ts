@@ -1,14 +1,17 @@
 import {
+  PerpsBboEventSchema,
   type PerpsMarketDataEvent,
-  PerpsMarketDataEventSchema,
+  PerpsStatisticEventSchema,
+  PerpsTickerEventSchema,
 } from '@polymarket/bindings/subscriptions';
 import { invariant } from '@polymarket/types';
+import { z } from 'zod';
 import type {
   PerpsMarketDataSubscription,
   SubscriptionHandle,
 } from '../../actions/subscriptions';
+import { UnexpectedResponseError } from '../../errors';
 import { createSubscriptionHandle } from '../handle';
-import { PerpsWebSocketHeartbeat } from '../heartbeat';
 import {
   ReconnectScheduler,
   WebSocketConnection,
@@ -56,9 +59,8 @@ export class PerpsSubscriptionManager
   readonly #url: string;
   #closing: Promise<void> | undefined;
   #nextRequestId = 1;
-  readonly #connection = new WebSocketConnection({
-    heartbeat: new PerpsWebSocketHeartbeat(),
-  });
+  readonly #connection = new WebSocketConnection();
+  readonly #commands = new Map<string, number>();
   readonly #reconnectScheduler = new ReconnectScheduler();
   readonly #subscriptions = new SubscriptionRegistry<
     PerpsMarketDataSubscription,
@@ -80,6 +82,15 @@ export class PerpsSubscriptionManager
   async subscribe(
     subscription: PerpsMarketDataSubscription,
   ): Promise<SubscriptionHandle<PerpsMarketDataEvent>> {
+    if (
+      subscription.topic === 'perps.book' ||
+      subscription.topic === 'perps.candles' ||
+      subscription.topic === 'perps.trades'
+    ) {
+      throw new UnexpectedResponseError(
+        `Cannot price ${subscription.topic} without the instrument precision at the publication sequence.`,
+      );
+    }
     const { change, entry } = this.#subscriptions.add(subscription, {
       matches: matcherFor(subscription),
     });
@@ -131,6 +142,7 @@ export class PerpsSubscriptionManager
   async #shutdown(): Promise<void> {
     this.#reconnectScheduler.stop();
     this.#subscriptions.endAll();
+    this.#commands.clear();
 
     await this.#connection.close();
   }
@@ -141,20 +153,63 @@ export class PerpsSubscriptionManager
       onError: () => this.#onConnectionError(),
       onMessage: (message) => this.#onConnectionMessage(message),
       onOpen: () => this.#onConnectionOpen(),
+      protocol: 'matchbox-push-v0',
       headers: this.#headers,
       url: this.#url,
     });
   }
 
   #onConnectionOpen(): void {
+    this.#commands.clear();
     this.#reconnectScheduler.resetBackoff();
     this.#sendSubscribeFrame(Array.from(this.#subscriptions.serverState()));
   }
 
   #onConnectionMessage(message: unknown): void {
-    const parsed = PerpsMarketDataEventSchema.safeParse(message);
-    if (!parsed.success) return;
-    this.#subscriptions.dispatch(parsed.data);
+    const control = ControlSchema.safeParse(message);
+    if (control.success) {
+      const frame = control.data;
+      if (frame.type === 'gap' && frame.action === 'resubscribe') {
+        for (const channel of this.#subscriptions.serverState())
+          this.#sendCommand('resync', channel);
+        return;
+      }
+      const channel = Array.from(this.#commands).find(
+        ([, id]) => id === frame.request_id,
+      )?.[0];
+      if (channel === undefined) return;
+      if (frame.type === 'resync_required') {
+        this.#sendCommand('resync', channel);
+      } else if (
+        frame.type === 'selector' &&
+        frame.coverage?.some((row) => row.coverage !== 'local')
+      ) {
+        this.#fail(
+          channel,
+          'Market coverage is incomplete on the configured Perps endpoint.',
+        );
+      } else if (
+        frame.type === 'redirect' ||
+        (frame.type === 'error' && !pendingCodes.has(frame.code ?? ''))
+      ) {
+        this.#fail(
+          channel,
+          `Perps subscription refused (${frame.code ?? frame.type}).`,
+        );
+      }
+      return;
+    }
+    const parsed = DisplayEventSchema.safeParse(message);
+    if (parsed.success) this.#subscriptions.dispatch(parsed.data);
+  }
+
+  #fail(channel: string, message: string): void {
+    this.#subscriptions.failWhere(
+      (spec) => channelFor(spec) === channel,
+      new UnexpectedResponseError(message),
+    );
+    this.#sendCommand('unsubscribe', channel);
+    if (!this.#subscriptions.hasActiveSubscriptions()) void this.close();
   }
 
   #onConnectionLost(): void {
@@ -169,21 +224,23 @@ export class PerpsSubscriptionManager
   }
 
   #sendSubscribeFrame(channels: readonly string[]): void {
-    if (channels.length === 0) return;
-    this.#connection.send(this.#buildChannelFrame('sub', channels));
+    for (const channel of channels) this.#sendCommand('subscribe', channel);
   }
 
   #sendUnsubscribeFrame(channels: readonly string[]): void {
-    if (channels.length === 0) return;
-    this.#connection.send(this.#buildChannelFrame('unsub', channels));
+    for (const channel of channels) this.#sendCommand('unsubscribe', channel);
   }
 
-  #buildChannelFrame(req: 'sub' | 'unsub', channels: readonly string[]) {
-    return {
-      id: this.#nextRequestId++,
-      req,
-      chs: channels,
-    };
+  #sendCommand(op: 'subscribe' | 'unsubscribe' | 'resync', key: string): void {
+    const [name, market, interval] = key.split('::');
+    const selector =
+      name === 'book' || market === 'all'
+        ? { channel: key }
+        : { channel: name, market: Number(market), interval };
+    const id = this.#nextRequestId++;
+    if (op === 'unsubscribe') this.#commands.delete(key);
+    else this.#commands.set(key, id);
+    this.#connection.send({ op, ...selector, request_id: id });
   }
 
   #scheduleReconnect(): void {
@@ -197,50 +254,9 @@ export class PerpsSubscriptionManager
 function derivePerpsSubscriptionServerState(
   entries: Iterable<PerpsSubscriptionEntry>,
 ): PerpsSubscriptionServerState {
-  const channels = new Set<string>();
-  const tickerInstrumentIds = new Set<number>();
-  const statisticInstrumentIds = new Set<number>();
-  let subscribeAllTickers = false;
-  let subscribeAllStatistics = false;
-
-  for (const { subscription } of entries) {
-    switch (subscription.topic) {
-      case 'perps.tickers':
-        if (subscription.instrumentId === undefined) {
-          subscribeAllTickers = true;
-        } else {
-          tickerInstrumentIds.add(subscription.instrumentId);
-        }
-        break;
-      case 'perps.statistics':
-        if (subscription.instrumentId === undefined) {
-          subscribeAllStatistics = true;
-        } else {
-          statisticInstrumentIds.add(subscription.instrumentId);
-        }
-        break;
-      default:
-        channels.add(channelFor(subscription));
-    }
-  }
-
-  if (subscribeAllTickers) {
-    channels.add('tickers::all');
-  } else {
-    for (const instrumentId of tickerInstrumentIds) {
-      channels.add(`tickers::${instrumentId}`);
-    }
-  }
-
-  if (subscribeAllStatistics) {
-    channels.add('statistics::all');
-  } else {
-    for (const instrumentId of statisticInstrumentIds) {
-      channels.add(`statistics::${instrumentId}`);
-    }
-  }
-
-  return channels;
+  return new Set(
+    Array.from(entries, (entry) => channelFor(entry.subscription)),
+  );
 }
 
 function channelsAdded(
@@ -266,7 +282,7 @@ function channelFor(subscription: PerpsMarketDataSubscription): string {
     case 'perps.book':
       return `book::${subscription.instrumentId}`;
     case 'perps.candles':
-      return `klines::${subscription.instrumentId}::${subscription.interval}`;
+      return `candles::${subscription.instrumentId}::${subscription.interval}`;
     case 'perps.tickers':
       return subscription.instrumentId === undefined
         ? 'tickers::all'
@@ -312,3 +328,25 @@ function matcherFor(
     }
   }
 }
+
+const pendingCodes = new Set([
+  'funding_unavailable',
+  'last_unavailable',
+  'statistics_pending',
+]);
+const ControlSchema = z.object({
+  type: z.enum(['gap', 'resync_required', 'selector', 'error', 'redirect']),
+  schema: z.literal(0),
+  action: z.string().optional(),
+  code: z.string().optional(),
+  request_id: z.number().int().optional(),
+  coverage: z
+    .array(z.object({ coverage: z.enum(['local', 'unassigned', 'redirect']) }))
+    .optional(),
+});
+
+const DisplayEventSchema = z.union([
+  PerpsBboEventSchema,
+  PerpsTickerEventSchema,
+  PerpsStatisticEventSchema,
+]);

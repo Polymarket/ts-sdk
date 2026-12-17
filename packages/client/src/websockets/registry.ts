@@ -99,6 +99,18 @@ export class SubscriptionRegistry<
     return this.#entries.size > 0;
   }
 
+  failWhere(
+    matches: (subscription: TSubscription) => boolean,
+    error: Error,
+  ): void {
+    for (const entry of this.#entries) {
+      if (matches(entry.subscription)) {
+        this.#entries.delete(entry);
+        entry.subscriber.queue.end(error);
+      }
+    }
+  }
+
   endAll(error?: Error): void {
     for (const { subscriber } of this.#entries) {
       subscriber.queue.end(error);

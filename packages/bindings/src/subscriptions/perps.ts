@@ -5,24 +5,14 @@ import {
   PerpsPortfolioSchema,
 } from '../perps/account';
 import { PerpsBuilderEarningSchema } from '../perps/builders';
-import {
-  PerpsInstrumentIdSchema,
-  type PerpsKlineInterval,
-  PerpsOrderIdSchema,
-  PerpsUint64Schema,
-} from '../perps/common';
+import { PerpsOrderIdSchema, PerpsUint64Schema } from '../perps/common';
 import {
   PerpsDepositUpdateSchema,
   PerpsWithdrawalUpdateSchema,
 } from '../perps/funds';
-import {
-  PerpsBboUpdateSchema,
-  PerpsBookUpdateSchema,
-  PerpsCandleSchema,
-  PerpsPublicTradeUpdateSchema,
-  PerpsStatisticUpdateSchema,
-  PerpsTickerEntrySchema,
-} from '../perps/market';
+
+export * from './perps-market';
+
 import { PerpsNotificationSchema } from '../perps/notifications';
 import {
   PerpsAccountFillUpdateSchema,
@@ -47,14 +37,6 @@ const PerpsEventHorizonSchema = EpochMillisecondsSchema.refine(
   (value) => value >= 0,
 ).transform((value) => (value === 0 ? null : value));
 
-const TradesChannelSchema = z.string().regex(/^trades::\d+$/);
-const BboChannelSchema = z.string().regex(/^bbo::\d+$/);
-const BookChannelSchema = z.string().regex(/^book::\d+$/);
-const TickersChannelSchema = z.string().regex(/^tickers::(all|\d+)$/);
-const StatisticsChannelSchema = z.string().regex(/^statistics::(all|\d+)$/);
-const CandlesChannelSchema = z
-  .string()
-  .regex(/^klines::\d+::(1m|5m|15m|1h|4h|1d|1w)$/);
 const TpslChannelSchema = z.string().regex(/^tpsl::\d+$/);
 const PerpsSessionChannelSchema = z.enum([
   'balances',
@@ -72,162 +54,6 @@ const PerpsUpdateEnvelopeSchema = z.object({
   ets: PerpsEventHorizonSchema,
   sq: PerpsUint64Schema,
 });
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export const PerpsTradeEventSchema = PerpsUpdateEnvelopeSchema.extend({
-  ch: TradesChannelSchema,
-  data: z.array(PerpsPublicTradeUpdateSchema),
-}).transform(({ ch, ts, ets, sq, data }) => ({
-  topic: 'perps.trades' as const,
-  type: 'trade' as const,
-  channel: ch,
-  timestamp: ts,
-  /** Newest reflected event time; null means the event horizon is unknown. */
-  eventTimestamp: ets,
-  sequence: sq,
-  payload: data,
-}));
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export type PerpsTradeEvent = z.infer<typeof PerpsTradeEventSchema>;
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export const PerpsBboEventSchema = PerpsUpdateEnvelopeSchema.extend({
-  ch: BboChannelSchema,
-  data: PerpsBboUpdateSchema,
-}).transform(({ ch, ts, ets, sq, data }) => ({
-  topic: 'perps.bbo' as const,
-  type: 'bbo' as const,
-  channel: ch,
-  timestamp: ts,
-  /** Newest reflected event time; null means the event horizon is unknown. */
-  eventTimestamp: ets,
-  sequence: sq,
-  payload: data,
-}));
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export type PerpsBboEvent = z.infer<typeof PerpsBboEventSchema>;
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export const PerpsBookEventSchema = PerpsUpdateEnvelopeSchema.extend({
-  ch: BookChannelSchema,
-  data: PerpsBookUpdateSchema,
-}).transform(({ ch, ts, ets, sq, data }) => ({
-  topic: 'perps.book' as const,
-  type: 'book' as const,
-  channel: ch,
-  timestamp: ts,
-  /** Newest reflected event time; null means the event horizon is unknown. */
-  eventTimestamp: ets,
-  sequence: sq,
-  payload: {
-    instrumentId: instrumentIdFromChannel(ch),
-    ...data,
-  },
-}));
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export type PerpsBookEvent = z.infer<typeof PerpsBookEventSchema>;
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export const PerpsTickerEventSchema = PerpsUpdateEnvelopeSchema.extend({
-  ch: TickersChannelSchema,
-  data: PerpsTickerEntrySchema,
-}).transform(({ ch, ts, ets, sq, data }) => ({
-  topic: 'perps.tickers' as const,
-  type: 'ticker' as const,
-  channel: ch,
-  timestamp: ts,
-  /** Newest reflected event time; null means the event horizon is unknown. */
-  eventTimestamp: ets,
-  sequence: sq,
-  payload: data,
-}));
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export type PerpsTickerEvent = z.infer<typeof PerpsTickerEventSchema>;
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export const PerpsStatisticEventSchema = PerpsUpdateEnvelopeSchema.extend({
-  ch: StatisticsChannelSchema,
-  data: PerpsStatisticUpdateSchema,
-}).transform(({ ch, ts, ets, sq, data }) => ({
-  topic: 'perps.statistics' as const,
-  type: 'statistic' as const,
-  channel: ch,
-  timestamp: ts,
-  /** Newest reflected event time; null means the event horizon is unknown. */
-  eventTimestamp: ets,
-  sequence: sq,
-  payload: data,
-}));
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export type PerpsStatisticEvent = z.infer<typeof PerpsStatisticEventSchema>;
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export const PerpsCandleEventSchema = PerpsUpdateEnvelopeSchema.extend({
-  ch: CandlesChannelSchema,
-  data: z.array(PerpsCandleSchema),
-}).transform(({ ch, ts, ets, sq, data }) => ({
-  topic: 'perps.candles' as const,
-  type: 'candle' as const,
-  channel: ch,
-  timestamp: ts,
-  /** Newest reflected event time; null means the event horizon is unknown. */
-  eventTimestamp: ets,
-  sequence: sq,
-  payload: {
-    instrumentId: instrumentIdFromChannel(ch),
-    interval: candleIntervalFromChannel(ch),
-    candles: data,
-  },
-}));
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export type PerpsCandleEvent = z.infer<typeof PerpsCandleEventSchema>;
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export const PerpsMarketDataEventSchema = z.union([
-  PerpsTradeEventSchema,
-  PerpsBboEventSchema,
-  PerpsBookEventSchema,
-  PerpsTickerEventSchema,
-  PerpsStatisticEventSchema,
-  PerpsCandleEventSchema,
-]);
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export type PerpsMarketDataEvent = z.infer<typeof PerpsMarketDataEventSchema>;
 
 const PerpsSessionUpdateEnvelopeSchema = PerpsUpdateEnvelopeSchema.extend({
   ch: PerpsSessionChannelSchema,
@@ -512,13 +338,3 @@ export type PerpsResyncEvent =
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
 export type PerpsSessionEvent = PerpsSessionUpdateEvent | PerpsResyncEvent;
-
-function instrumentIdFromChannel(channel: string) {
-  const [, rawInstrumentId] = channel.split('::');
-  return PerpsInstrumentIdSchema.parse(Number(rawInstrumentId));
-}
-
-function candleIntervalFromChannel(channel: string) {
-  const [, , interval] = channel.split('::');
-  return interval as Exclude<PerpsKlineInterval, PerpsKlineInterval.OneSecond>;
-}

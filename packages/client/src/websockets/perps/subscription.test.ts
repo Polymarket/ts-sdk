@@ -11,12 +11,7 @@ import {
   vi,
 } from 'vitest';
 import { production } from '../../environments';
-import {
-  captureConnection,
-  collectFrames,
-  expectDropsUnknownFrame,
-  waitForNextEvent,
-} from '../testing';
+import { captureConnection, collectFrames, waitForNextEvent } from '../testing';
 import { PerpsSubscriptionManager } from './subscription';
 
 const perpsSubscriptions = ws.link(production.perps.accountWs);
@@ -41,181 +36,182 @@ describe('PerpsSubscriptionManager', () => {
     server.close();
   });
 
-  it('adds and removes upstream channels on the shared socket', async () => {
+  it('shares a socket for all-market and specific handles and sends one native command per selector', async () => {
     const frames = collectFrames(server, perpsSubscriptions);
-
-    const tradesHandle = await manager.subscribe({
+    const single = await manager.subscribe({
       instrumentId: 1,
-      topic: 'perps.trades',
-    });
-    await manager.subscribe({
-      interval: PerpsKlineInterval.OneMinute,
-      instrumentId: 1,
-      topic: 'perps.candles',
-    });
-
-    await vi.waitFor(() => {
-      expect(frames).toEqual([
-        { id: expect.any(Number), req: 'sub', chs: ['trades::1'] },
-        { id: expect.any(Number), req: 'sub', chs: ['klines::1::1m'] },
-      ]);
-    });
-
-    frames.length = 0;
-    await tradesHandle.close();
-    expect(frames).toEqual([
-      { id: expect.any(Number), req: 'unsub', chs: ['trades::1'] },
-    ]);
-  });
-
-  it('replaces broad ticker channels with specific channels when needed', async () => {
-    const frames = collectFrames(server, perpsSubscriptions);
-
-    await manager.subscribe({ instrumentId: 1, topic: 'perps.tickers' });
-    const allTickersHandle = await manager.subscribe({
       topic: 'perps.tickers',
     });
-
-    await vi.waitFor(() => {
+    await manager.subscribe({ topic: 'perps.tickers' });
+    await manager.subscribe({ topic: 'perps.statistics' });
+    const duplicate = await manager.subscribe({ topic: 'perps.tickers' });
+    await duplicate.close();
+    await single.close();
+    await vi.waitFor(() =>
       expect(frames).toEqual([
-        { id: expect.any(Number), req: 'sub', chs: ['tickers::1'] },
-        { id: expect.any(Number), req: 'sub', chs: ['tickers::all'] },
-        { id: expect.any(Number), req: 'unsub', chs: ['tickers::1'] },
-      ]);
-    });
-
-    frames.length = 0;
-    await allTickersHandle.close();
-    expect(frames).toEqual([
-      { id: expect.any(Number), req: 'sub', chs: ['tickers::1'] },
-      { id: expect.any(Number), req: 'unsub', chs: ['tickers::all'] },
-    ]);
+        {
+          request_id: expect.any(Number),
+          op: 'subscribe',
+          channel: 'tickers',
+          market: 1,
+        },
+        {
+          request_id: expect.any(Number),
+          op: 'subscribe',
+          channel: 'tickers::all',
+        },
+        {
+          request_id: expect.any(Number),
+          op: 'subscribe',
+          channel: 'statistics::all',
+        },
+        {
+          request_id: expect.any(Number),
+          op: 'unsubscribe',
+          channel: 'tickers',
+          market: 1,
+        },
+      ]),
+    );
   });
 
-  it.each([
-    0, 1_699_999_999_000,
-  ])('normalizes and fans out matching book updates with horizon %s', async (horizon) => {
+  it('delivers a ready statistic after the cold pending control and drops v1 frames', async () => {
     const connection = captureConnection(server, perpsSubscriptions);
-
     const handle = await manager.subscribe({
+      topic: 'perps.statistics',
       instrumentId: 1,
-      topic: 'perps.book',
     });
     const next = waitForNextEvent(handle);
-
     await connection.send({
-      ch: 'book::1',
-      data: {
-        a: [['101', '2']],
-        b: [['100', '1']],
-      },
-      ets: horizon,
-      sq: '10',
-      ts: 1_700_000_000_000,
+      schema: 0,
+      type: 'error',
+      code: 'statistics_pending',
+      market: 1,
+      seq: '5',
+      ch: 'statistics::1',
     });
-
-    await expect(next).resolves.toMatchObject({
-      done: false,
-      value: {
-        payload: {
-          asks: [{ price: '101', quantity: '2' }],
-          bids: [{ price: '100', quantity: '1' }],
-          instrumentId: 1,
-        },
-        sequence: '10',
-        timestamp: 1_700_000_000_000,
-        eventTimestamp: horizon === 0 ? null : horizon,
-        topic: 'perps.book',
-        type: 'book',
-      },
-    });
-  });
-
-  it('drops unknown frames without closing the shared socket', async () => {
-    await expectDropsUnknownFrame({
-      // Request acknowledgements echo the request id and are expected
-      // control frames; they must not produce events either.
-      expectedControlFrames: [{ id: 7, ret: 'ok' }],
-      expectedEvent: { topic: 'perps.book', type: 'book' },
-      link: perpsSubscriptions,
-      server,
-      subscribe: async () => {
-        const observedManager = new PerpsSubscriptionManager({
-          url: production.perps.accountWs,
-        });
-        const events = await observedManager.subscribe({
-          instrumentId: 1,
-          topic: 'perps.book',
-        });
-        return { close: () => observedManager.close(), events };
-      },
-      unknownFrame: {
-        ch: 'future_channel::1',
-        data: { hello: 'world' },
-        ets: 1_699_999_999_000,
-        sq: '1',
-        ts: 1_700_000_000_000,
-      },
-      validFrame: {
-        ch: 'book::1',
-        data: {
-          a: [['101', '2']],
-          b: [['100', '1']],
-        },
-        ets: 1_699_999_999_000,
-        sq: '10',
-        ts: 1_700_000_000_000,
-      },
-    });
-  });
-
-  it('emits one event for a batched trade frame', async () => {
-    const connection = captureConnection(server, perpsSubscriptions);
-
-    const handle = await manager.subscribe({
-      instrumentId: 1,
-      topic: 'perps.trades',
-    });
-
     await connection.send({
-      ch: 'trades::1',
-      data: [
-        {
-          tid: '1',
-          iid: 1,
-          side: 'long',
-          p: '100',
-          qty: '1',
-          ts: 1_700_000_000_000,
-          hash: `0x${'a'.repeat(64)}`,
-        },
-        {
-          tid: '2',
-          iid: 1,
-          side: 'short',
-          p: '101',
-          qty: '2',
-          ts: 1_700_000_000_001,
-          hash: `0x${'b'.repeat(64)}`,
-        },
-      ],
-      ets: 1_699_999_999_000,
+      ch: 'statistics::1',
+      data: { iid: 1, vol: '99', open: '1', klines: [] },
       sq: '5',
-      ts: 1_700_000_000_002,
+      ts: 0,
+      ets: 0,
     });
+    await connection.send({
+      schema: 0,
+      type: 'statistics',
+      wal_identity: '1',
+      ch: 'statistics::1',
+      market: 1,
+      data: { iid: 1, vol: '7.1', open: '1', klines: [] },
+      sq: '6',
+      ts: 1,
+      ets: null,
+    });
+    await expect(next).resolves.toMatchObject({
+      value: {
+        topic: 'perps.statistics',
+        payload: { volume: '7.1' },
+        sequence: '6',
+      },
+    });
+  });
 
-    for await (const event of handle) {
-      expect(event).toMatchObject({
-        payload: [
-          { instrumentId: 1, price: '100', side: 'long', tradeId: '1' },
-          { instrumentId: 1, price: '101', side: 'short', tradeId: '2' },
-        ],
-        sequence: '5',
-        topic: 'perps.trades',
-        type: 'trade',
-      });
-      break;
+  it('resyncs active selectors after a gap', async () => {
+    const frames: Record<string, unknown>[] = [];
+    server.use(
+      perpsSubscriptions.addEventListener('connection', ({ client }) => {
+        client.addEventListener('message', (event) => {
+          const frame = JSON.parse(String(event.data));
+          frames.push(frame);
+          if (frame.op === 'subscribe')
+            client.send(
+              JSON.stringify({ schema: 0, type: 'gap', action: 'resubscribe' }),
+            );
+        });
+      }),
+    );
+    await manager.subscribe({ topic: 'perps.bbo', instrumentId: 2 });
+    await vi.waitFor(() =>
+      expect(frames).toEqual(
+        ['subscribe', 'resync'].map((op) => ({
+          op,
+          channel: 'bbo',
+          market: 2,
+          request_id: expect.any(Number),
+        })),
+      ),
+    );
+  });
+
+  it('reports incomplete all-market coverage on the affected handle', async () => {
+    server.use(
+      perpsSubscriptions.addEventListener('connection', ({ client }) => {
+        client.addEventListener('message', (event) => {
+          const frame = JSON.parse(String(event.data));
+          if (frame.channel === 'tickers::all' && frame.op === 'subscribe')
+            client.send(
+              JSON.stringify({
+                schema: 0,
+                type: 'selector',
+                request_id: frame.request_id,
+                coverage: [{ market: 4, coverage: 'redirect' }],
+              }),
+            );
+        });
+      }),
+    );
+    await manager.subscribe({ topic: 'perps.bbo', instrumentId: 1 });
+    const all = await manager.subscribe({ topic: 'perps.tickers' });
+    await expect(waitForNextEvent(all)).rejects.toThrow(
+      'coverage is incomplete',
+    );
+  });
+
+  it('requires the negotiated public protocol', async () => {
+    const offers: string[] = [];
+    class NoEcho extends EventTarget {
+      static readonly OPEN = 1;
+      static readonly CLOSED = 3;
+      readyState = 0;
+      readonly protocol = '';
+      constructor(_url: string, protocol: string) {
+        super();
+        offers.push(protocol);
+        queueMicrotask(() => {
+          this.readyState = 1;
+          this.dispatchEvent(new Event('open'));
+        });
+      }
+      close() {
+        this.readyState = 3;
+        this.dispatchEvent(new Event('close'));
+      }
     }
+    vi.stubGlobal('WebSocket', NoEcho);
+    try {
+      await expect(
+        manager.subscribe({ topic: 'perps.bbo', instrumentId: 1 }),
+      ).rejects.toThrow('negotiate');
+      expect(offers).toEqual(['matchbox-push-v0']);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps the three native-unit topics pending a retail scale witness', async () => {
+    for (const subscription of [
+      { topic: 'perps.book', instrumentId: 1 },
+      { topic: 'perps.trades', instrumentId: 1 },
+      {
+        topic: 'perps.candles',
+        instrumentId: 1,
+        interval: PerpsKlineInterval.OneMinute,
+      },
+    ] as const)
+      await expect(manager.subscribe(subscription)).rejects.toThrow(
+        'precision',
+      );
   });
 
   it('reconnects and resubscribes active channels after an unexpected close', {
@@ -241,7 +237,12 @@ describe('PerpsSubscriptionManager', () => {
 
     await vi.waitFor(() => {
       expect(connectionFrames[0] ?? []).toEqual([
-        { id: expect.any(Number), req: 'sub', chs: ['bbo::1'] },
+        {
+          request_id: expect.any(Number),
+          op: 'subscribe',
+          channel: 'bbo',
+          market: 1,
+        },
       ]);
     });
 
@@ -250,7 +251,12 @@ describe('PerpsSubscriptionManager', () => {
 
     await vi.waitFor(() => {
       expect(connectionFrames[1] ?? []).toEqual([
-        { id: expect.any(Number), req: 'sub', chs: ['bbo::1'] },
+        {
+          request_id: expect.any(Number),
+          op: 'subscribe',
+          channel: 'bbo',
+          market: 1,
+        },
       ]);
     });
   });
