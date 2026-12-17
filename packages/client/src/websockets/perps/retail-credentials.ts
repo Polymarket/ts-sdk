@@ -1,7 +1,6 @@
 import { blake3 } from '@noble/hashes/blake3';
 import { concatBytes, hexToBytes, utf8ToBytes } from '@noble/hashes/utils';
 import {
-  type Ed25519PrivateKey,
   PerpsAccountIdSchema,
   PerpsAccountResolutionSchema,
   type PerpsAuthDomain,
@@ -10,6 +9,7 @@ import {
   PerpsUint64Schema,
 } from '@polymarket/bindings/perps';
 import {
+  type Ed25519PrivateKey,
   type EvmAddress,
   expectEvmAddress,
   expectEvmSignature,

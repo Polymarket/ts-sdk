@@ -1,5 +1,6 @@
 import type {
   BigIntString,
+  Ed25519PrivateKey,
   EvmSignature,
   HexString,
   Tagged,
@@ -10,7 +11,7 @@ import { EvmAddressSchema } from '../shared';
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
 export type PerpsAccountId = Tagged<number, 'PerpsAccountId'>;
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
-export type Ed25519PrivateKey = Tagged<HexString, 'Ed25519PrivateKey'>;
+export type { Ed25519PrivateKey };
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
 export type PerpsSessionDelegation = {
   privateKey: Ed25519PrivateKey;
