@@ -1,4 +1,4 @@
-import type { PrivateKey } from '@polymarket/types';
+import type { PrivateKey, Tagged } from '@polymarket/types';
 import { z } from 'zod';
 import {
   type BaseUnits,
@@ -11,8 +11,6 @@ import {
   toDecimalString,
 } from '../shared';
 import { PerpsUint64Schema } from './push';
-
-type Tagged<T, Tag extends string> = T & { readonly __tag: Tag };
 
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
