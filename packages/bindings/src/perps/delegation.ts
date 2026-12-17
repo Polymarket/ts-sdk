@@ -1,11 +1,16 @@
-import type { EvmSignature, HexString, Tagged } from '@polymarket/types';
+import type {
+  Ed25519PrivateKey,
+  EvmSignature,
+  HexString,
+  Tagged,
+} from '@polymarket/types';
 import { z } from 'zod';
 import { EvmAddressSchema } from '../shared';
 
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
 export type PerpsAccountId = Tagged<number, 'PerpsAccountId'>;
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
-export type Ed25519PrivateKey = Tagged<HexString, 'Ed25519PrivateKey'>;
+export type { Ed25519PrivateKey };
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
 export type PerpsSessionDelegation = {
   privateKey: Ed25519PrivateKey;
