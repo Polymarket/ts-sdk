@@ -78,14 +78,16 @@ export const PerpsPortfolioPositionSchema = z
     initial_margin: DecimalStringSchema,
     maintenance_margin: DecimalStringSchema,
     position_value: DecimalStringSchema,
-    liquidation_price: DecimalStringSchema,
+    liquidation_price: DecimalStringSchema.nullable(),
     unrealized_pnl: DecimalStringSchema,
     return_on_equity: DecimalStringSchema,
     cumulative_funding: DecimalStringSchema,
     adl_index: z.preprocess(
       (tier) =>
         typeof tier === 'string' && /^[0-3]$/.test(tier) ? Number(tier) : tier,
-      z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]),
+      z
+        .union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)])
+        .nullable(),
     ),
   })
   .transform((position) => ({
@@ -98,11 +100,12 @@ export const PerpsPortfolioPositionSchema = z
     initialMargin: position.initial_margin,
     maintenanceMargin: position.maintenance_margin,
     positionValue: position.position_value,
+    /** Null when the liquidation price is unavailable for this position. */
     liquidationPrice: position.liquidation_price,
     unrealizedPnl: position.unrealized_pnl,
     returnOnEquity: position.return_on_equity,
     cumulativeFunding: position.cumulative_funding,
-    /** Auto-deleveraging risk tier; higher values indicate higher risk. */
+    /** Auto-deleveraging risk tier. Higher values indicate higher risk. Null when unavailable. */
     adlIndex: position.adl_index,
   }));
 

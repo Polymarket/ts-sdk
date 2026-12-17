@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { PerpsPortfolioUpdateEventSchema } from '../subscriptions/perps';
 import { PerpsPortfolioSchema } from './account';
+import { accountPublicationEvents } from './account-publication';
+import { PerpsAccountPublicationSchema } from './push';
 
 const portfolio = {
   positions: [
@@ -53,12 +55,71 @@ describe('Perps portfolio risk data', () => {
     expect(update.payload).toEqual(snapshot);
   });
 
+  it.each([
+    { adl: null, price: '80' },
+    { adl: '0', price: null },
+    { adl: null, price: null },
+  ])('delivers positions with ADL $adl and liquidation price $price in snapshots and updates', ({
+    adl,
+    price,
+  }) => {
+    const { margin, positions, ...common } = portfolio;
+    const facts = {
+      ...common,
+      equity: margin.total_account_value,
+      available_order_margin: margin.available_order_margin,
+      initial_margin: margin.total_initial_margin,
+      maintenance_margin: margin.total_maintenance_margin,
+      total_position_value: margin.total_position_value,
+      positions: positions.map(
+        ({ instrument_id, cumulative_funding, ...position }) => ({
+          ...position,
+          market: instrument_id,
+          accumulated_funding: cumulative_funding,
+          adl_index: adl,
+          liquidation_price: price,
+        }),
+      ),
+    };
+    for (const delivery of [
+      { delivery: 'snapshot', orders: [], balances: [], portfolio: facts },
+      { delivery: 'changes', changes: [{ family: 'portfolio', facts }] },
+    ]) {
+      const frame = PerpsAccountPublicationSchema.parse({
+        account: 1,
+        generation_id: 'test',
+        wal_identity: '1',
+        seq: '2',
+        timestamp: portfolio.timestamp,
+        ...delivery,
+      });
+      expect(accountPublicationEvents(frame)).toMatchObject([
+        {
+          type: 'portfolio',
+          payload: {
+            positions: [
+              {
+                instrumentId: 1,
+                size: '1',
+                adlIndex: adl === null ? null : 0,
+                liquidationPrice: price,
+              },
+            ],
+          },
+        },
+      ]);
+    }
+  });
+
   it('rejects absent risk data instead of inventing account values', () => {
     const { fee_tier: _feeTier, ...missingTier } = portfolio;
     const { available_order_margin: _available, ...missingAvailable } =
       portfolio.margin;
     const missingAdlIndexes = portfolio.positions.map(
       ({ adl_index: _adlIndex, ...position }) => position,
+    );
+    const missingLiquidationPrices = portfolio.positions.map(
+      ({ liquidation_price: _price, ...position }) => position,
     );
 
     expect(PerpsPortfolioSchema.safeParse(missingTier).success).toBe(false);
@@ -70,6 +131,12 @@ describe('Perps portfolio risk data', () => {
       PerpsPortfolioSchema.safeParse({
         ...portfolio,
         positions: missingAdlIndexes,
+      }).success,
+    ).toBe(false);
+    expect(
+      PerpsPortfolioSchema.safeParse({
+        ...portfolio,
+        positions: missingLiquidationPrices,
       }).success,
     ).toBe(false);
   });

@@ -197,7 +197,7 @@ describe('session notification recovery', () => {
 });
 
 describe('session portfolio risk data', () => {
-  it('exposes exact collateral and ADL tiers through reads and the iterator', () => {
+  it('exposes exact collateral and nullable position risk fields through reads and the iterator', () => {
     async function read(session: PerpsSession) {
       const portfolio = await session.fetchPortfolio();
       expectTypeOf(
@@ -205,7 +205,10 @@ describe('session portfolio risk data', () => {
       ).toEqualTypeOf<DecimalString>();
       expectTypeOf(portfolio.feeTier).toEqualTypeOf<number>();
       for (const position of portfolio.positions) {
-        expectTypeOf(position.adlIndex).toEqualTypeOf<0 | 1 | 2 | 3>();
+        expectTypeOf(position.adlIndex).toEqualTypeOf<0 | 1 | 2 | 3 | null>();
+        expectTypeOf(
+          position.liquidationPrice,
+        ).toEqualTypeOf<DecimalString | null>();
       }
       for await (const event of session) {
         if (event.type === 'portfolio') {

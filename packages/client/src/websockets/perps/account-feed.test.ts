@@ -244,7 +244,16 @@ describe('Perps account feed', () => {
         ...envelope,
         seq: '44',
         delivery: 'snapshot',
-        portfolio: { positions: [{ market: 7, entry_price: '120' }] },
+        portfolio: {
+          positions: [
+            {
+              market: 7,
+              entry_price: '120',
+              liquidation_price: '50',
+              adl_index: '2',
+            },
+          ],
+        },
       });
       const delta = {
         ...envelope,
@@ -266,13 +275,13 @@ describe('Perps account feed', () => {
               '10',
               '5',
               '110',
-              '50',
+              null,
               '2',
               '0.1',
               '1',
               '2',
               '1',
-              { tier: '2' },
+              { tier: null },
             ],
           ],
         },
@@ -286,11 +295,13 @@ describe('Perps account feed', () => {
           {
             market: 7,
             entry_price: '120',
-            liquidation_price: '50',
-            adl_index: '2',
+            liquidation_price: null,
+            adl_index: null,
           },
         ],
       });
+      expect(options.onResync).not.toHaveBeenCalled();
+      expect(options.onDisconnect).not.toHaveBeenCalled();
       socket.receive({ ...delta, base_seq: '46' });
       expect(options.onDisconnect).toHaveBeenCalledWith(
         expect.objectContaining({

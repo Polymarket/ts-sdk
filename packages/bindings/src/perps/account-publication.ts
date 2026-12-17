@@ -38,8 +38,6 @@ function portfolio(source: unknown, timestamp: number) {
     p.fee_tier === null ||
     positions.some(
       (pos) =>
-        pos.adl_index === null ||
-        pos.liquidation_price === null ||
         pos.accumulated_funding === null ||
         pos.leverage === null ||
         pos.symbol === null,
