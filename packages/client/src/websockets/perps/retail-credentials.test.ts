@@ -54,7 +54,15 @@ describe('retail delegation', () => {
   it('matches the protocol digest and proof header, including a full-width nonce', () => {
     vi.useFakeTimers();
     vi.setSystemTime(vector.timestamp);
-    const key = new RetailCredential(vector.credential, domain, owner);
+    const migrated = new RetailCredential(vector.credential, domain, owner);
+    expect(migrated.credentials.expiresAt).toBe(
+      new Date(vector.credential.expiresAt).toISOString(),
+    );
+    const key = new RetailCredential(
+      JSON.parse(JSON.stringify(migrated.credentials)),
+      domain,
+      owner,
+    );
     expectTypeOf(key.credentials.nonce).toEqualTypeOf<BigIntString>();
     expect(key.credentials.nonce).toBe(vector.credential.nonce);
     expect(key.digest).toBe(vector.digest);
@@ -95,12 +103,20 @@ describe('retail delegation', () => {
           owner,
         ),
     ).toThrow(UserInputError);
+    const key = new RetailCredential(vector.credential, domain, owner);
+    vi.setSystemTime(vector.credential.expiresAt - 1);
+    expect(() => key.readProof('GET', vector.path, '')).not.toThrow();
     vi.setSystemTime(vector.credential.expiresAt);
+    expect(() => key.readProof('GET', vector.path, '')).toThrow(/expired/);
     expect(
       () => new RetailCredential(vector.credential, domain, owner),
     ).toThrow(UserInputError);
   });
   it('opens from legacy input, resumes from storage and self-revokes without another wallet prompt', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(vector.timestamp);
+    const expiresIn = 60_004;
+    const expiresAtUnixMs = vector.timestamp + expiresIn;
     const signer = privateKey(`0x${'42'.repeat(32)}`);
     const owner = await signer.getAddress();
     const wallet = vi.spyOn(signer, 'signTypedData');
@@ -122,8 +138,18 @@ describe('retail delegation', () => {
         }
       },
     });
-    const key = await openRetailCredential(api, signer, owner, {
-      proxy: 'legacy',
+    const key = await openRetailCredential(
+      api,
+      signer,
+      owner,
+      { proxy: 'legacy' },
+      expiresIn,
+    );
+    expect(key.credentials.expiresAt).toBe(
+      new Date(expiresAtUnixMs).toISOString(),
+    );
+    expect(wallet.mock.calls[1]?.[0].message).toMatchObject({
+      expiresAtUnixMs: BigInt(expiresAtUnixMs),
     });
     expect(wallet.mock.calls.map(([p]) => p.primaryType)).toEqual([
       'MatchboxAccountResolution',
@@ -136,6 +162,7 @@ describe('retail delegation', () => {
     ).toMatch(/^0x[0-9a-f]{130}$/);
     const saved: unknown = JSON.parse(JSON.stringify(key.credentials));
     const resumed = await openRetailCredential(api, signer, owner, saved);
+    expect(resumed.credentials.expiresAt).toBe(key.credentials.expiresAt);
     expect(resumed.digest).toBe(key.digest);
     await expect(
       openRetailCredential(api, signer, owner, { walletSignature: 'invalid' }),
@@ -146,6 +173,9 @@ describe('retail delegation', () => {
     expect(await revoked.json()).toEqual({ digest: key.digest.slice(2) });
     expect(revoked.headers.get('Authorization')).toMatch(
       /^Matchbox-Session 7:/,
+    );
+    expect(revoked.headers.get('Authorization')?.split(':')[2]).toBe(
+      String(expiresAtUnixMs),
     );
     expect(wallet).toHaveBeenCalledTimes(2);
   });
