@@ -233,13 +233,25 @@ it('uses the exact parent ID for reads and controls and omits an unavailable cre
       if (request.method === 'GET') {
         expect(url.pathname).toBe('/v1/account/parents');
         expect(request.headers.get('authorization')).toBe('read');
-        if (url.searchParams.get('kind') === 'twap')
-          return Response.json([parent]);
         const id = url.searchParams.get('parent_id');
-        expect([twapId, chaseId]).toContain(id);
-        return Response.json([
-          { ...parent, parent_id: id, kind: id === twapId ? 'twap' : 'chase' },
-        ]);
+        const kind = url.searchParams.get('kind');
+        if (id === null) {
+          expect(kind).toBe('twap');
+          return Response.json([parent]);
+        }
+        if (id === chaseId) {
+          expect(kind).toBe('chase');
+          return Response.json([
+            {
+              parent_id: chaseId,
+              market: 7,
+              side: 'buy',
+              client_order_id: 'chase',
+            },
+          ]);
+        }
+        expect([kind, id]).toEqual(['twap', twapId]);
+        return Response.json([parent]);
       }
       writes.push([request.method, url.pathname, await request.json()]);
       return Response.json({ ok: true, wal_sequence: '20' });

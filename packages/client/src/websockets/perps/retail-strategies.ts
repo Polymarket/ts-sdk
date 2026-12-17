@@ -233,12 +233,14 @@ async function fetchParent(
   id: string,
 ) {
   const parents = await api.get('/v1/account/parents', {
-    params: new URLSearchParams({ parent_id: id }),
+    params: new URLSearchParams({ kind, parent_id: id }),
     schema: z.array(PerpsRetailParentSchema),
   });
-  const parent = parents.find(
-    (row) => row.parent_id === id && row.kind === kind,
-  );
+  const [parent, duplicate] = parents.filter((row) => row.parent_id === id);
+  if (duplicate)
+    throw new UnexpectedResponseError(
+      'Perps returned an ambiguous strategy parent ID.',
+    );
   if (!parent)
     throw new RequestRejectedError('Perps strategy parent was not found.', {
       status: 404,

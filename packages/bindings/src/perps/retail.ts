@@ -50,17 +50,16 @@ export const PerpsRetailTriggerBatchSchema = z.object({
 
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
 export const PerpsRetailParentSchema = z.object({
-  kind: z.string(),
   market: z.uint32(),
   parent_id: PerpsUint64Schema,
   side: z.enum(['buy', 'sell']),
-  status: z.string(),
-  client_order_id: z.array(z.uint32().max(255)).length(16).nullish(),
 });
 
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
 export const PerpsRetailTwapParentSchema = PerpsRetailParentSchema.extend({
   kind: z.literal('twap'),
+  status: z.string(),
+  client_order_id: z.array(z.uint32().max(255)).length(16).nullish(),
   total: PerpsUint64Schema,
   filled: PerpsUint64Schema,
   created_at_ns: PerpsUint64Schema.nullish(),
