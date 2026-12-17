@@ -10,9 +10,15 @@ import {
   TxHashSchema,
   toDecimalString,
 } from '../shared';
-import { PerpsUint64Schema } from './push';
 
 type Tagged<T, Tag extends string> = T & { readonly __tag: Tag };
+
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export const PerpsUint64Schema = z
+  .string()
+  .regex(/^(0|[1-9][0-9]{0,19})$/)
+  .refine((value) => value.length < 20 || value <= '18446744073709551615')
+  .transform((value) => value as BigIntString);
 
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.

@@ -1,6 +1,5 @@
 import { z } from 'zod';
-import { PerpsOrderIdSchema } from './common';
-import { PerpsUint64Schema } from './push';
+import { PerpsOrderIdSchema, PerpsUint64Schema } from './common';
 
 const rejected = z.object({ ok: z.literal(false), code: z.string() });
 const committed = z.object({

@@ -50,12 +50,14 @@ const request = {
   cut: { wal_identity: '91', seq: '43' },
   delivery: 'snapshot',
 };
-function setup() {
+function setup(includeBuilderFills = false) {
   vi.stubGlobal('WebSocket', TestSocket);
   const options = {
     url: 'wss://perps.example/account',
     accountId: PerpsAccountIdSchema.parse(7),
     accountProof: vi.fn(() => 'test-proof'),
+    includeBuilderFills,
+    onBuilderFills: vi.fn(),
     onResync: vi.fn(),
     onPublication: vi.fn(),
     onNotification: vi.fn(),
@@ -64,6 +66,44 @@ function setup() {
   const feed = new PerpsAccountFeed(options);
   return { feed, options };
 }
+
+function builderReport(earningId: string) {
+  return {
+    type: 'builder_fills',
+    schema: 0,
+    family: 'builder_fills',
+    account: 7,
+    subscription_id: 'account::7',
+    generation_id: 'generation',
+    wal_identity: '91',
+    seq: '44',
+    record_cut: { wal_identity: '91', seq: '44' },
+    timestamp: 1767225600000,
+    fills: [
+      {
+        earning_id: earningId,
+        trade_id: '18446744073709551615',
+        order_id: '7',
+        instrument_id: 10,
+        trader: '0x1111111111111111111111111111111111111111',
+        buy: true,
+        price: '100',
+        quantity: '0.0002',
+        client_order_id: null,
+        side: 'taker',
+        timestamp: 1767225600000,
+        sequence: '44',
+        notional: '0.02',
+        fee_asset: 'pUSD',
+        fee: '0',
+        builder_fee: '0.000008',
+        total_fee: '0.000008',
+        fee_rate: '0.0004',
+      },
+    ],
+  };
+}
+
 describe('Perps account feed', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -93,11 +133,24 @@ describe('Perps account feed', () => {
       seq: '18446744073709551615',
       delivery: 'changes',
       changes: [
-        { family: 'fill', facts: { trade_id: '18446744073709551615' } },
+        {
+          family: 'fill',
+          facts: { trade_id: '18446744073709551615', hash: null },
+        },
+        { family: 'deposit', facts: { hash: 'deposit-hash' } },
       ],
     };
     socket.receive(update);
-    expect(options.onPublication).toHaveBeenCalledWith(update);
+    expect(options.onPublication).toHaveBeenCalledWith({
+      ...update,
+      changes: [
+        {
+          family: 'fill',
+          facts: { trade_id: '18446744073709551615', hash: undefined },
+        },
+        update.changes[1],
+      ],
+    });
     socket.receive({
       type: 'gap',
       schema: 0,
@@ -106,6 +159,70 @@ describe('Perps account feed', () => {
     });
     expect(options.onResync).toHaveBeenCalledOnce();
     await feed.close();
+  });
+  it('keeps the account usable without a builder echo and reinstalls the selection after a gap', async () => {
+    const { feed, options } = setup(true);
+    try {
+      const opening = feed.connect();
+      await vi.waitFor(() => expect(TestSocket.latest.readyState).toBe(1));
+      const first = TestSocket.latest;
+      first.receive(challenge);
+      expect(JSON.parse(first.send.mock.calls[0]?.[0])).toMatchObject({
+        include: ['builder_fills'],
+      });
+      first.receive(request);
+      await opening;
+      first.receive(builderReport('first'));
+      expect(options.onBuilderFills).not.toHaveBeenCalled();
+      first.receive({
+        type: 'order_lifecycle',
+        schema: 0,
+        account: 7,
+        generation_id: 'generation',
+        wal_identity: '91',
+        seq: '44',
+      });
+      expect(options.onPublication).toHaveBeenCalledOnce();
+
+      first.receive({ type: 'gap', schema: 0 });
+      await vi.waitFor(() => expect(TestSocket.latest).not.toBe(first), {
+        timeout: 2_000,
+      });
+      const next = TestSocket.latest;
+      next.receive(challenge);
+      expect(JSON.parse(next.send.mock.calls[0]?.[0])).toMatchObject({
+        request_id: 2,
+        include: ['builder_fills'],
+      });
+      next.receive({ ...request, request_id: 2, include: ['builder_fills'] });
+      await feed.connect();
+      for (const earningId of ['first', 'second'])
+        next.receive(builderReport(earningId));
+      expect(
+        options.onBuilderFills.mock.calls.map(
+          ([event]) => event.payload[0].earningId,
+        ),
+      ).toEqual(['first', 'second']);
+      expect(options.onBuilderFills.mock.calls[0]?.[0]).toMatchObject({
+        type: 'builderFill',
+        channel: 'builderFills',
+        sequence: '44',
+        timestamp: 1767225600000,
+        eventTimestamp: 1767225600000,
+        payload: [{ tradeId: '18446744073709551615', builderFee: '0.000008' }],
+      });
+      expect(options.onPublication).toHaveBeenCalledOnce();
+      next.receive({
+        ...builderReport('other'),
+        subscription_id: 'account::8',
+      });
+      expect(options.onBuilderFills).toHaveBeenCalledTimes(2);
+      expect(options.onDisconnect).toHaveBeenLastCalledWith(
+        expect.objectContaining({ message: 'Invalid Perps builder fills.' }),
+      );
+    } finally {
+      await feed.close();
+    }
   });
   it('refuses a public-only echo before sending a proof', async () => {
     TestSocket.echo = 'matchbox-push-v0';

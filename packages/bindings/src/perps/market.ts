@@ -16,8 +16,8 @@ import {
   PerpsSideSchema,
   PerpsTradeIdSchema,
   PerpsTxHashSchema,
+  PerpsUint64Schema,
 } from './common';
-import { PerpsUint64Schema } from './push';
 
 export {
   type PerpsFundingInterval,

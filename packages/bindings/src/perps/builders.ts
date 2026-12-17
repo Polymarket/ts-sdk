@@ -12,8 +12,8 @@ import {
   PerpsInstrumentIdSchema,
   PerpsOrderIdSchema,
   PerpsTradeIdSchema,
+  PerpsUint64Schema,
 } from './common';
-import { PerpsUint64Schema } from './push';
 
 const BuilderDecimalSchema = z
   .string()
@@ -99,7 +99,7 @@ export const PerpsBuilderEarningSchema = z
     buy: z.boolean(),
     price: BuilderDecimalSchema,
     quantity: BuilderDecimalSchema,
-    client_order_id: PerpsClientOrderIdSchema.optional(),
+    client_order_id: PerpsClientOrderIdSchema.nullish(),
     side: z.enum(PerpsLiquidityRole),
     timestamp: EpochMillisecondsSchema,
     sequence: PerpsUint64Schema,
@@ -119,7 +119,7 @@ export const PerpsBuilderEarningSchema = z
     side: earning.buy ? OrderSide.BUY : OrderSide.SELL,
     price: earning.price,
     quantity: earning.quantity,
-    ...(earning.client_order_id === undefined
+    ...(earning.client_order_id == null
       ? {}
       : { clientOrderId: earning.client_order_id }),
     liquidityRole: earning.side,

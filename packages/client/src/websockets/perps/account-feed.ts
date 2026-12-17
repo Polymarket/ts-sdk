@@ -1,4 +1,5 @@
 import {
+  PerpsAccountBuilderFillsSchema,
   type PerpsAccountId,
   type PerpsAccountPublication,
   PerpsAccountPublicationSchema,
@@ -7,6 +8,7 @@ import {
   PerpsPushEnvelopeSchema,
   PerpsPushNotificationEnvelopeSchema,
 } from '@polymarket/bindings/perps';
+import type { PerpsBuilderFillUpdateEvent } from '@polymarket/bindings/subscriptions';
 import type { z } from 'zod';
 import { UnexpectedResponseError } from '../../errors';
 import { RetailConnection } from './retail-connection';
@@ -17,12 +19,15 @@ export class PerpsAccountFeed {
   #requestId = 0;
   #generation?: string;
   #wal?: string;
+  #builderFillsInstalled = false;
   #challenge?: z.output<typeof PerpsPushChallengeSchema>;
   constructor(options: {
     url: string;
     headers?: Record<string, string>;
     accountId: PerpsAccountId;
     accountProof: RetailCredential['accountProof'];
+    includeBuilderFills?: boolean;
+    onBuilderFills(event: PerpsBuilderFillUpdateEvent): void;
     onPublication(frame: PerpsAccountPublication): void;
     onNotification(frame: unknown): void;
     onResync(): void;
@@ -36,6 +41,7 @@ export class PerpsAccountFeed {
       this.#connection.send({
         op: 'subscribe',
         channel: 'account',
+        ...(options.includeBuilderFills ? { include: ['builder_fills'] } : {}),
         request_id: ++this.#requestId,
         authorization: options.accountProof(this.#challenge),
       });
@@ -47,6 +53,7 @@ export class PerpsAccountFeed {
       onOpen: () => {
         this.#generation = undefined;
         this.#wal = undefined;
+        this.#builderFillsInstalled = false;
         this.#challenge = undefined;
       },
       onDisconnect: options.onDisconnect,
@@ -80,6 +87,9 @@ export class PerpsAccountFeed {
               );
             this.#generation = ack.data.generation_id;
             this.#wal = ack.data.cut.wal_identity;
+            this.#builderFillsInstalled =
+              options.includeBuilderFills === true &&
+              ack.data.include?.includes('builder_fills') === true;
             this.#connection.accept();
             if (
               ack.data.delivery === 'resync' ||
@@ -100,6 +110,29 @@ export class PerpsAccountFeed {
                 'Invalid Perps account publication.',
               );
             options.onPublication(event.data);
+            break;
+          }
+          case 'builder_fills': {
+            if (!this.#builderFillsInstalled) break;
+            const event = PerpsAccountBuilderFillsSchema.safeParse(frame);
+            if (
+              !event.success ||
+              event.data.account !== options.accountId ||
+              event.data.subscription_id !== `account::${options.accountId}` ||
+              event.data.generation_id !== this.#generation ||
+              event.data.wal_identity !== this.#wal ||
+              event.data.record_cut.wal_identity !== event.data.wal_identity ||
+              event.data.record_cut.seq !== event.data.seq
+            )
+              throw new UnexpectedResponseError('Invalid Perps builder fills.');
+            options.onBuilderFills({
+              type: 'builderFill',
+              channel: 'builderFills',
+              timestamp: event.data.timestamp,
+              eventTimestamp: event.data.timestamp,
+              sequence: event.data.seq,
+              payload: event.data.fills,
+            });
             break;
           }
           case 'notification': {

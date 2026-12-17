@@ -9,6 +9,7 @@ import {
   PerpsInstrumentIdSchema,
   type PerpsKlineInterval,
   PerpsOrderIdSchema,
+  PerpsUint64Schema,
 } from '../perps/common';
 import {
   PerpsDepositUpdateSchema,
@@ -27,7 +28,6 @@ import {
   PerpsAccountFillUpdateSchema,
   PerpsOrderUpdateSchema,
 } from '../perps/orders';
-import { PerpsUint64Schema } from '../perps/push';
 import {
   type BigIntString,
   type EpochMilliseconds,
