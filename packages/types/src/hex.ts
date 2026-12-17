@@ -11,6 +11,12 @@ export type HexString = `0x${string}`;
 export type PrivateKey = Tagged<HexString, 'PrivateKey'>;
 
 /**
+ * A 32-byte Ed25519 private key encoded as `0x`-prefixed hex.
+ * @experimental This API may change in a breaking way in any release, including patch releases.
+ */
+export type Ed25519PrivateKey = Tagged<HexString, 'Ed25519PrivateKey'>;
+
+/**
  * An EVM account or contract address.
  */
 export type EvmAddress = Tagged<HexString, 'EvmAddress'>;
