@@ -115,10 +115,11 @@ describe('Perps integration', () => {
       expect(session.credentials.accountId).toBeGreaterThan(0);
       expect(session.credentials.privateKey).toMatch(/^0x[0-9a-f]{64}$/i);
       expect(session.credentials.walletSignature).toMatch(/^0x[0-9a-f]{130}$/i);
-      expect(session.credentials.expiresAt).toBeGreaterThanOrEqual(
+      const expiresAtUnixMs = Date.parse(session.credentials.expiresAt);
+      expect(expiresAtUnixMs).toBeGreaterThanOrEqual(
         startedAt + DEFAULT_PERPS_CREDENTIAL_EXPIRES_IN,
       );
-      expect(session.credentials.expiresAt).toBeLessThanOrEqual(
+      expect(expiresAtUnixMs).toBeLessThanOrEqual(
         Date.now() + DEFAULT_PERPS_CREDENTIAL_EXPIRES_IN,
       );
 

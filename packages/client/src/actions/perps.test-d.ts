@@ -1,3 +1,4 @@
+import type { IsoDateTimeString } from '@polymarket/bindings';
 import type { PerpsCredentials } from '@polymarket/bindings/perps';
 import { describe, expectTypeOf, it } from 'vitest';
 import type {
@@ -287,8 +288,10 @@ describe('session builder consent', () => {
       includeBuilderFills: true,
     };
     function resume(credentials: PerpsCredentials): ResumePerpsSessionRequest {
+      expectTypeOf(credentials.expiresAt).toEqualTypeOf<IsoDateTimeString>();
       return { ...create, credentials };
     }
+    expectTypeOf(create.expiresIn).toEqualTypeOf<number | undefined>();
     expectTypeOf(create).toExtend<OpenPerpsSessionRequest>();
     expectTypeOf(resume).returns.toExtend<OpenPerpsSessionRequest>();
     expectTypeOf<SecureClientOptions>().not.toHaveProperty(

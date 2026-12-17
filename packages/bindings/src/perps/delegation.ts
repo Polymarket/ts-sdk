@@ -6,7 +6,7 @@ import type {
   Tagged,
 } from '@polymarket/types';
 import { z } from 'zod';
-import { EvmAddressSchema } from '../shared';
+import { EvmAddressSchema, type IsoDateTimeString } from '../shared';
 
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
 export type PerpsAccountId = Tagged<number, 'PerpsAccountId'>;
@@ -16,7 +16,8 @@ export type { Ed25519PrivateKey };
 export type PerpsSessionDelegation = {
   privateKey: Ed25519PrivateKey;
   accountId: PerpsAccountId;
-  expiresAt: number;
+  /** Absolute expiry in UTC, with millisecond precision. */
+  expiresAt: IsoDateTimeString;
   nonce: BigIntString;
   scope: number;
   walletSignature: EvmSignature;
