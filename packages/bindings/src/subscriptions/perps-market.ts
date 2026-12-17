@@ -58,6 +58,24 @@ const scale = z.object({
   priceDecimals: z.int().min(0).max(255),
   quantityDecimals: z.int().min(0).max(255),
 });
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export type PerpsMarketScale = z.infer<typeof scale>;
+
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export const PerpsInstrumentScalesSchema = z.array(
+  z
+    .object({
+      instrument_id: PerpsInstrumentIdSchema,
+      price_decimals: scale.shape.priceDecimals,
+      quantity_decimals: scale.shape.quantityDecimals,
+    })
+    .transform((row) => ({
+      instrumentId: row.instrument_id,
+      priceDecimals: row.price_decimals,
+      quantityDecimals: row.quantity_decimals,
+    })),
+);
+
 function decimal(units: BigIntString, places: number) {
   const value = BigInt(units);
   const digits = (value < 0n ? -value : value)

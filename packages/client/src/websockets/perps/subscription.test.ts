@@ -1,5 +1,5 @@
 import { PerpsKlineInterval } from '@polymarket/bindings/perps';
-import { ws } from 'msw';
+import { HttpResponse, http, ws } from 'msw';
 import { setupServer } from 'msw/node';
 import {
   afterAll,
@@ -10,7 +10,9 @@ import {
   it,
   vi,
 } from 'vitest';
+import { createPublicClient } from '../../clients';
 import { production } from '../../environments';
+import { ServiceClient } from '../../ServiceClient';
 import { captureConnection, collectFrames, waitForNextEvent } from '../testing';
 import { PerpsSubscriptionManager } from './subscription';
 
@@ -18,6 +20,7 @@ const perpsSubscriptions = ws.link(production.perps.accountWs);
 const server = setupServer();
 const manager = new PerpsSubscriptionManager({
   url: production.perps.accountWs,
+  api: new ServiceClient({ root: production.perps.rest }),
 });
 
 describe('PerpsSubscriptionManager', () => {
@@ -199,19 +202,180 @@ describe('PerpsSubscriptionManager', () => {
     }
   });
 
-  it('keeps the three native-unit topics pending a retail scale witness', async () => {
-    for (const subscription of [
-      { topic: 'perps.book', instrumentId: 1 },
-      { topic: 'perps.trades', instrumentId: 1 },
+  it('delivers book, trade and candle decimals from the first frame using one catalog lookup', async () => {
+    const reads: string[] = [];
+    server.use(
+      http.get(
+        `${production.perps.rest}/v1/info/instruments`,
+        ({ request }) => {
+          reads.push(new URL(request.url).search);
+          return HttpResponse.json([
+            { instrument_id: 10, price_decimals: 2, quantity_decimals: 4 },
+          ]);
+        },
+      ),
+    );
+    const native = { schema: 0, market: 10, wal_identity: '91', seq: '42' };
+    const book = {
+      ...native,
+      type: 'book_snapshot',
+      depth: 20,
+      bids: [['12345', '7']],
+      asks: [],
+    };
+    const trades = {
+      ...native,
+      type: 'trades',
+      omitted: '0',
+      trades: [
+        [
+          '41',
+          true,
+          '1000000',
+          '7',
+          '86415',
+          [['9007199254740993', '7', '86415']],
+        ],
+      ],
+    };
+    const candle = {
+      ...native,
+      type: 'candle',
+      ts: 1,
+      ets: null,
+      status: 'ready',
+      interval: '1m',
+      candles: [['0', '12345', '12350', '12300', '12349', '7', '1', false]],
+    };
+    const frames = new Map<string, unknown>([
+      ['book::10', book],
+      ['trades', trades],
+      ['candles', candle],
+    ]);
+    server.use(
+      perpsSubscriptions.addEventListener('connection', ({ client }) => {
+        client.addEventListener('message', (event) => {
+          const command = JSON.parse(String(event.data));
+          if (command.op === 'subscribe')
+            client.send(JSON.stringify(frames.get(command.channel)));
+        });
+      }),
+    );
+    const client = createPublicClient();
+    const stream = await client.subscribe([
+      { topic: 'perps.book', instrumentId: 10 },
+      { topic: 'perps.trades', instrumentId: 10 },
       {
         topic: 'perps.candles',
-        instrumentId: 1,
+        instrumentId: 10,
         interval: PerpsKlineInterval.OneMinute,
       },
-    ] as const)
-      await expect(manager.subscribe(subscription)).rejects.toThrow(
-        'precision',
+    ]);
+    try {
+      const received = [];
+      for await (const event of stream) {
+        received.push(event);
+        if (received.length === 3) break;
+      }
+      expect(received).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: 'book',
+            payload: expect.objectContaining({
+              bids: [{ price: '123.45', quantity: '0.0007' }],
+            }),
+          }),
+          expect.objectContaining({
+            type: 'trade',
+            payload: [
+              expect.objectContaining({
+                price: '123.45',
+                quantity: '0.0007',
+                tradeId: '9007199254740993',
+              }),
+            ],
+          }),
+          expect.objectContaining({
+            type: 'candle',
+            payload: expect.objectContaining({
+              candles: [
+                expect.objectContaining({
+                  open: '123.45',
+                  close: '123.49',
+                  volume: '0.0007',
+                }),
+              ],
+            }),
+          }),
+        ]),
       );
+      expect(reads).toEqual(['?instrument_id=10']);
+    } finally {
+      await stream.close();
+    }
+  });
+
+  it('refreshes instrument decimals on resync before decoding the replacement snapshot', async () => {
+    let decimals = 2;
+    server.use(
+      http.get(`${production.perps.rest}/v1/info/instruments`, () =>
+        HttpResponse.json([
+          { instrument_id: 10, price_decimals: decimals, quantity_decimals: 4 },
+        ]),
+      ),
+    );
+    server.use(
+      perpsSubscriptions.addEventListener('connection', ({ client }) => {
+        client.addEventListener('message', (event) => {
+          const command = JSON.parse(String(event.data));
+          if (command.op === 'unsubscribe') return;
+          client.send(
+            JSON.stringify({
+              schema: 0,
+              market: 10,
+              wal_identity: '91',
+              seq: '42',
+              type: 'book_snapshot',
+              depth: 20,
+              bids: [['12345', '7']],
+              asks: [],
+            }),
+          );
+          if (command.op === 'subscribe') {
+            decimals = 3;
+            client.send(
+              JSON.stringify({ schema: 0, type: 'gap', action: 'resubscribe' }),
+            );
+          }
+        });
+      }),
+    );
+    const book = await manager.subscribe({
+      topic: 'perps.book',
+      instrumentId: 10,
+    });
+    const prices = [];
+    for await (const event of book) {
+      if (event.topic === 'perps.book')
+        prices.push(event.payload.bids[0]?.price);
+      if (prices.length === 2) break;
+    }
+    expect(prices).toEqual(['123.45', '12.345']);
+  });
+
+  it('reports a missing instrument to the affected iterator', async () => {
+    server.use(
+      http.get(`${production.perps.rest}/v1/info/instruments`, () =>
+        HttpResponse.json([]),
+      ),
+    );
+    const book = await manager.subscribe({
+      topic: 'perps.book',
+      instrumentId: 10,
+    });
+    await expect(waitForNextEvent(book)).rejects.toThrow(
+      'Missing precision for Perps instrument 10',
+    );
   });
 
   it('reconnects and resubscribes active channels after an unexpected close', {

@@ -1,8 +1,13 @@
 import {
   PerpsBboEventSchema,
+  PerpsBookEventSchema,
+  PerpsCandleEventSchema,
+  PerpsInstrumentScalesSchema,
   type PerpsMarketDataEvent,
+  type PerpsMarketScale,
   PerpsStatisticEventSchema,
   PerpsTickerEventSchema,
+  PerpsTradeEventSchema,
 } from '@polymarket/bindings/subscriptions';
 import { invariant } from '@polymarket/types';
 import { z } from 'zod';
@@ -11,6 +16,7 @@ import type {
   SubscriptionHandle,
 } from '../../actions/subscriptions';
 import { UnexpectedResponseError } from '../../errors';
+import type { ServiceClient } from '../../ServiceClient';
 import { createSubscriptionHandle } from '../handle';
 import {
   ReconnectScheduler,
@@ -35,6 +41,7 @@ type PerpsSubscriptionServerState = Set<string>;
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
 export type PerpsSubscriptionManagerOptions = {
+  api: ServiceClient;
   headers?: Record<string, string>;
   url: string;
 };
@@ -57,6 +64,10 @@ export class PerpsSubscriptionManager
 {
   readonly #headers: Record<string, string> | undefined;
   readonly #url: string;
+  readonly #api: ServiceClient;
+  readonly #scales = new Map<number, PerpsMarketScale>();
+  readonly #loadingScales = new Map<number, Promise<PerpsMarketScale>>();
+  #scaleRequests = new AbortController();
   #closing: Promise<void> | undefined;
   #nextRequestId = 1;
   readonly #connection = new WebSocketConnection();
@@ -74,6 +85,7 @@ export class PerpsSubscriptionManager
   constructor(options: PerpsSubscriptionManagerOptions) {
     this.#headers = options.headers;
     this.#url = options.url;
+    this.#api = options.api;
   }
 
   /**
@@ -82,15 +94,6 @@ export class PerpsSubscriptionManager
   async subscribe(
     subscription: PerpsMarketDataSubscription,
   ): Promise<SubscriptionHandle<PerpsMarketDataEvent>> {
-    if (
-      subscription.topic === 'perps.book' ||
-      subscription.topic === 'perps.candles' ||
-      subscription.topic === 'perps.trades'
-    ) {
-      throw new UnexpectedResponseError(
-        `Cannot price ${subscription.topic} without the instrument precision at the publication sequence.`,
-      );
-    }
     const { change, entry } = this.#subscriptions.add(subscription, {
       matches: matcherFor(subscription),
     });
@@ -142,8 +145,7 @@ export class PerpsSubscriptionManager
   async #shutdown(): Promise<void> {
     this.#reconnectScheduler.stop();
     this.#subscriptions.endAll();
-    this.#commands.clear();
-
+    this.#resetSubscriptions();
     await this.#connection.close();
   }
 
@@ -160,7 +162,6 @@ export class PerpsSubscriptionManager
   }
 
   #onConnectionOpen(): void {
-    this.#commands.clear();
     this.#reconnectScheduler.resetBackoff();
     this.#sendSubscribeFrame(Array.from(this.#subscriptions.serverState()));
   }
@@ -170,6 +171,7 @@ export class PerpsSubscriptionManager
     if (control.success) {
       const frame = control.data;
       if (frame.type === 'gap' && frame.action === 'resubscribe') {
+        this.#resetSubscriptions();
         for (const channel of this.#subscriptions.serverState())
           this.#sendCommand('resync', channel);
         return;
@@ -179,14 +181,25 @@ export class PerpsSubscriptionManager
       )?.[0];
       if (channel === undefined) return;
       if (frame.type === 'resync_required') {
-        this.#sendCommand('resync', channel);
+        const market = nativeMarket(channel);
+        if (market === undefined) {
+          this.#sendCommand('resync', channel);
+        } else {
+          this.#scales.delete(market);
+          this.#loadingScales.delete(market);
+          for (const key of this.#subscriptions.serverState()) {
+            if (nativeMarket(key) === market) this.#sendCommand('resync', key);
+          }
+        }
       } else if (
         frame.type === 'selector' &&
         frame.coverage?.some((row) => row.coverage !== 'local')
       ) {
         this.#fail(
           channel,
-          'Market coverage is incomplete on the configured Perps endpoint.',
+          new UnexpectedResponseError(
+            'Market coverage is incomplete on the configured Perps endpoint.',
+          ),
         );
       } else if (
         frame.type === 'redirect' ||
@@ -194,25 +207,52 @@ export class PerpsSubscriptionManager
       ) {
         this.#fail(
           channel,
-          `Perps subscription refused (${frame.code ?? frame.type}).`,
+          new UnexpectedResponseError(
+            `Perps subscription refused (${frame.code ?? frame.type}).`,
+          ),
         );
       }
       return;
+    }
+    if (
+      typeof message === 'object' &&
+      message !== null &&
+      'market' in message &&
+      typeof message.market === 'number' &&
+      'type' in message
+    ) {
+      const schema = nativeEventSchema(message.type);
+      if (schema) {
+        const scale = this.#scales.get(message.market);
+        if (!scale) return;
+        const event = schema.safeParse({ frame: message, scale });
+        if (event.success) this.#subscriptions.dispatch(event.data);
+        return;
+      }
     }
     const parsed = DisplayEventSchema.safeParse(message);
     if (parsed.success) this.#subscriptions.dispatch(parsed.data);
   }
 
-  #fail(channel: string, message: string): void {
+  #fail(channel: string, error: Error): void {
     this.#subscriptions.failWhere(
       (spec) => channelFor(spec) === channel,
-      new UnexpectedResponseError(message),
+      error,
     );
     this.#sendCommand('unsubscribe', channel);
     if (!this.#subscriptions.hasActiveSubscriptions()) void this.close();
   }
 
+  #resetSubscriptions(): void {
+    this.#commands.clear();
+    this.#scaleRequests.abort();
+    this.#scaleRequests = new AbortController();
+    this.#scales.clear();
+    this.#loadingScales.clear();
+  }
+
   #onConnectionLost(): void {
+    this.#resetSubscriptions();
     if (this.#subscriptions.hasActiveSubscriptions()) {
       this.#scheduleReconnect();
     }
@@ -238,9 +278,73 @@ export class PerpsSubscriptionManager
         ? { channel: key }
         : { channel: name, market: Number(market), interval };
     const id = this.#nextRequestId++;
-    if (op === 'unsubscribe') this.#commands.delete(key);
-    else this.#commands.set(key, id);
-    this.#connection.send({ op, ...selector, request_id: id });
+    const command = { op, ...selector, request_id: id };
+    const instrumentId = nativeMarket(key);
+    if (op === 'unsubscribe') {
+      this.#commands.delete(key);
+      if (
+        instrumentId !== undefined &&
+        !Array.from(this.#commands.keys()).some(
+          (active) => nativeMarket(active) === instrumentId,
+        )
+      ) {
+        this.#scales.delete(instrumentId);
+        this.#loadingScales.delete(instrumentId);
+      }
+      this.#connection.send(command);
+      return;
+    }
+
+    this.#commands.set(key, id);
+    if (instrumentId === undefined || this.#scales.has(instrumentId)) {
+      this.#connection.send(command);
+      return;
+    }
+    // Load before sending subscribe so the first image can be decoded synchronously.
+    void this.#loadScale(instrumentId).then(
+      () => {
+        if (this.#commands.get(key) === id) this.#connection.send(command);
+      },
+      (error) => {
+        if (this.#commands.get(key) === id) {
+          this.#fail(
+            key,
+            error instanceof Error
+              ? error
+              : new UnexpectedResponseError('Perps instrument lookup failed.', {
+                  cause: error,
+                }),
+          );
+        }
+      },
+    );
+  }
+
+  #loadScale(instrumentId: number): Promise<PerpsMarketScale> {
+    const pending = this.#loadingScales.get(instrumentId);
+    if (pending) return pending;
+    const request = this.#api
+      .get('/v1/info/instruments', {
+        schema: PerpsInstrumentScalesSchema,
+        params: new URLSearchParams({ instrument_id: String(instrumentId) }),
+        signal: this.#scaleRequests.signal,
+      })
+      .then((rows) => {
+        const scale = rows.find((row) => row.instrumentId === instrumentId);
+        if (!scale)
+          throw new UnexpectedResponseError(
+            `Missing precision for Perps instrument ${instrumentId}.`,
+          );
+        if (this.#loadingScales.get(instrumentId) === request)
+          this.#scales.set(instrumentId, scale);
+        return scale;
+      })
+      .finally(() => {
+        if (this.#loadingScales.get(instrumentId) === request)
+          this.#loadingScales.delete(instrumentId);
+      });
+    this.#loadingScales.set(instrumentId, request);
+    return request;
   }
 
   #scheduleReconnect(): void {
@@ -257,6 +361,24 @@ function derivePerpsSubscriptionServerState(
   return new Set(
     Array.from(entries, (entry) => channelFor(entry.subscription)),
   );
+}
+
+function nativeEventSchema(type: unknown) {
+  switch (type) {
+    case 'book_snapshot':
+      return PerpsBookEventSchema;
+    case 'trades':
+      return PerpsTradeEventSchema;
+    case 'candle':
+      return PerpsCandleEventSchema;
+  }
+}
+
+function nativeMarket(key: string): number | undefined {
+  const [name, market] = key.split('::');
+  if (name === 'book' || name === 'trades' || name === 'candles')
+    return Number(market);
+  return undefined;
 }
 
 function channelsAdded(

@@ -328,11 +328,20 @@ function createPredictionsService(config: PublicClientConfig): ServiceClient {
   });
 }
 
+function createPerpsService(config: PublicClientConfig): ServiceClient {
+  return new ServiceClient({
+    fetch: config.fetch,
+    headers: config.environment.perps.headers,
+    root: config.environment.perps.rest,
+  });
+}
+
 class BasePublicClient<
   TPublicActions extends ClientActions = ClientActions,
   TSecureActions extends ClientActions = TPublicActions,
 > extends AbstractClient<PublicContext> {
   constructor(config: PublicClientConfig) {
+    const perps = createPerpsService(config);
     super({
       apiKey: config.apiKey,
       environment: config.environment,
@@ -367,11 +376,7 @@ class BasePublicClient<
         headers: config.environment.combos.headers,
         root: config.environment.combos.rest,
       }),
-      perps: new ServiceClient({
-        fetch: config.fetch,
-        headers: config.environment.perps.headers,
-        root: config.environment.perps.rest,
-      }),
+      perps,
       rpc: new JsonRpcClient({
         url: config.environment.rpc,
         fetch: config.fetch,
@@ -386,6 +391,7 @@ class BasePublicClient<
           url: config.environment.sports.ws,
         }),
         perpsSubscriptions: new PerpsSubscriptionManager({
+          api: perps,
           headers: config.environment.perps.headers,
           url: config.environment.perps.accountWs,
         }),
@@ -579,6 +585,7 @@ class BaseSecureClient<
   }
 
   constructor(config: SecureClientConfig) {
+    const perps = createPerpsService(config);
     const realtime = new RealtimeWebSocketManager({
       url: config.environment.realtime.ws,
       headers: config.environment.realtime.headers,
@@ -625,11 +632,7 @@ class BaseSecureClient<
         headers: config.environment.combos.headers,
         root: config.environment.combos.rest,
       }),
-      perps: new ServiceClient({
-        fetch: config.fetch,
-        headers: config.environment.perps.headers,
-        root: config.environment.perps.rest,
-      }),
+      perps,
       secureClob: new ServiceClient({
         fetch: config.fetch,
         headers: config.environment.clob.headers,
@@ -680,6 +683,7 @@ class BaseSecureClient<
         }),
         realtime,
         perpsSubscriptions: new PerpsSubscriptionManager({
+          api: perps,
           headers: config.environment.perps.headers,
           url: config.environment.perps.accountWs,
         }),
