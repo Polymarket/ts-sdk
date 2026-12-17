@@ -371,6 +371,8 @@ function nativeEventSchema(type: unknown) {
       return PerpsTradeEventSchema;
     case 'candle':
       return PerpsCandleEventSchema;
+    default:
+      return undefined;
   }
 }
 
