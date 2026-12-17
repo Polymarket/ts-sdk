@@ -1,13 +1,8 @@
-import { OrderSide, OrderSideSchema } from '@polymarket/bindings';
+import { type OrderSide, OrderSideSchema } from '@polymarket/bindings';
 import {
-  CreatePerpsTwapResponseSchema,
-  FetchPerpsTwapsResponseSchema,
   PerpsClientOrderIdSchema,
-  PerpsCommandAckSchema,
   type PerpsDecimalInput,
   PerpsDecimalInputSchema,
-  type PerpsTwap,
-  type PerpsTwapAccepted,
   type PerpsTwapId,
   PerpsTwapIdSchema,
 } from '@polymarket/bindings/perps';
@@ -21,10 +16,6 @@ import {
   UnexpectedResponseError,
   UserInputError,
 } from '../../../errors';
-import { parseUserInput } from '../../../input';
-import type { ServiceClient } from '../../../ServiceClient';
-import type { PerpsSignedOp } from '../signing';
-import type { SignPerpsRestCommand } from './trading';
 
 // Use fixed-point strings for signing and exact bounds comparison, including numeric exponent inputs.
 const BoundedDecimalSchema = PerpsDecimalInputSchema.transform(
@@ -154,58 +145,6 @@ export const CreatePerpsTwapError = makeErrorGuard(
   UnexpectedResponseError,
   UserInputError,
 );
-/** Start a server-managed TWAP. Reconcile uncertain submissions with fetchTwaps; do not blindly resubmit.
- * @internal
- * @throws {@link CreatePerpsTwapError} Thrown on failure.
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export async function createPerpsTwap(
-  client: ServiceClient,
-  signCommand: SignPerpsRestCommand,
-  request: CreatePerpsTwapRequest,
-): Promise<PerpsTwapAccepted> {
-  const params = parseUserInput(request, CreatePerpsTwapRequestSchema);
-  const args = {
-    iid: params.instrumentId,
-    buy: params.side === OrderSide.BUY,
-    qty: params.quantity,
-    dur: params.durationMs,
-    ivl: params.intervalMs,
-    rnd: params.randomize,
-    slip_bps: params.slippageBps,
-    min_px: params.minPrice,
-    max_px: params.maxPrice,
-    ro: params.reduceOnly,
-    c: params.clientOrderId,
-  };
-  const op = [
-    'createTwap',
-    [
-      args.iid,
-      args.buy,
-      args.qty,
-      args.dur,
-      args.ivl,
-      args.rnd,
-      args.slip_bps,
-      args.min_px,
-      args.max_px,
-      args.ro,
-      args.c,
-    ],
-  ] as const satisfies PerpsSignedOp;
-  const accepted = await client.post('/v1/trade/twaps', {
-    schema: CreatePerpsTwapResponseSchema,
-    retry: false,
-    json: {
-      ...signCommand(op, params.expiresAt),
-      op: { type: 'createTwap', args },
-    },
-  });
-  if ('status' in accepted)
-    throw new RequestRejectedError(accepted.error, { status: 200 });
-  return accepted;
-}
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
 export type FetchPerpsTwapsError =
   | RateLimitError
@@ -219,18 +158,6 @@ export const FetchPerpsTwapsError = makeErrorGuard(
   TransportError,
   UnexpectedResponseError,
 );
-/** Fetch all active runs in ascending identity order. Ended runs are absent; this is not paginated.
- * @internal
- * @throws {@link FetchPerpsTwapsError} Thrown on failure.
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export async function fetchPerpsTwaps(
-  client: ServiceClient,
-): Promise<PerpsTwap[]> {
-  return await client.get('/v1/account/twaps', {
-    schema: FetchPerpsTwapsResponseSchema,
-  });
-}
 
 export const TwapIdentityRequestSchema = z.object({
   twapId: PerpsTwapIdSchema,
@@ -263,33 +190,6 @@ export const PausePerpsTwapError = makeErrorGuard(
   UnexpectedResponseError,
   UserInputError,
 );
-/** Pause an active TWAP. An in-flight slice completes independently; the original end time is unchanged.
- * @internal
- * @throws {@link PausePerpsTwapError} Thrown on failure.
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export async function pausePerpsTwap(
-  client: ServiceClient,
-  signCommand: SignPerpsRestCommand,
-  request: PausePerpsTwapRequest,
-): Promise<void> {
-  const params = parseUserInput(request, TwapIdentityRequestSchema);
-  const op = [
-    'controlTwap',
-    [params.twapId, 'pause'],
-  ] as const satisfies PerpsSignedOp;
-  const body = {
-    type: 'controlTwap',
-    args: { twid: params.twapId, act: 'pause' },
-  };
-  const response = await client.patch('/v1/trade/twaps', {
-    schema: PerpsCommandAckSchema,
-    retry: false,
-    json: { ...signCommand(op, params.expiresAt), op: body },
-  });
-  if (response.status === 'err')
-    throw new RequestRejectedError(response.error, { status: 200 });
-}
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
 export type ResumePerpsTwapRequest = {
   twapId: PerpsTwapId /** Command deadline in Unix milliseconds. */;
@@ -312,33 +212,6 @@ export const ResumePerpsTwapError = makeErrorGuard(
   UnexpectedResponseError,
   UserInputError,
 );
-/** Resume an active TWAP. An in-flight slice completes independently; the original end time is unchanged.
- * @internal
- * @throws {@link ResumePerpsTwapError} Thrown on failure.
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export async function resumePerpsTwap(
-  client: ServiceClient,
-  signCommand: SignPerpsRestCommand,
-  request: ResumePerpsTwapRequest,
-): Promise<void> {
-  const params = parseUserInput(request, TwapIdentityRequestSchema);
-  const op = [
-    'controlTwap',
-    [params.twapId, 'resume'],
-  ] as const satisfies PerpsSignedOp;
-  const body = {
-    type: 'controlTwap',
-    args: { twid: params.twapId, act: 'resume' },
-  };
-  const response = await client.patch('/v1/trade/twaps', {
-    schema: PerpsCommandAckSchema,
-    retry: false,
-    json: { ...signCommand(op, params.expiresAt), op: body },
-  });
-  if (response.status === 'err')
-    throw new RequestRejectedError(response.error, { status: 200 });
-}
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
 export type CancelPerpsTwapRequest = {
   twapId: PerpsTwapId /** Command deadline in Unix milliseconds. */;
@@ -361,24 +234,3 @@ export const CancelPerpsTwapError = makeErrorGuard(
   UnexpectedResponseError,
   UserInputError,
 );
-/** Cancel an active TWAP. An in-flight slice completes independently; the original end time is unchanged.
- * @internal
- * @throws {@link CancelPerpsTwapError} Thrown on failure.
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export async function cancelPerpsTwap(
-  client: ServiceClient,
-  signCommand: SignPerpsRestCommand,
-  request: CancelPerpsTwapRequest,
-): Promise<void> {
-  const params = parseUserInput(request, TwapIdentityRequestSchema);
-  const op = ['cancelTwap', [params.twapId]] as const satisfies PerpsSignedOp;
-  const body = { type: 'cancelTwap', args: { twid: params.twapId } };
-  const response = await client.del('/v1/trade/twaps', {
-    schema: PerpsCommandAckSchema,
-    retry: false,
-    json: { ...signCommand(op, params.expiresAt), op: body },
-  });
-  if (response.status === 'err')
-    throw new RequestRejectedError(response.error, { status: 200 });
-}

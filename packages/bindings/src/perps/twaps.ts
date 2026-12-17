@@ -2,6 +2,7 @@ import type { BigIntString, Tagged } from '@polymarket/types';
 import { z } from 'zod';
 import {
   DecimalStringSchema,
+  type EpochMilliseconds,
   EpochMillisecondsSchema,
   OrderSide,
 } from '../shared';
@@ -81,25 +82,10 @@ export const PerpsTwapSchema = z
   }));
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
 export type PerpsTwap = z.infer<typeof PerpsTwapSchema>;
-/** @experimental This API may change in a breaking way in any release, including patch releases. */
-export const PerpsTwapAcceptedSchema = z
-  .object({
-    status: z.literal('ok'),
-    twid: PerpsTwapIdSchema,
-    ts: EpochMillisecondsSchema.optional(),
-  })
-  .transform((accepted) => ({
-    twapId: accepted.twid,
-    ...(accepted.ts === undefined ? {} : { timestamp: accepted.ts }),
-  }));
 /** Acceptance does not guarantee all scheduled quantity will fill.
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export type PerpsTwapAccepted = z.infer<typeof PerpsTwapAcceptedSchema>;
-/** @experimental This API may change in a breaking way in any release, including patch releases. */
-export const FetchPerpsTwapsResponseSchema = z.array(PerpsTwapSchema);
-/** @experimental This API may change in a breaking way in any release, including patch releases. */
-export const CreatePerpsTwapResponseSchema = z.union([
-  PerpsTwapAcceptedSchema,
-  z.object({ status: z.literal('err'), error: z.string().min(1) }),
-]);
+export type PerpsTwapAccepted = {
+  twapId: PerpsTwapId;
+  timestamp?: EpochMilliseconds;
+};

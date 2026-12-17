@@ -1,3 +1,6 @@
+// @ts-expect-error Retail credentials replaced the v1 proxy-key type.
+export type { PerpsProxyKey } from '../index';
+
 import type { IsoDateTimeString } from '@polymarket/bindings';
 import type { PerpsCredentials } from '@polymarket/bindings/perps';
 import { describe, expectTypeOf, it } from 'vitest';
@@ -163,9 +166,7 @@ describe('session notification recovery', () => {
           }
           continue;
         }
-        expectTypeOf(event.previousSequence).toEqualTypeOf<
-          BigIntString | undefined
-        >();
+        expectTypeOf(event).not.toHaveProperty('previousSequence');
         if (event.reason === 'server') {
           expectTypeOf(
             event.eventTimestamp,
@@ -180,16 +181,13 @@ describe('session notification recovery', () => {
           expectTypeOf(event.channel).toEqualTypeOf<'notifications'>();
           expectTypeOf(event.sequence).toEqualTypeOf<BigIntString>();
           expectTypeOf(event.timestamp).toEqualTypeOf<EpochMilliseconds>();
-          expectTypeOf(event.previousSequence).toEqualTypeOf<undefined>();
           expectTypeOf(event).not.toHaveProperty('payload');
         } else {
           expectTypeOf(event.eventTimestamp).toEqualTypeOf<undefined>();
           expectTypeOf(event.reason).toEqualTypeOf<
             'reconnect' | 'sequence_gap'
           >();
-          expectTypeOf(event.previousSequence).toEqualTypeOf<
-            BigIntString | undefined
-          >();
+          expectTypeOf(event.sequence).toEqualTypeOf<undefined>();
         }
       }
     }

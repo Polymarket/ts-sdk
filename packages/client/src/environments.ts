@@ -120,6 +120,7 @@ export type EnvironmentConfigFork = {
     builderGateway?: Partial<RestEndpoint>;
     collateralReturn?: Partial<RestEndpoint>;
   };
+  /** @experimental This API may change in a breaking way in any release, including patch releases. */
   perps?: Partial<PerpsEndpoints>;
   realtime?: Partial<WebSocketEndpoint>;
   sports?: Partial<WebSocketEndpoint>;

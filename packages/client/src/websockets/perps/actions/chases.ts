@@ -1,13 +1,10 @@
-import { OrderSide, OrderSideSchema } from '@polymarket/bindings';
+import { type OrderSide, OrderSideSchema } from '@polymarket/bindings';
 import {
-  CreatePerpsChaseResponseSchema,
   FetchPerpsChasesResponseSchema,
   type PerpsChase,
-  type PerpsChaseAccepted,
   type PerpsChaseId,
   PerpsChaseIdSchema,
   PerpsClientOrderIdSchema,
-  PerpsCommandAckSchema,
   type PerpsDecimalInput,
   PerpsDecimalInputSchema,
 } from '@polymarket/bindings/perps';
@@ -21,10 +18,7 @@ import {
   UnexpectedResponseError,
   UserInputError,
 } from '../../../errors';
-import { parseUserInput } from '../../../input';
 import type { ServiceClient } from '../../../ServiceClient';
-import type { PerpsSignedOp } from '../signing';
-import type { SignPerpsRestCommand } from './trading';
 
 // Use fixed-point strings for signing and exact bounds comparison, including numeric exponent inputs.
 const BoundedDecimalSchema = PerpsDecimalInputSchema.transform(
@@ -138,54 +132,6 @@ export const CreatePerpsChaseError = makeErrorGuard(
   UnexpectedResponseError,
   UserInputError,
 );
-/** Start a chase with one submission attempt. Reconcile an uncertain outcome before creating again.
- * @internal
- * @throws {@link CreatePerpsChaseError} Thrown on failure.
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export async function createPerpsChase(
-  client: ServiceClient,
-  signCommand: SignPerpsRestCommand,
-  request: CreatePerpsChaseRequest,
-): Promise<PerpsChaseAccepted> {
-  const params = parseUserInput(request, CreatePerpsChaseRequestSchema);
-  const args = {
-    iid: params.instrumentId,
-    buy: params.side === OrderSide.BUY,
-    qty: params.quantity,
-    lim: params.limitPrice,
-    max_dist: params.maxDistance,
-    max_dist_bps: params.maxDistanceBps,
-    po: params.postOnly,
-    ro: params.reduceOnly,
-    c: params.clientOrderId,
-  };
-  const op = [
-    'createChase',
-    [
-      args.iid,
-      args.buy,
-      args.qty,
-      args.lim,
-      args.max_dist,
-      args.max_dist_bps,
-      args.po,
-      args.ro,
-      args.c,
-    ],
-  ] as const satisfies PerpsSignedOp;
-  const accepted = await client.post('/v1/trade/chases', {
-    schema: CreatePerpsChaseResponseSchema,
-    retry: false,
-    json: {
-      ...signCommand(op, params.expiresAt),
-      op: { type: 'createChase', args },
-    },
-  });
-  if ('status' in accepted)
-    throw new RequestRejectedError(accepted.error, { status: 200 });
-  return accepted;
-}
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
 export type FetchPerpsChasesError =
   | RateLimitError
@@ -242,26 +188,3 @@ export const CancelPerpsChaseError = makeErrorGuard(
   UnexpectedResponseError,
   UserInputError,
 );
-/** End a chase. The exchange cancels its resting child; completed fills remain.
- * @internal
- * @throws {@link CancelPerpsChaseError} Thrown on failure.
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export async function cancelPerpsChase(
-  client: ServiceClient,
-  signCommand: SignPerpsRestCommand,
-  request: CancelPerpsChaseRequest,
-): Promise<void> {
-  const params = parseUserInput(request, CancelPerpsChaseRequestSchema);
-  const op = ['cancelChase', [params.chaseId]] as const satisfies PerpsSignedOp;
-  const response = await client.del('/v1/trade/chases', {
-    schema: PerpsCommandAckSchema,
-    retry: false,
-    json: {
-      ...signCommand(op, params.expiresAt),
-      op: { type: 'cancelChase', args: { chid: params.chaseId } },
-    },
-  });
-  if (response.status === 'err')
-    throw new RequestRejectedError(response.error, { status: 200 });
-}

@@ -21,7 +21,6 @@ import {
   cancelAllOrders,
   cancelPerpsOrders,
   type PerpsCommandRequest,
-  type PerpsDeleteCommandRequest,
   type PlacePerpsOrderRequest,
   type PlacePerpsOrderRequestWithOptions,
   type PlacePerpsOrderResult,
@@ -139,9 +138,6 @@ export class RetailOrderEntry implements PerpsOrderEntry {
       schema,
       request.expiresAt,
     );
-  }
-  executeDeleteCommand<T>(request: PerpsDeleteCommandRequest<T>): Promise<T> {
-    return this.executeCommand(request, request.responseSchema);
   }
   async executeCommandWithEvent<TResponse, TEvent extends PerpsSessionEvent>(
     request: PerpsCommandRequest,

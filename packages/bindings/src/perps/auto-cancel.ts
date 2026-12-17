@@ -8,25 +8,6 @@ const AutoCancelDeadlineSchema = z
   .transform((value) => (value === 0 ? null : toEpochMilliseconds(value)));
 
 /**
- * Acknowledgement for a Perps auto-cancel update. `deadline` echoes the armed
- * cancellation time in Unix milliseconds, or `null` when the schedule was
- * disarmed.
- *
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export const PerpsAutoCancelResponseSchema = z.object({
-  status: z.literal('ok'),
-  deadline: AutoCancelDeadlineSchema,
-});
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export type PerpsAutoCancelResponse = z.infer<
-  typeof PerpsAutoCancelResponseSchema
->;
-
-/**
  * Current auto-cancel state for an account. `deadline` is `null` when no
  * schedule is armed.
  *
@@ -50,9 +31,3 @@ export const PerpsAutoCancelStatusSchema = z
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
 export type PerpsAutoCancelStatus = z.infer<typeof PerpsAutoCancelStatusSchema>;
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export const FetchPerpsAutoCancelStatusResponseSchema =
-  PerpsAutoCancelStatusSchema;

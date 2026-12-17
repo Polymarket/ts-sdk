@@ -1,9 +1,5 @@
 import { z } from 'zod';
-import {
-  DecimalStringSchema,
-  EpochMillisecondsSchema,
-  EvmAddressSchema,
-} from '../shared';
+import { DecimalStringSchema, EpochMillisecondsSchema } from '../shared';
 import {
   PerpsAssetSchema,
   PerpsDataResponseSchema,
@@ -220,29 +216,6 @@ export const ListPerpsFundingPaymentsResponseSchema = PerpsDataResponseSchema(
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export const PerpsAccountFundingPaymentEntrySchema = z
-  .object({
-    id: PerpsFundingPaymentIdSchema,
-    iid: PerpsInstrumentIdSchema,
-    sz: DecimalStringSchema,
-    fr: DecimalStringSchema,
-    fund: DecimalStringSchema,
-    fua: PerpsAssetSchema,
-    ts: EpochMillisecondsSchema,
-  })
-  .transform((funding) => ({
-    id: funding.id,
-    instrumentId: funding.iid,
-    size: funding.sz,
-    fundingRate: funding.fr,
-    fundingAsset: funding.fua,
-    funding: funding.fund,
-    timestamp: funding.ts,
-  }));
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
 export const PerpsAccountConfigSchema = z
   .object({
     instrument_id: PerpsInstrumentIdSchema,
@@ -303,62 +276,3 @@ export type PerpsPnlPoint = z.infer<typeof PerpsPnlPointSchema>;
  */
 export const ListPerpsPnlHistoryResponseSchema =
   PerpsDataResponseSchema(PerpsPnlPointSchema);
-
-const RawPerpsProxyExpirySchema = z
-  .number()
-  .finite()
-  .positive()
-  .refine((value) => Number.isInteger(value), 'Expected integer')
-  // The credentials endpoint currently returns proxy expiries in nanoseconds.
-  .transform((value) =>
-    value > Number.MAX_SAFE_INTEGER ? Math.floor(value / 1_000_000) : value,
-  )
-  .pipe(EpochMillisecondsSchema);
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export const PerpsProxyKeySchema = z
-  .object({
-    proxy: EvmAddressSchema,
-    label: z.string().optional(),
-    expiry: RawPerpsProxyExpirySchema,
-  })
-  .transform((key) => ({
-    proxy: key.proxy,
-    label: key.label,
-    expiresAt: key.expiry,
-  }));
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export type PerpsProxyKey = z.infer<typeof PerpsProxyKeySchema>;
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export const PerpsCredentialsResponseSchema = z
-  .object({
-    address: EvmAddressSchema,
-    keys: z.array(PerpsProxyKeySchema),
-  })
-  .transform((credentials) => ({
-    address: credentials.address,
-    keys: credentials.keys,
-  }));
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export const PerpsCreateProxyResponseSchema = z.object({
-  secret: z.string().min(1),
-});
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export const PerpsDeleteProxyResponseSchema = z.object({
-  status: z.enum(['ok', 'err']),
-  error: z.string().optional(),
-});

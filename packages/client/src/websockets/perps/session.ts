@@ -321,6 +321,7 @@ export type PerpsSessionTradingError =
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
 export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
+  /** @experimental This API may change in a breaking way in any release, including patch releases. */
   readonly credentials: PerpsCredentials;
   readonly #approveBuilderFee: PerpsBuilderFeeApprover | undefined;
   readonly #api: ServiceClient;

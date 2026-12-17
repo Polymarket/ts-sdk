@@ -7,7 +7,6 @@ import {
 import {
   FetchPerpsAccountConfigResponseSchema,
   FetchPerpsAccountStatsResponseSchema,
-  FetchPerpsAutoCancelStatusResponseSchema,
   FetchPerpsBalancesResponseSchema,
   FetchPerpsOpenOrdersResponseSchema,
   FetchPerpsOrdersResponseSchema,
@@ -26,7 +25,6 @@ import {
   type PerpsAccountFill,
   type PerpsAccountFundingPayment,
   type PerpsAccountStats,
-  type PerpsAutoCancelStatus,
   type PerpsBalance,
   PerpsClientOrderIdSchema,
   type PerpsDeposit,
@@ -161,17 +159,6 @@ export async function fetchPerpsStats(
 ): Promise<PerpsAccountStats> {
   return await api.get('/v1/account/stats', {
     schema: FetchPerpsAccountStatsResponseSchema,
-  });
-}
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export async function fetchPerpsAutoCancelStatus(
-  api: ServiceClient,
-): Promise<PerpsAutoCancelStatus> {
-  return await api.get('/v1/account/auto-cancel', {
-    schema: FetchPerpsAutoCancelStatusResponseSchema,
   });
 }
 

@@ -1,15 +1,15 @@
 import { describe, expect, it } from 'vitest';
+import { accountPublicationEvents } from './account-publication';
 import {
   FetchPerpsOrdersResponseSchema,
   PerpsAccountFillSchema,
-  PerpsAccountFillUpdateSchema,
   PerpsCancelOrderResultSchema,
   PerpsKnownCancelOrderErrorCode,
   PerpsOrderSchema,
-  PerpsOrderUpdateSchema,
   PerpsPostOrderAckSchema,
   PerpsTpSlOrderFieldsSchema,
 } from './orders';
+import { PerpsAccountPublicationSchema } from './push';
 
 const baseFill = {
   trade_id: '1',
@@ -94,7 +94,7 @@ describe('PerpsPostOrderAckSchema', () => {
 });
 
 describe('PerpsOrderSchema', () => {
-  it('accepts GTD in REST and compact private updates', () => {
+  it('accepts GTD on an expired order', () => {
     const fields = {
       buy: true,
       tif: 'gtd',
@@ -113,22 +113,8 @@ describe('PerpsOrderSchema', () => {
       created_timestamp: 1700000000000,
       updated_timestamp: 1700000060000,
     });
-    const update = PerpsOrderUpdateSchema.parse({
-      ...fields,
-      oid: '1',
-      iid: 1,
-      p: '100.50',
-      qty: '10',
-      po: true,
-      rest: '9',
-      fill: '1',
-      cts: 1700000000000,
-      uts: 1700000060000,
-    });
-    expect(update).toEqual(rest);
     expect(rest.timeInForce).toBe('gtd');
   });
-  // REST cancel_reason_status and WS order_status_from_reason at perpetuals 5a6d080.
   it.each([
     'order_already_terminal',
     'sweep_cap_exceeded',
@@ -139,7 +125,7 @@ describe('PerpsOrderSchema', () => {
     'instrument_settled',
     'insufficient_margin_at_fill',
     'mark_price_unavailable',
-  ])('preserves %s in history and private updates', (status) => {
+  ])('preserves %s in order history', (status) => {
     const history = {
       order_id: '123',
       instrument_id: 1,
@@ -156,28 +142,11 @@ describe('PerpsOrderSchema', () => {
       updated_timestamp: 1_700_000_000_001,
       client_order_id: '0123456789abcdef0123456789abcdef',
     };
-    const update = {
-      oid: history.order_id,
-      iid: history.instrument_id,
-      buy: history.buy,
-      p: history.price,
-      qty: history.quantity,
-      tif: history.tif,
-      po: history.post_only,
-      ro: history.ro,
-      status,
-      rest: history.resting_quantity,
-      fill: history.filled_quantity,
-      cts: history.created_timestamp,
-      uts: history.updated_timestamp,
-      coid: history.client_order_id,
-    };
     const orders = FetchPerpsOrdersResponseSchema.parse([
       { ...history, order_id: '122', status: 'filled' },
       history,
     ]);
     expect(orders.map((order) => order.status)).toEqual(['filled', status]);
-    expect(orders[1]).toEqual(PerpsOrderUpdateSchema.parse(update));
     expect(orders[1]).toMatchObject({
       clientOrderId: history.client_order_id,
       price: history.price,
@@ -187,12 +156,6 @@ describe('PerpsOrderSchema', () => {
       FetchPerpsOrdersResponseSchema.safeParse([
         { ...history, status: 'unsupported_status' },
       ]).success,
-    ).toBe(false);
-    expect(
-      PerpsOrderUpdateSchema.safeParse({
-        ...update,
-        status: 'unsupported_status',
-      }).success,
     ).toBe(false);
   });
 
@@ -227,47 +190,6 @@ describe('PerpsOrderSchema', () => {
         "restingQuantity": "1",
         "side": "BUY",
         "status": "partial",
-        "timeInForce": "gtc",
-        "tpSl": undefined,
-        "updatedTimestamp": 1700000000000,
-      }
-    `);
-  });
-});
-
-describe('PerpsOrderUpdateSchema', () => {
-  it('normalizes order update side', () => {
-    const order = PerpsOrderUpdateSchema.parse({
-      buy: false,
-      coid: '0123456789abcdef0123456789abcdef',
-      cts: 1_700_000_000_000,
-      fill: '0',
-      iid: 1,
-      oid: '123',
-      p: '100',
-      po: false,
-      qty: '2',
-      rest: '2',
-      ro: true,
-      status: 'open',
-      tif: 'gtc',
-      uts: 1_700_000_000_000,
-    });
-
-    expect(order).toMatchInlineSnapshot(`
-      {
-        "clientOrderId": "0123456789abcdef0123456789abcdef",
-        "createdTimestamp": 1700000000000,
-        "filledQuantity": "0",
-        "id": "123",
-        "instrumentId": 1,
-        "postOnly": false,
-        "price": "100",
-        "quantity": "2",
-        "reduceOnly": true,
-        "restingQuantity": "2",
-        "side": "SELL",
-        "status": "open",
         "timeInForce": "gtc",
         "tpSl": undefined,
         "updatedTimestamp": 1700000000000,
@@ -408,46 +330,33 @@ describe('settlement account fills', () => {
       hash: '0x',
       ...metadata,
     });
-    const compact = PerpsAccountFillUpdateSchema.parse({
-      tid: '1',
-      oid: '2',
-      iid: 6,
-      side: 'long',
-      p: '1',
-      qty: '2',
-      taker: true,
-      fee: '0.01',
-      fea: 'USDC',
-      psz: '0',
-      pep: '0',
-      pnl: '0',
-      liq: false,
-      adl: false,
-      ts: 1700000000000,
+    const update = accountFill({
+      ...baseFill,
+      market: 6,
+      hash: null,
       ...metadata,
     });
     expect(expanded.settlement).toBe(metadata.settlement ?? false);
-    expect(compact.settlement).toBe(expanded.settlement);
-    expect(compact.totalFee).toBe(expanded.totalFee);
+    expect(update.settlement).toBe(expanded.settlement);
+    expect(update.totalFee).toBe(expanded.totalFee);
   });
 });
 
-const compactFill = {
-  tid: '1',
-  oid: '2',
-  iid: 6,
-  side: 'long',
-  p: '100',
-  qty: '2',
-  taker: true,
-  fee: '0.01',
-  fea: 'USDC',
-  psz: '0',
-  pep: '0',
-  pnl: '0',
-  liq: true,
-  ts: 1_700_000_000_000,
-};
+function accountFill(facts: Record<string, unknown>) {
+  const frame = PerpsAccountPublicationSchema.parse({
+    delivery: 'changes',
+    account: 1,
+    generation_id: 'test',
+    wal_identity: '1',
+    seq: '1',
+    timestamp: 1700000000000,
+    changes: [{ family: 'fill', facts }],
+  });
+  const [event] = accountPublicationEvents(frame);
+  if (event?.type !== 'fill' || !event.payload[0])
+    throw new Error('Expected a fill');
+  return event.payload[0];
+}
 
 describe('Perps fill liquidation and auto-deleveraging', () => {
   it('keeps the liquidation mark distinct from the accounting price on reads and updates', () => {
@@ -465,8 +374,11 @@ describe('Perps fill liquidation and auto-deleveraging', () => {
         adl: false,
         liquidation_details: details,
       }),
-      PerpsAccountFillUpdateSchema.parse({
-        ...compactFill,
+      accountFill({
+        ...baseFill,
+        market: 6,
+        price: '100',
+        liquidation: true,
         adl: false,
         liquidation_details: details,
       }),
@@ -483,11 +395,7 @@ describe('Perps fill liquidation and auto-deleveraging', () => {
   });
 
   it('retains ADL fills without fabricating liquidation details or identity', () => {
-    const adl = PerpsAccountFillUpdateSchema.parse({
-      ...compactFill,
-      liq: false,
-      adl: true,
-    });
+    const adl = accountFill({ ...baseFill, market: 6, adl: true });
     expect(adl.adl).toBe(true);
     expect(adl.liquidationDetails).toBeUndefined();
     const liquidation = PerpsAccountFillSchema.parse({
@@ -501,24 +409,22 @@ describe('Perps fill liquidation and auto-deleveraging', () => {
 
   it('rejects absent ADL and malformed liquidation details on both wire shapes', () => {
     const { adl: _adl, ...missingAdl } = baseFill;
-    for (const [schema, fill] of [
-      [PerpsAccountFillSchema, { ...missingAdl, hash: '0x' }],
-      [PerpsAccountFillUpdateSchema, compactFill],
-    ] as const) {
-      expect(schema.safeParse(fill).success).toBe(false);
+    const readers = [
+      (raw: Record<string, unknown>) =>
+        PerpsAccountFillSchema.parse({ ...raw, hash: '0x' }),
+      (raw: Record<string, unknown>) => accountFill({ ...raw, market: 6 }),
+    ];
+    for (const read of readers) {
+      expect(() => read(missingAdl)).toThrow();
       for (const details of [
         { method: 'backstop' },
         { mark: '100' },
         { mark: '100', method: 'auction' },
         { mark: 'NaN', method: 'backstop' },
       ]) {
-        expect(
-          schema.safeParse({
-            ...fill,
-            adl: false,
-            liquidation_details: details,
-          }).success,
-        ).toBe(false);
+        expect(() =>
+          read({ ...baseFill, adl: false, liquidation_details: details }),
+        ).toThrow();
       }
     }
   });

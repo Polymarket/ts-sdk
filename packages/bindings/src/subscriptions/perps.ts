@@ -1,28 +1,25 @@
 import { z } from 'zod';
-import {
-  PerpsAccountFundingPaymentEntrySchema,
-  PerpsBalanceSchema,
-  PerpsPortfolioSchema,
+import type {
+  PerpsAccountFundingPayment,
+  PerpsBalance,
+  PerpsPortfolio,
 } from '../perps/account';
-import { PerpsBuilderEarningSchema } from '../perps/builders';
-import { PerpsOrderIdSchema, PerpsUint64Schema } from '../perps/common';
-import {
+import type { PerpsBuilderEarning } from '../perps/builders';
+import { type PerpsOrderId, PerpsUint64Schema } from '../perps/common';
+import type {
   PerpsDepositUpdateSchema,
   PerpsWithdrawalUpdateSchema,
 } from '../perps/funds';
-
-export * from './perps-market';
-
 import { PerpsNotificationSchema } from '../perps/notifications';
-import {
-  PerpsAccountFillUpdateSchema,
-  PerpsOrderUpdateSchema,
-} from '../perps/orders';
+import type { PerpsAccountFill, PerpsOrder } from '../perps/orders';
 import {
   type BigIntString,
   type EpochMilliseconds,
   EpochMillisecondsSchema,
 } from '../shared';
+
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export * from './perps-market';
 
 // Notifications carry a bounded inbox sequence inside the native account feed.
 const NotificationSequenceSchema = z
@@ -37,196 +34,103 @@ const PerpsEventHorizonSchema = EpochMillisecondsSchema.refine(
   (value) => value >= 0,
 ).transform((value) => (value === 0 ? null : value));
 
-const TpslChannelSchema = z.string().regex(/^tpsl::\d+$/);
-const PerpsSessionChannelSchema = z.enum([
-  'balances',
-  'portfolio',
-  'orders',
-  'fills',
-  'funding',
-  'deposits',
-  'withdrawals',
-  'notifications',
-]);
-
-const PerpsUpdateEnvelopeSchema = z.object({
-  ts: EpochMillisecondsSchema,
-  ets: PerpsEventHorizonSchema,
-  sq: PerpsUint64Schema,
-});
-
-const PerpsSessionUpdateEnvelopeSchema = PerpsUpdateEnvelopeSchema.extend({
-  ch: PerpsSessionChannelSchema,
-});
-
-function perpsSessionEventSchema<
+type AccountEvent<
   TType extends string,
-  TChannel extends z.infer<typeof PerpsSessionChannelSchema>,
-  TPayload extends z.ZodType,
->(
-  type: TType,
-  channel: TChannel,
-  payload: TPayload,
-  sequenceSchema: z.ZodType<BigIntString> = PerpsUint64Schema,
-) {
-  return PerpsSessionUpdateEnvelopeSchema.extend({
-    ch: z.literal(channel),
-    sq: sequenceSchema,
-    data: payload,
-  }).transform((message) => {
-    const event = message as {
-      ch: TChannel;
-      data: z.output<TPayload>;
-      sq: BigIntString;
-      ts: number;
-      ets: EpochMilliseconds | null;
-    };
+  TChannel extends string,
+  TPayload,
+  TTimestamp extends number = number,
+> = {
+  type: TType;
+  channel: TChannel;
+  timestamp: TTimestamp;
+  /** Newest reflected event time, when available. */
+  eventTimestamp: EpochMilliseconds | null;
+  sequence: BigIntString;
+  payload: TPayload;
+};
 
-    return {
-      type,
-      channel: event.ch,
-      timestamp: event.ts,
-      /** Newest reflected event time; null means the event horizon is unknown. */
-      eventTimestamp: event.ets,
-      sequence: event.sq,
-      payload: event.data,
-    };
-  });
-}
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export const PerpsBalanceUpdateEventSchema = perpsSessionEventSchema(
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export type PerpsBalanceUpdateEvent = AccountEvent<
   'balance',
   'balances',
-  PerpsBalanceSchema,
-);
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export type PerpsBalanceUpdateEvent = z.infer<
-  typeof PerpsBalanceUpdateEventSchema
+  PerpsBalance
 >;
 
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export const PerpsPortfolioUpdateEventSchema = perpsSessionEventSchema(
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export type PerpsPortfolioUpdateEvent = AccountEvent<
   'portfolio',
   'portfolio',
-  PerpsPortfolioSchema,
-);
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export type PerpsPortfolioUpdateEvent = z.infer<
-  typeof PerpsPortfolioUpdateEventSchema
+  PerpsPortfolio
 >;
 
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export const PerpsOrderUpdateEventSchema = perpsSessionEventSchema(
-  'order',
-  'orders',
-  PerpsOrderUpdateSchema,
-);
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export type PerpsOrderUpdateEvent = z.infer<typeof PerpsOrderUpdateEventSchema>;
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export type PerpsOrderUpdateEvent = AccountEvent<'order', 'orders', PerpsOrder>;
 
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export const PerpsFillUpdateEventSchema = perpsSessionEventSchema(
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export type PerpsFillUpdateEvent = AccountEvent<
   'fill',
   'fills',
-  z.array(PerpsAccountFillUpdateSchema),
-);
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export type PerpsFillUpdateEvent = z.infer<typeof PerpsFillUpdateEventSchema>;
+  (PerpsAccountFill & { clientOrderId: string | undefined })[]
+>;
 
-/**
- * Live builder receipts. Sequence numbers are sparse engine sequences.
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export const PerpsBuilderFillUpdateEventSchema =
-  PerpsUpdateEnvelopeSchema.extend({
-    ch: z.literal('builderFills'),
-    data: z.array(PerpsBuilderEarningSchema),
-  }).transform(({ ch, ts, ets, sq, data }) => ({
-    type: 'builderFill' as const,
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export type PerpsBuilderFillUpdateEvent = AccountEvent<
+  'builderFill',
+  'builderFills',
+  PerpsBuilderEarning[],
+  EpochMilliseconds
+>;
+
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export type PerpsFundingUpdateEvent = AccountEvent<
+  'funding',
+  'funding',
+  PerpsAccountFundingPayment
+>;
+
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export type PerpsDepositUpdateEvent = AccountEvent<
+  'deposit',
+  'deposits',
+  z.output<typeof PerpsDepositUpdateSchema>
+>;
+
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export type PerpsWithdrawalUpdateEvent = AccountEvent<
+  'withdrawal',
+  'withdrawals',
+  z.output<typeof PerpsWithdrawalUpdateSchema>
+>;
+
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export type PerpsTpSlUpdateEvent = AccountEvent<
+  'tpsl',
+  string,
+  {
+    orderId: PerpsOrderId;
+    status: 'untriggered' | 'armed' | 'activated' | 'cancelled' | 'expired';
+    reason: string | undefined;
+  },
+  EpochMilliseconds
+>;
+
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export const PerpsNotificationUpdateEventSchema = z
+  .object({
+    ch: z.literal('notifications'),
+    ts: EpochMillisecondsSchema,
+    ets: PerpsEventHorizonSchema,
+    sq: NotificationSequenceSchema,
+    data: PerpsNotificationSchema,
+  })
+  .transform(({ ch, ts, ets, sq, data }) => ({
+    type: 'notification' as const,
     channel: ch,
     timestamp: ts,
-    /** Newest reflected event time; null means the event horizon is unknown. */
     eventTimestamp: ets,
     sequence: sq,
     payload: data,
   }));
-
-/** @experimental This API may change in a breaking way in any release, including patch releases. */
-export type PerpsBuilderFillUpdateEvent = z.infer<
-  typeof PerpsBuilderFillUpdateEventSchema
->;
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export const PerpsFundingUpdateEventSchema = perpsSessionEventSchema(
-  'funding',
-  'funding',
-  PerpsAccountFundingPaymentEntrySchema,
-);
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export type PerpsFundingUpdateEvent = z.infer<
-  typeof PerpsFundingUpdateEventSchema
->;
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export const PerpsDepositUpdateEventSchema = perpsSessionEventSchema(
-  'deposit',
-  'deposits',
-  PerpsDepositUpdateSchema,
-);
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export type PerpsDepositUpdateEvent = z.infer<
-  typeof PerpsDepositUpdateEventSchema
->;
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export const PerpsWithdrawalUpdateEventSchema = perpsSessionEventSchema(
-  'withdrawal',
-  'withdrawals',
-  PerpsWithdrawalUpdateSchema,
-);
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export type PerpsWithdrawalUpdateEvent = z.infer<
-  typeof PerpsWithdrawalUpdateEventSchema
->;
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export const PerpsNotificationUpdateEventSchema = perpsSessionEventSchema(
-  'notification',
-  'notifications',
-  PerpsNotificationSchema,
-  NotificationSequenceSchema,
-);
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
@@ -259,58 +163,18 @@ export const PerpsNotificationsResyncFrameSchema = z
     sequence: sq,
   }));
 
-const PerpsTpSlLifecycleUpdateSchema = z.object({
-  oid: PerpsOrderIdSchema,
-  st: z.enum(['untriggered', 'armed', 'activated', 'cancelled', 'expired']),
-  reason: z.string().optional(),
-});
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export const PerpsTpSlUpdateEventSchema = PerpsUpdateEnvelopeSchema.extend({
-  ch: TpslChannelSchema,
-  data: PerpsTpSlLifecycleUpdateSchema.transform((update) => ({
-    orderId: update.oid,
-    status: update.st,
-    reason: update.reason,
-  })),
-}).transform(({ ch, ts, ets, sq, data }) => ({
-  type: 'tpsl' as const,
-  channel: ch,
-  timestamp: ts,
-  /** Newest reflected event time; null means the event horizon is unknown. */
-  eventTimestamp: ets,
-  sequence: sq,
-  payload: data,
-}));
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export type PerpsTpSlUpdateEvent = z.infer<typeof PerpsTpSlUpdateEventSchema>;
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export const PerpsSessionUpdateEventSchema = z.union([
-  PerpsBalanceUpdateEventSchema,
-  PerpsPortfolioUpdateEventSchema,
-  PerpsOrderUpdateEventSchema,
-  PerpsFillUpdateEventSchema,
-  PerpsBuilderFillUpdateEventSchema,
-  PerpsFundingUpdateEventSchema,
-  PerpsDepositUpdateEventSchema,
-  PerpsWithdrawalUpdateEventSchema,
-  PerpsNotificationUpdateEventSchema,
-  PerpsTpSlUpdateEventSchema,
-]);
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export type PerpsSessionUpdateEvent = z.infer<
-  typeof PerpsSessionUpdateEventSchema
->;
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export type PerpsSessionUpdateEvent =
+  | PerpsBalanceUpdateEvent
+  | PerpsPortfolioUpdateEvent
+  | PerpsOrderUpdateEvent
+  | PerpsFillUpdateEvent
+  | PerpsBuilderFillUpdateEvent
+  | PerpsFundingUpdateEvent
+  | PerpsDepositUpdateEvent
+  | PerpsWithdrawalUpdateEvent
+  | PerpsTpSlUpdateEvent
+  | PerpsNotificationUpdateEvent;
 
 /**
  * A recovery signal after reconnect, a sequence gap, or dropped notifications.
@@ -327,12 +191,9 @@ export type PerpsResyncEvent =
       /** Local recovery has no attested event horizon. */
       eventTimestamp?: never;
       channel?: string;
-      previousSequence?: BigIntString;
-      sequence?: BigIntString;
+      sequence?: never;
     }
-  | (z.infer<typeof PerpsNotificationsResyncFrameSchema> & {
-      previousSequence?: never;
-    });
+  | z.infer<typeof PerpsNotificationsResyncFrameSchema>;
 
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.

@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { PerpsPortfolioUpdateEventSchema } from '../subscriptions/perps';
 import { PerpsPortfolioSchema } from './account';
 import { accountPublicationEvents } from './account-publication';
 import { PerpsAccountPublicationSchema } from './push';
@@ -37,22 +36,14 @@ const portfolio = {
 };
 
 describe('Perps portfolio risk data', () => {
-  it('retains exact available collateral and risk tiers in reads and updates', () => {
+  it('retains exact available collateral and risk tiers in portfolio reads', () => {
     const snapshot = PerpsPortfolioSchema.parse(portfolio);
-    const update = PerpsPortfolioUpdateEventSchema.parse({
-      ch: 'portfolio',
-      ts: 1_700_000_000_001,
-      ets: 1_700_000_000_000,
-      sq: '1',
-      data: portfolio,
-    });
 
     expect(snapshot.margin.availableOrderMargin).toBe(
       '9007199254740992.00000001',
     );
     expect(snapshot.feeTier).toBe(2);
     expect(snapshot.positions[0]?.adlIndex).toBe(3);
-    expect(update.payload).toEqual(snapshot);
   });
 
   it.each([

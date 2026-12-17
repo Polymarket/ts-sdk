@@ -7,7 +7,6 @@ import {
   PerpsInstrumentSchema,
   PerpsInstrumentSettlementSchema,
   PerpsPublicTradeSchema,
-  PerpsPublicTradeUpdateSchema,
 } from './market';
 
 const txHash = `0x${'1'.repeat(64)}`;
@@ -291,28 +290,12 @@ describe('PerpsPublicTradeSchema', () => {
   });
 });
 
-describe('PerpsPublicTradeUpdateSchema', () => {
-  it('normalizes compact placeholder hashes to undefined', () => {
-    const trade = PerpsPublicTradeUpdateSchema.parse({
-      tid: '1',
-      iid: 6,
-      side: 'long',
-      p: '1',
-      qty: '2',
-      ts: 1_700_000_000_000,
-      hash: '0x',
-    });
-
-    expect(trade.hash).toBeUndefined();
-  });
-});
-
 describe('public settlement trades', () => {
   it.each([
     {},
     { settlement: false },
     { settlement: true },
-  ])('preserves REST and WS flags: %j', (metadata) => {
+  ])('preserves settlement flags: %j', (metadata) => {
     const expanded = PerpsPublicTradeSchema.parse({
       trade_id: '3',
       instrument_id: 1,
@@ -323,17 +306,6 @@ describe('public settlement trades', () => {
       hash: '0x',
       ...metadata,
     });
-    const compact = PerpsPublicTradeUpdateSchema.parse({
-      tid: '3',
-      iid: 1,
-      side: 'long',
-      p: '123.000000000000000001',
-      qty: '2',
-      ts: 1751500000001,
-      hash: '0x',
-      ...metadata,
-    });
-    expect(expanded).toEqual(compact);
     expect(expanded.settlement).toBe(metadata.settlement ?? false);
     expect(expanded.price).toBe('123.000000000000000001');
   });
