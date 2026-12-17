@@ -1,4 +1,4 @@
-import type { BigIntString } from '@polymarket/types';
+import type { BigIntString, Tagged } from '@polymarket/types';
 import { z } from 'zod';
 import {
   DecimalStringSchema,
@@ -15,7 +15,7 @@ import {
 /** Opaque run identity.
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export type PerpsTwapId = BigIntString & { readonly __tag: 'PerpsTwapId' };
+export type PerpsTwapId = Tagged<BigIntString, 'PerpsTwapId'>;
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
 export const PerpsTwapIdSchema = PerpsUint64Schema.refine(
   (value) => value !== '0',

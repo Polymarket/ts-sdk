@@ -1,4 +1,4 @@
-import type { BigIntString } from '@polymarket/types';
+import type { BigIntString, Tagged } from '@polymarket/types';
 import { z } from 'zod';
 import {
   DecimalStringSchema,
@@ -13,7 +13,7 @@ import {
 } from './common';
 
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
-export type PerpsChaseId = BigIntString & { readonly __tag: 'PerpsChaseId' };
+export type PerpsChaseId = Tagged<BigIntString, 'PerpsChaseId'>;
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
 export const PerpsChaseIdSchema = PerpsUint64Schema.refine(
   (value) => value !== '0',

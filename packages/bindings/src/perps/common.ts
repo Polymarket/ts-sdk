@@ -1,4 +1,4 @@
-import type { BigIntString } from '@polymarket/types';
+import type { BigIntString, Tagged } from '@polymarket/types';
 import { z } from 'zod';
 import {
   type BaseUnits,
@@ -9,8 +9,6 @@ import {
   TxHashSchema,
   toDecimalString,
 } from '../shared';
-
-type Tagged<T, Tag extends string> = T & { readonly __tag: Tag };
 
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
 export const PerpsUint64Schema = z
