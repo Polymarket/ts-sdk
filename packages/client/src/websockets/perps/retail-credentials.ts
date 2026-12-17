@@ -1,5 +1,6 @@
 import { blake3 } from '@noble/hashes/blake3';
 import { concatBytes, hexToBytes, utf8ToBytes } from '@noble/hashes/utils';
+import { toIsoDateTimeString } from '@polymarket/bindings';
 import {
   PerpsAccountIdSchema,
   PerpsAccountResolutionSchema,
@@ -35,6 +36,23 @@ const ACCOUNT_RISK = 1 << 6;
 const TRADING_SCOPE = ORDER_ENTRY | OPEN_ORDERS | ACCOUNT_READ | ACCOUNT_RISK;
 const DEFAULT_CREDENTIAL_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
 
+// Earlier v2 drafts persisted Unix milliseconds. Always return the canonical ISO form.
+const credentialExpirySchema = z
+  .union([z.string(), z.number().int().positive()])
+  .transform((input, ctx) => {
+    const date = new Date(input);
+    if (Number.isFinite(date.getTime())) {
+      const iso = date.toISOString();
+      if (typeof input === 'number' || input === iso)
+        return toIsoDateTimeString(iso);
+    }
+    ctx.addIssue({
+      code: 'custom',
+      message: 'Expected a UTC credential expiry with millisecond precision.',
+    });
+    return z.NEVER;
+  });
+
 const uint64 = z
   .string()
   .regex(/^(0|[1-9][0-9]{0,19})$/)
@@ -45,7 +63,7 @@ const delegationSchema = z.object({
     .string()
     .regex(/^0x[0-9a-fA-F]{64}$/)
     .transform((value) => value as Ed25519PrivateKey),
-  expiresAt: z.number().int().positive(),
+  expiresAt: credentialExpirySchema,
   nonce: uint64,
   scope: z.number().int().positive().max(0xffffffff),
   walletSignature: z
@@ -93,7 +111,7 @@ function consent(
     message: {
       accountId: fields.accountId,
       sessionPublicKey: Ed25519.getPublicKey({ privateKey: fields.privateKey }),
-      expiresAtUnixMs: BigInt(fields.expiresAt),
+      expiresAtUnixMs: BigInt(Date.parse(fields.expiresAt)),
       nonce: BigInt(fields.nonce),
       scope: fields.scope,
     },
@@ -122,10 +140,12 @@ export class RetailCredential {
   readonly domain: PerpsAuthDomain;
   readonly digest: `0x${string}`;
   readonly #publicKey: string;
+  readonly #expiresAtUnixMs: number;
 
   constructor(input: unknown, domain: PerpsAuthDomain, owner: EvmAddress) {
     const data = parseUserInput(input, delegationSchema);
-    if (data.expiresAt <= Date.now()) {
+    this.#expiresAtUnixMs = Date.parse(data.expiresAt);
+    if (this.#expiresAtUnixMs <= Date.now()) {
       throw new UserInputError('Perps credentials have expired.');
     }
     this.domain = domain;
@@ -159,7 +179,7 @@ export class RetailCredential {
     requestNonce = nonce(),
   ): string {
     const data = this.credentials;
-    if (timestamp >= data.expiresAt)
+    if (timestamp >= this.#expiresAtUnixMs)
       throw new UserInputError('Perps credentials have expired.');
     const account = new Uint8Array(4);
     new DataView(account.buffer).setUint32(0, data.accountId, true);
@@ -183,7 +203,7 @@ export class RetailCredential {
       [
         data.accountId,
         this.#publicKey,
-        data.expiresAt,
+        this.#expiresAtUnixMs,
         data.nonce,
         data.scope,
         data.walletSignature.slice(2).toLowerCase(),
@@ -238,7 +258,7 @@ export async function openRetailCredential(
   if (isRetailCredentialCandidate(saved))
     return new RetailCredential(saved, domain, owner);
   if (
-    !Number.isSafeInteger(Date.now() + expiresIn) ||
+    !Number.isFinite(new Date(Date.now() + expiresIn).getTime()) ||
     !Number.isSafeInteger(expiresIn) ||
     expiresIn <= 0
   )
@@ -265,7 +285,7 @@ export async function openRetailCredential(
   const fields = {
     accountId: account.account_id,
     privateKey: Ed25519.randomPrivateKey() as Ed25519PrivateKey,
-    expiresAt: Date.now() + expiresIn,
+    expiresAt: parseUserInput(Date.now() + expiresIn, credentialExpirySchema),
     nonce: nonce().toString(),
     scope: TRADING_SCOPE,
   };
