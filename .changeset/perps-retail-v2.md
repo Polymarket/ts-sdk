@@ -13,3 +13,5 @@ Migrate experimental Perps trading and public market data to retail v2.
 - Keep the same six `client.subscribe()` calls. Book, trade and candle prices and quantities remain decimal strings. Handle nullable book and trade timestamps, omitted trade counts, pending candle images, exact bar trade counts, and nullable ticker prices and funding times.
 - The old `PerpsProxyKey` metadata, proxy response schemas, and v1-only frame and acknowledgement parsers have been removed. Only server notification resyncs report a sequence, available as `sequence`.
 - Import the shared `BigIntString` and `Ed25519PrivateKey` types from `@polymarket/types`.
+- `listFundingPayments` accepts inclusive `startPeriod` and `endPeriod` IDs and returns `periodId` and `periodRate`. Equity and realized PnL keep their existing point types. Resume account history with a cursor issued by the v2 SDK.
+- `listInternalTransfers` returns an exact string `transferId`, `assetId` and `amountAtoms`. The display amount, type and counterparty can be null. The `transferPerpsCollateral` write method has been removed.

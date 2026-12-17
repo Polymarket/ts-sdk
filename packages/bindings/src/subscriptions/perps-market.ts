@@ -7,12 +7,11 @@ import {
   PerpsUint64Schema,
 } from '../perps/common';
 import { PerpsBboUpdateSchema } from '../perps/market';
+import { decimal, milliseconds, signed128 } from '../perps/units';
 import {
   type BigIntString,
   DecimalStringSchema,
   EpochMillisecondsSchema,
-  toDecimalString,
-  toEpochMilliseconds,
 } from '../shared';
 
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
@@ -51,19 +50,9 @@ const unsigned128 = z
   .regex(/^(0|[1-9][0-9]{0,38})$/)
   .refine((value) => BigInt(value) < 1n << 128n)
   .transform((value) => value as BigIntString);
-const signed128 = z
-  .string()
-  .regex(/^(0|-?[1-9][0-9]{0,38})$/)
-  .refine(
-    (value) => BigInt(value) >= -(1n << 127n) && BigInt(value) < 1n << 127n,
-  )
-  .transform((value) => value as BigIntString);
 const signed64 = signed128.refine(
   (value) => BigInt(value) >= -(1n << 63n) && BigInt(value) < 1n << 63n,
 );
-function milliseconds(ns: BigIntString) {
-  return toEpochMilliseconds(Number(BigInt(ns) / 1_000_000n));
-}
 function compactTimes(frame: z.infer<typeof compact>) {
   return { timestamp: frame.ts, eventTimestamp: frame.ets, sequence: frame.sq };
 }
@@ -90,18 +79,6 @@ export const PerpsInstrumentScalesSchema = z.array(
       quantityDecimals: row.quantity_decimals,
     })),
 );
-
-function decimal(units: BigIntString, places: number) {
-  const value = BigInt(units);
-  const digits = (value < 0n ? -value : value)
-    .toString()
-    .padStart(places + 1, '0');
-  const whole = places ? digits.slice(0, -places) : digits;
-  const fraction = places ? digits.slice(-places).replace(/0+$/, '') : '';
-  return toDecimalString(
-    `${value < 0n ? '-' : ''}${whole}${fraction ? `.${fraction}` : ''}`,
-  );
-}
 
 const level = z.tuple([signed64, PerpsUint64Schema]);
 const leg = z.tuple([

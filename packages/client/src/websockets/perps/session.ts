@@ -5,7 +5,6 @@ import {
   FetchPerpsInstrumentsResponseSchema,
   type PerpsAccountConfig,
   type PerpsAccountFill,
-  type PerpsAccountFundingPayment,
   type PerpsAccountStats,
   type PerpsAutoCancelStatus,
   type PerpsBalance,
@@ -19,6 +18,7 @@ import {
   type PerpsCredentials,
   type PerpsDeposit,
   type PerpsEquityPoint,
+  type PerpsFundingPeriodPayment,
   type PerpsInternalTransfer,
   type PerpsNotificationEntry,
   type PerpsOrder,
@@ -761,7 +761,7 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
   }
 
   /**
-   * Lists Perps funding payments with SDK-owned pagination.
+   * Lists applied funding payments by inclusive period ID. The period rate is returned as `periodRate`.
    *
    * @throws {@link PerpsSessionAccountError}
    * Thrown on failure.
@@ -770,7 +770,7 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
    */
   listFundingPayments(
     request: ListPerpsFundingPaymentsRequest = {},
-  ): Paginated<PerpsAccountFundingPayment[]> {
+  ): Paginated<PerpsFundingPeriodPayment[]> {
     return listPerpsFundingPayments(this.#api, request);
   }
 
@@ -790,11 +790,6 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
 
   /**
    * Lists settled Perps internal transfers with SDK-owned pagination.
-   *
-   * @remarks
-   * Overlapping timestamp boundaries are deduplicated. Throws
-   * `UnexpectedResponseError` if a full millisecond cannot be paged without
-   * risking omitted transfers.
    *
    * @throws {@link PerpsSessionAccountError}
    * Thrown on failure.

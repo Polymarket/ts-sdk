@@ -2,11 +2,13 @@ import { z } from 'zod';
 import { DecimalStringSchema, EpochMillisecondsSchema } from '../shared';
 import {
   PerpsAssetSchema,
-  PerpsDataResponseSchema,
   PerpsEntityIdSchema,
   PerpsFundingPaymentIdSchema,
   PerpsInstrumentIdSchema,
+  PerpsKeysetResponseSchema,
+  PerpsUint64Schema,
 } from './common';
+import { decimal, milliseconds, signed128 } from './units';
 
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
@@ -209,8 +211,37 @@ export type PerpsAccountFundingPayment = z.infer<
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export const ListPerpsFundingPaymentsResponseSchema = PerpsDataResponseSchema(
-  PerpsAccountFundingPaymentSchema,
+export const PerpsFundingPeriodPaymentSchema = z
+  .object({
+    kind: z.literal('payment'),
+    id: PerpsFundingPaymentIdSchema,
+    period_id: PerpsUint64Schema,
+    instrument_id: PerpsInstrumentIdSchema,
+    timestamp_ns: PerpsUint64Schema,
+    size: DecimalStringSchema,
+    asset: PerpsAssetSchema,
+    rate_nano: signed128,
+    payment_atoms: signed128,
+  })
+  .transform((row) => ({
+    id: row.id,
+    periodId: row.period_id,
+    instrumentId: row.instrument_id,
+    timestamp: milliseconds(row.timestamp_ns),
+    size: row.size,
+    fundingAsset: row.asset,
+    periodRate: decimal(row.rate_nano, 9),
+    funding: decimal(row.payment_atoms, 6),
+  }));
+
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export type PerpsFundingPeriodPayment = z.infer<
+  typeof PerpsFundingPeriodPaymentSchema
+>;
+
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export const ListPerpsFundingPaymentsResponseSchema = PerpsKeysetResponseSchema(
+  PerpsFundingPeriodPaymentSchema,
 );
 
 /**
@@ -240,12 +271,40 @@ export const FetchPerpsAccountConfigResponseSchema = z.array(
   PerpsAccountConfigSchema,
 );
 
+function portfolioSeries<M extends string, T extends z.ZodType>(
+  metric: M,
+  item: T,
+) {
+  return z
+    .discriminatedUnion('more', [
+      z.object({
+        metric: z.literal(metric),
+        data: z.array(item),
+        more: z.literal(false),
+      }),
+      z.object({
+        metric: z.literal(metric),
+        data: z.array(item),
+        more: z.literal(true),
+        next_cursor: z.string().min(1),
+      }),
+    ])
+    .transform((page) =>
+      page.more
+        ? { data: page.data, more: page.more, cursor: page.next_cursor }
+        : { data: page.data, more: page.more },
+    );
+}
+
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
 export const PerpsEquityPointSchema = z
-  .tuple([EpochMillisecondsSchema, DecimalStringSchema])
-  .transform(([timestamp, equity]) => ({ timestamp, equity }));
+  .object({ timestamp_ns: PerpsUint64Schema, equity: DecimalStringSchema })
+  .transform((row) => ({
+    timestamp: milliseconds(row.timestamp_ns),
+    equity: row.equity,
+  }));
 
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
@@ -255,7 +314,8 @@ export type PerpsEquityPoint = z.infer<typeof PerpsEquityPointSchema>;
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export const ListPerpsEquityHistoryResponseSchema = PerpsDataResponseSchema(
+export const ListPerpsEquityHistoryResponseSchema = portfolioSeries(
+  'equity',
   PerpsEquityPointSchema,
 );
 
@@ -263,8 +323,11 @@ export const ListPerpsEquityHistoryResponseSchema = PerpsDataResponseSchema(
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
 export const PerpsPnlPointSchema = z
-  .tuple([EpochMillisecondsSchema, DecimalStringSchema])
-  .transform(([timestamp, pnl]) => ({ timestamp, pnl }));
+  .object({ timestamp_ns: PerpsUint64Schema, net: DecimalStringSchema })
+  .transform((row) => ({
+    timestamp: milliseconds(row.timestamp_ns),
+    pnl: row.net,
+  }));
 
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
@@ -274,5 +337,7 @@ export type PerpsPnlPoint = z.infer<typeof PerpsPnlPointSchema>;
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export const ListPerpsPnlHistoryResponseSchema =
-  PerpsDataResponseSchema(PerpsPnlPointSchema);
+export const ListPerpsPnlHistoryResponseSchema = portfolioSeries(
+  'realized_pnl',
+  PerpsPnlPointSchema,
+);

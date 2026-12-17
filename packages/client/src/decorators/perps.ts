@@ -5,7 +5,6 @@ import type {
   PerpsFeeScheduleEntry,
   PerpsFundingRate,
   PerpsInstrument,
-  PerpsInternalTransferId,
   PerpsPositionSnapshots,
   PerpsPublicTrade,
   PerpsTicker,
@@ -34,8 +33,6 @@ import {
   type PerpsSession,
   type RevokePerpsCredentialsRequest,
   revokePerpsCredentials,
-  type TransferPerpsCollateralRequest,
-  transferPerpsCollateral,
   type WithdrawFromPerpsRequest,
   withdrawFromPerps,
 } from '../actions/perps';
@@ -132,7 +129,6 @@ export type {
   PostPerpsOrdersRequest,
   ResumePerpsSessionRequest,
   RevokePerpsCredentialsRequest,
-  TransferPerpsCollateralRequest,
   UpdatePerpsLeverageRequest,
   UpdatePerpsLeveragesRequest,
   UpdatePerpsMarginRequest,
@@ -152,7 +148,6 @@ export {
   ListPerpsTradesError,
   OpenPerpsSessionError,
   RevokePerpsCredentialsError,
-  TransferPerpsCollateralError,
   UpdatePerpsLeverageError,
   UpdatePerpsLeveragesError,
   UpdatePerpsMarginError,
@@ -441,32 +436,6 @@ export type SecurePerpsActions = PublicPerpsActions & {
   revokePerpsCredentials(request: RevokePerpsCredentialsRequest): Promise<void>;
 
   /**
-   * Transfers Perps collateral to another account.
-   *
-   * @remarks
-   * This owner-signed request is attempted once. If a timeout or server error
-   * occurs after submission, reconcile through internal-transfer history using
-   * the label before submitting another transfer.
-   *
-   * @example
-   * ```ts
-   * const transferId = await client.transferPerpsCollateral({
-   *   recipient: '0x70997970C51812dc3A010C7d01b50e0d17dc79C8',
-   *   amount: '100.00',
-   *   label: 'treasury-rebalance-42',
-   * });
-   * ```
-   *
-   * @throws {@link TransferPerpsCollateralError}
-   * Thrown on failure.
-   *
-   * @experimental This API may change in a breaking way in any release, including patch releases.
-   */
-  transferPerpsCollateral(
-    request: TransferPerpsCollateralRequest,
-  ): Promise<PerpsInternalTransferId>;
-
-  /**
    * Requests a Perps withdrawal to the authenticated wallet.
    *
    * @example
@@ -525,7 +494,6 @@ export function perpsActions(
     openPerpsSession: (request) => openPerpsSession(client, request),
     revokePerpsCredentials: (request) =>
       revokePerpsCredentials(client, request),
-    transferPerpsCollateral: transferPerpsCollateral.bind(null, client),
     withdrawFromPerps: (request) => withdrawFromPerps(client, request),
   };
 }

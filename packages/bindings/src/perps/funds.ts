@@ -8,16 +8,17 @@ import {
 } from '../shared';
 import {
   PerpsAssetSchema,
-  PerpsDataResponseSchema,
   PerpsDepositStatusSchema,
-  PerpsInternalTransferDirectionSchema,
+  PerpsInternalTransferDirection,
   PerpsInternalTransferIdSchema,
   PerpsInternalTransferTypeSchema,
   PerpsKeysetResponseSchema,
   PerpsTxHashSchema,
+  PerpsUint64Schema,
   PerpsWithdrawalIdSchema,
   PerpsWithdrawalStatusSchema,
 } from './common';
+import { milliseconds } from './units';
 
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
@@ -162,24 +163,34 @@ export const PerpsWithdrawalUpdateSchema = z
  */
 export const PerpsInternalTransferSchema = z
   .object({
-    transfer_id: PerpsInternalTransferIdSchema,
-    type: PerpsInternalTransferTypeSchema,
-    asset: PerpsAssetSchema,
-    amount: DecimalStringSchema,
-    direction: PerpsInternalTransferDirectionSchema,
-    counterparty: EvmAddressSchema,
-    label: z.string().optional(),
-    created_timestamp: EpochMillisecondsSchema,
+    kind: z.literal('transfers'),
+    event_id: PerpsInternalTransferIdSchema,
+    type: PerpsInternalTransferTypeSchema.nullish(),
+    asset_id: z.uint32(),
+    amount_atoms: z
+      .string()
+      .regex(/^(0|[1-9][0-9]{0,77})$/, { abort: true })
+      .refine((value) => BigInt(value) < 1n << 256n)
+      .pipe(BaseUnitsSchema),
+    amount: DecimalStringSchema.nullish(),
+    direction: z.enum(['incoming', 'outgoing']),
+    counterparty: EvmAddressSchema.nullish(),
+    label: z.string().nullish(),
+    timestamp_ns: PerpsUint64Schema,
   })
-  .transform((transfer) => ({
-    transferId: transfer.transfer_id,
-    type: transfer.type,
-    asset: transfer.asset,
-    amount: transfer.amount,
-    direction: transfer.direction,
-    counterparty: transfer.counterparty,
-    label: transfer.label,
-    createdTimestamp: transfer.created_timestamp,
+  .transform((row) => ({
+    transferId: row.event_id,
+    assetId: row.asset_id,
+    amountAtoms: row.amount_atoms,
+    type: row.type ?? null,
+    amount: row.amount ?? null,
+    counterparty: row.counterparty ?? null,
+    label: row.label ?? undefined,
+    direction:
+      row.direction === 'incoming'
+        ? PerpsInternalTransferDirection.In
+        : PerpsInternalTransferDirection.Out,
+    createdTimestamp: milliseconds(row.timestamp_ns),
   }));
 
 /**
@@ -190,19 +201,9 @@ export type PerpsInternalTransfer = z.infer<typeof PerpsInternalTransferSchema>;
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export const ListPerpsInternalTransfersResponseSchema = PerpsDataResponseSchema(
-  PerpsInternalTransferSchema,
-);
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export const PerpsInternalTransferResponseSchema = z
-  .strictObject({
-    status: z.literal('ok'),
-    transfer_id: PerpsInternalTransferIdSchema,
-  })
-  .transform((response) => ({
-    status: response.status,
-    transferId: response.transfer_id,
-  }));
+export const ListPerpsInternalTransfersResponseSchema =
+  PerpsKeysetResponseSchema(
+    z
+      .object({ data: PerpsInternalTransferSchema })
+      .transform((row) => row.data),
+  ).and(z.object({ kind: z.literal('transfers') }));

@@ -6,7 +6,6 @@ import {
 } from '@polymarket/bindings';
 import {
   type PerpsBuilderApproval,
-  PerpsKnownInternalTransferType,
   PerpsPnlInterval,
   PerpsSortDirection,
   PerpsTimeInForce,
@@ -2043,272 +2042,229 @@ describe('PerpsSession', () => {
       ]);
     });
 
-    it('yields an overlapping window boundary item only once', async () => {
-      const requests: URLSearchParams[] = [];
+    it('resumes funding by period and scales the signed amounts exactly', async () => {
+      const queries: Record<string, string>[] = [];
+      const period = '9007199254740993';
       server.use(
         http.get(
-          `${production.perps.rest}/v1/account/funding`,
+          `${production.perps.rest}/v1/account/funding-series`,
           ({ request }) => {
-            const params = new URL(request.url).searchParams;
-            requests.push(params);
-
-            if (params.get('end_timestamp') === '3000') {
-              return HttpResponse.json({
-                data: [fundingPayment('1', 3000), fundingPayment('2', 2000)],
-                more: true,
-              });
-            }
-
-            return HttpResponse.json({
-              data: [fundingPayment('2', 2000), fundingPayment('3', 1000)],
-              more: false,
-            });
-          },
-        ),
-      );
-      const session = createSession();
-
-      const pages: string[][] = [];
-      const ids: string[] = [];
-      for await (const page of session.listFundingPayments({
-        end: 3000,
-        start: 0,
-      })) {
-        pages.push(page.items.map((payment) => payment.funding));
-        ids.push(...page.items.map((payment) => payment.id));
-        if (pages.length > MAX_EXPECTED_PAGES) break;
-      }
-
-      expect(pages.flat()).toEqual(['1', '2', '3']);
-      expect(ids).toEqual(['1', '2', '3']);
-      expect(requests.map((params) => params.get('end_timestamp'))).toEqual([
-        '3000',
-        '2000',
-      ]);
-    });
-
-    it('keeps deduping while the window boundary timestamp holds', async () => {
-      const requests: URLSearchParams[] = [];
-      const boundary = [
-        fundingPayment('1', 2000),
-        fundingPayment('2', 2000),
-        fundingPayment('3', 2000),
-      ];
-      let call = 0;
-      server.use(
-        http.get(
-          `${production.perps.rest}/v1/account/funding`,
-          ({ request }) => {
-            requests.push(new URL(request.url).searchParams);
-            call += 1;
-
-            if (call === 1) {
-              return HttpResponse.json({
-                data: boundary.slice(0, 2),
-                more: true,
-              });
-            }
-
-            return HttpResponse.json({ data: boundary, more: call === 2 });
-          },
-        ),
-      );
-      const session = createSession();
-
-      const pages: string[][] = [];
-      for await (const page of session.listFundingPayments({
-        end: 3000,
-        start: 0,
-      })) {
-        pages.push(page.items.map((payment) => payment.funding));
-        if (pages.length > MAX_EXPECTED_PAGES) break;
-      }
-
-      expect(pages).toEqual([['1', '2'], ['3'], []]);
-      expect(requests.map((params) => params.get('end_timestamp'))).toEqual([
-        '3000',
-        '2000',
-        '2000',
-      ]);
-    });
-
-    it('steps the window back past a fully deduped page', async () => {
-      const requests: URLSearchParams[] = [];
-      server.use(
-        http.get(
-          `${production.perps.rest}/v1/account/funding`,
-          ({ request }) => {
-            const params = new URL(request.url).searchParams;
-            requests.push(params);
-
-            if (params.get('end_timestamp') === '3000') {
-              return HttpResponse.json({
-                data: [fundingPayment('1', 3000), fundingPayment('2', 2000)],
-                more: true,
-              });
-            }
-
-            if (params.get('end_timestamp') === '2000') {
-              return HttpResponse.json({
-                data: [fundingPayment('2', 2000)],
-                more: true,
-              });
-            }
-
-            return HttpResponse.json({
-              data: [fundingPayment('3', 1000)],
-              more: false,
-            });
-          },
-        ),
-      );
-      const session = createSession();
-
-      const pages: string[][] = [];
-      for await (const page of session.listFundingPayments({
-        end: 3000,
-        start: 0,
-      })) {
-        pages.push(page.items.map((payment) => payment.funding));
-        if (pages.length > MAX_EXPECTED_PAGES) break;
-      }
-
-      expect(pages).toEqual([['1', '2'], [], ['3']]);
-      expect(requests.map((params) => params.get('end_timestamp'))).toEqual([
-        '3000',
-        '2000',
-        '1999',
-      ]);
-    });
-
-    it('lists normalized internal transfers and dedupes timestamp boundaries', async () => {
-      const requests: URLSearchParams[] = [];
-      server.use(
-        http.get(
-          `${production.perps.rest}/v1/account/internal-transfers`,
-          ({ request }) => {
-            const params = new URL(request.url).searchParams;
-            requests.push(params);
-
-            if (params.get('end_timestamp') === '3000') {
-              return HttpResponse.json({
-                data: [
-                  internalTransfer(3, 3000, 'transfer'),
-                  internalTransfer(2, 2000, 'referral_payout'),
-                ],
-                more: true,
-              });
-            }
-
+            const query = Object.fromEntries(new URL(request.url).searchParams);
+            queries.push(query);
+            const first = !query.cursor;
             return HttpResponse.json({
               data: [
-                internalTransfer(2, 2000, 'referral_payout'),
-                internalTransfer(1, 1000, 'future_transfer_type'),
+                {
+                  kind: 'payment',
+                  id: first ? 'wal:7:1' : 'wal:7:2',
+                  period_id: period,
+                  instrument_id: 1,
+                  size: '-0.01',
+                  asset: 'pUSD',
+                  timestamp_ns: '1700000000000999999',
+                  rate_nano: '-12345',
+                  payment_atoms: first ? '9007199254740993' : '-1',
+                },
               ],
-              more: false,
+              more: first,
+              cursor: first ? 'funding-cut' : null,
             });
           },
         ),
       );
       const session = createSession();
-
-      const pages: number[][] = [];
-      const types: string[] = [];
-      for await (const page of session.listInternalTransfers({
-        end: 3000,
-        start: 0,
-      })) {
-        pages.push(page.items.map((transfer) => transfer.transferId));
-        types.push(...page.items.map((transfer) => transfer.type));
-        if (pages.length > MAX_EXPECTED_PAGES) break;
-      }
-
-      expect(pages).toEqual([[3, 2], [1]]);
-      expect(types).toEqual([
-        PerpsKnownInternalTransferType.Transfer,
-        PerpsKnownInternalTransferType.ReferralPayout,
-        'future_transfer_type',
+      const query = {
+        startPeriod: period,
+        endPeriod: period,
+        instrumentId: 1,
+        pageSize: 1,
+      };
+      const first = await session.listFundingPayments(query).firstPage();
+      expect(first.items).toEqual([
+        {
+          id: 'wal:7:1',
+          periodId: period,
+          instrumentId: 1,
+          size: '-0.01',
+          fundingAsset: 'pUSD',
+          timestamp: 1700000000000,
+          periodRate: '-0.000012345',
+          funding: '9007199254.740993',
+        },
       ]);
-      expect(requests.map((params) => params.get('end_timestamp'))).toEqual([
-        '3000',
-        '2001',
+      const second = await session
+        .listFundingPayments({ cursor: first.nextCursor })
+        .firstPage();
+      expect(second.items[0]?.funding).toBe('-0.000001');
+      expect(second.hasMore).toBe(false);
+      const expected = {
+        start_period: period,
+        end_period: period,
+        instrument_id: '1',
+        page_size: '1',
+      };
+      expect(queries).toEqual([
+        expected,
+        { ...expected, cursor: 'funding-cut' },
       ]);
     });
 
-    it('stops paging at the requested start timestamp', async () => {
-      const requests: URLSearchParams[] = [];
+    it('uses certified funding periods by default and validates explicit bounds', async () => {
+      const session = createSession();
+      let query: Record<string, string> | undefined;
       server.use(
         http.get(
-          `${production.perps.rest}/v1/account/funding`,
+          `${production.perps.rest}/v1/account/funding-series`,
           ({ request }) => {
-            requests.push(new URL(request.url).searchParams);
-
-            return HttpResponse.json({
-              data: [fundingPayment('1', 2000), fundingPayment('2', 1000)],
-              more: true,
-            });
+            query = Object.fromEntries(new URL(request.url).searchParams);
+            return HttpResponse.json({ data: [], more: false });
           },
         ),
       );
-      const session = createSession();
-
-      const pages: string[][] = [];
-      for await (const page of session.listFundingPayments({
-        end: 3000,
-        start: 1000,
-      })) {
-        pages.push(page.items.map((payment) => payment.funding));
-        if (pages.length > MAX_EXPECTED_PAGES) break;
-      }
-
-      expect(pages).toEqual([['1', '2']]);
-      expect(requests).toHaveLength(1);
-    });
-
-    it('continues ascending interval account history pages', async () => {
-      const requests: URLSearchParams[] = [];
-      server.use(
-        http.get(
-          `${production.perps.rest}/v1/account/equity`,
-          ({ request }) => {
-            const params = new URL(request.url).searchParams;
-            requests.push(params);
-
-            if (params.get('start_timestamp') === '0') {
-              return HttpResponse.json({
-                data: [
-                  [0, '10'],
-                  [3_600_000, '11'],
-                ],
-                more: true,
-              });
-            }
-
-            return HttpResponse.json({
-              data: [[7_200_000, '12']],
-              more: false,
-            });
-          },
-        ),
-      );
-      const session = createSession();
-      const pages = session.listEquityHistory({
-        end: 10_800_000,
-        interval: PerpsPnlInterval.OneHour,
-        start: 0,
+      await session.listFundingPayments().firstPage();
+      expect(query).toEqual({
+        start_period: '0',
+        end_period: '18446744073709551615',
+        page_size: '100',
       });
+      expect(() =>
+        session.listFundingPayments({ startPeriod: '2', endPeriod: '1' }),
+      ).toThrow(UserInputError);
+      expect(() =>
+        session.listFundingPayments({ endPeriod: '18446744073709551616' }),
+      ).toThrow(UserInputError);
+      expect(() =>
+        session.listFundingPayments({ startPeriod: 'invalid' }),
+      ).toThrow(UserInputError);
+      // @ts-expect-error Funding-series bounds are period IDs.
+      expect(() => session.listFundingPayments({ start: 10 })).toThrow(
+        UserInputError,
+      );
+    });
 
+    it('continues transfer activity across events in the same millisecond', async () => {
+      const queries: Record<string, string>[] = [];
+      server.use(
+        http.get(
+          `${production.perps.rest}/v1/account/activity`,
+          ({ request }) => {
+            const query = Object.fromEntries(new URL(request.url).searchParams);
+            queries.push(query);
+            const first = !query.cursor;
+            return HttpResponse.json({
+              kind: 'transfers',
+              data: [
+                {
+                  data: {
+                    kind: 'transfers',
+                    status: 'applied',
+                    event_id: first ? '9007199254740994' : '9007199254740993',
+                    direction: 'incoming',
+                    asset_id: 3,
+                    amount_atoms: '100000000000000000000000000000',
+                    timestamp_ns: '1000001',
+                  },
+                },
+              ],
+              more: first,
+              cursor: first ? 'activity-cut' : null,
+            });
+          },
+        ),
+      );
+      const session = createSession();
+      const pages = session.listInternalTransfers({ start: 0, end: 5 });
       const first = await pages.firstPage();
       const second = await pages.from(first.nextCursor).firstPage();
+      expect(first.items[0]).toEqual({
+        transferId: '9007199254740994',
+        createdTimestamp: 1,
+        assetId: 3,
+        amountAtoms: '100000000000000000000000000000',
+        direction: 'in',
+        amount: null,
+        type: null,
+        counterparty: null,
+        label: undefined,
+      });
+      expect(second.items[0]?.transferId).toBe('9007199254740993');
+      const expected = {
+        kind: 'transfers',
+        start_timestamp: '0',
+        end_timestamp: '5',
+      };
+      expect(queries).toEqual([
+        expected,
+        { ...expected, cursor: 'activity-cut' },
+      ]);
+    });
 
-      expect(first.items.map((point) => point.timestamp)).toEqual([
-        0, 3_600_000,
+    it('pages equity and reads per-bucket realized PnL on their respective portfolio series', async () => {
+      const queries: Record<string, string>[] = [];
+      server.use(
+        http.get(
+          `${production.perps.rest}/v1/account/portfolio-series`,
+          ({ request }) => {
+            const query = Object.fromEntries(new URL(request.url).searchParams);
+            queries.push(query);
+            const equity = query.metric === 'equity';
+            const first = !query.cursor;
+            return HttpResponse.json({
+              metric: query.metric,
+              data: [
+                {
+                  bucket_ns: '0',
+                  timestamp_ns: '10000001',
+                  ...(equity
+                    ? { equity: '1.234567890123456789' }
+                    : {
+                        net: '-0.123',
+                        partial: false,
+                        cumulative: { net: '999' },
+                      }),
+                },
+              ],
+              more: first,
+              next_cursor: first ? 'series-cut' : null,
+            });
+          },
+        ),
+      );
+      const session = createSession();
+      const request = {
+        interval: PerpsPnlInterval.OneHour,
+        start: 0,
+        end: 3600000,
+      };
+      const equity = await session.listEquityHistory(request).firstPage();
+      expect(equity.items).toEqual([
+        { timestamp: 10, equity: '1.234567890123456789' },
       ]);
-      expect(second.items.map((point) => point.timestamp)).toEqual([7_200_000]);
-      expect(requests.map((params) => params.get('start_timestamp'))).toEqual([
-        '0',
-        '7200000',
-      ]);
+      const cursor = equity.nextCursor;
+      if (!cursor) throw new Error('Expected a portfolio-series cursor');
+      await expect(
+        session.listPnlHistory({ cursor }).firstPage(),
+      ).rejects.toBeInstanceOf(UserInputError);
+      expect(
+        (await session.listEquityHistory({ cursor }).firstPage()).hasMore,
+      ).toBe(false);
+      const pnl = session.listPnlHistory(request);
+      const first = await pnl.firstPage();
+      expect(first.items).toEqual([{ timestamp: 10, pnl: '-0.123' }]);
+      expect((await pnl.from(first.nextCursor).firstPage()).hasMore).toBe(
+        false,
+      );
+      const bounds = {
+        start_timestamp: '0',
+        end_timestamp: '3600000',
+        interval: '1h',
+      };
+      expect(queries).toEqual(
+        ['equity', 'realized_pnl'].flatMap((metric) => [
+          { ...bounds, metric },
+          { ...bounds, metric, cursor: 'series-cut' },
+        ]),
+      );
     });
   });
 });
@@ -2585,35 +2541,6 @@ function accountFill(tradeId: number, timestamp: number) {
     taker: true,
     timestamp,
     trade_id: String(tradeId),
-  };
-}
-
-function internalTransfer(
-  transferId: number,
-  createdTimestamp: number,
-  type: string,
-) {
-  return {
-    transfer_id: transferId,
-    type,
-    asset: 'USDC',
-    amount: '100.00',
-    direction: 'out',
-    counterparty: '0x0000000000000000000000000000000000000002',
-    label: `transfer-${transferId}`,
-    created_timestamp: createdTimestamp,
-  };
-}
-
-function fundingPayment(funding: string, timestamp: number) {
-  return {
-    funding,
-    funding_asset: 'USDC',
-    funding_rate: '0.0001',
-    id: funding,
-    instrument_id: 1,
-    size: '1',
-    timestamp,
   };
 }
 

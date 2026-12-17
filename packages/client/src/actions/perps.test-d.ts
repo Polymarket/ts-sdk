@@ -39,7 +39,6 @@ import type {
   PerpsInstrumentCategory,
   PerpsInstrumentSettlement,
   PerpsInternalTransfer,
-  PerpsInternalTransferId,
   PerpsLiquidationDetails,
   PerpsLiquidationMethod,
   PerpsPositionDeleveragedNotification,
@@ -61,7 +60,6 @@ import type {
   SecureClient,
   SecureClientOptions,
   SecurePerpsActions,
-  TransferPerpsCollateralRequest,
   UpdatePerpsLeverageRequest,
   UpdatePerpsMarginRequest,
   WithdrawFromPerpsRequest,
@@ -387,7 +385,6 @@ describe('public Perps exports', () => {
       PerpsCancelRetryOptions,
       UpdatePerpsLeverageRequest,
       UpdatePerpsMarginRequest,
-      TransferPerpsCollateralRequest,
     ];
 
     expectTypeOf<RootPerpsRequests>().toEqualTypeOf<RootPerpsRequests>();
@@ -405,15 +402,10 @@ describe('public Perps exports', () => {
     void UpdatePerpsMarginError;
   });
 
-  it('exposes owner transfers only on secure Perps actions', () => {
-    const secureActions = {} as SecurePerpsActions;
-    const publicActions = {} as PublicPerpsActions;
-
-    expectTypeOf(secureActions.transferPerpsCollateral).returns.toEqualTypeOf<
-      Promise<PerpsInternalTransferId>
-    >();
-    // @ts-expect-error Collateral movement requires an owner-capable secure client.
-    void publicActions.transferPerpsCollateral;
+  it('omits the legacy collateral write from secure clients', () => {
+    expectTypeOf<SecurePerpsActions>().not.toHaveProperty(
+      'transferPerpsCollateral',
+    );
   });
 
   it('exposes normalized internal-transfer history on Perps sessions', () => {

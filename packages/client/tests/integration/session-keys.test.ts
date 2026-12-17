@@ -6,8 +6,6 @@ import {
   RequestRejectedError,
   SessionKeyKnownScope,
   SignerType,
-  TransferPerpsCollateralError,
-  UserInputError,
 } from '@polymarket/client';
 import { GaslessTransactionHandle } from '@polymarket/client/actions';
 import { privateKey } from '@polymarket/client/viem';
@@ -234,29 +232,6 @@ describe('Session keys', { timeout: 600_000 }, () => {
 
     annotate(`Market ID: ${market.id}`);
     annotate(`Token ID: ${tokenId}`);
-
-    const signing = vi.spyOn(sessionClient.signer, 'signTypedData');
-    const sending = vi.spyOn(globalThis, 'fetch');
-    try {
-      await expect(
-        sessionClient.transferPerpsCollateral({
-          // Stay non-transferable even if the owner check regresses.
-          amount: '0',
-          recipient: secureClientWithDepositWallet.account.signer,
-        }),
-      ).rejects.toSatisfy(
-        (error: unknown) =>
-          error instanceof UserInputError &&
-          TransferPerpsCollateralError.isError(error) &&
-          error.message ===
-            'Perps collateral transfers must be signed by the account owner.',
-      );
-      expect(signing).not.toHaveBeenCalled();
-      expect(sending).not.toHaveBeenCalled();
-    } finally {
-      signing.mockRestore();
-      sending.mockRestore();
-    }
 
     // Different registry instances may retain the previous signer set for 65s.
     const readinessDeadline = Date.now() + 75_000;

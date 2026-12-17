@@ -5,7 +5,6 @@ import {
 } from './common';
 import {
   PerpsDepositUpdateSchema,
-  PerpsInternalTransferResponseSchema,
   PerpsInternalTransferSchema,
   PerpsWithdrawalSchema,
   PerpsWithdrawalUpdateSchema,
@@ -83,28 +82,31 @@ describe('PerpsWithdrawalUpdateSchema', () => {
 
 describe('PerpsInternalTransferSchema', () => {
   const rawTransfer = {
-    transfer_id: 42,
+    kind: 'transfers',
+    event_id: '9007199254740993',
     type: 'transfer',
-    asset: 'USDC',
+    asset_id: 3,
+    amount_atoms: '100000000',
     amount: '100.00',
-    direction: 'out',
+    direction: 'outgoing',
     counterparty: '0x0000000000000000000000000000000000000002',
     label: 'treasury-rebalance-42',
-    created_timestamp: 1_700_000_000_000,
+    timestamp_ns: '1700000000000999999',
   };
 
   it('normalizes raw transfer history fields and known classifications', () => {
     const transfer = PerpsInternalTransferSchema.parse(rawTransfer);
 
     expect(transfer).toEqual({
-      transferId: 42,
+      transferId: '9007199254740993',
       type: PerpsKnownInternalTransferType.Transfer,
-      asset: 'USDC',
+      assetId: 3,
+      amountAtoms: '100000000',
       amount: '100.00',
       direction: 'out',
       counterparty: rawTransfer.counterparty,
       label: rawTransfer.label,
-      createdTimestamp: rawTransfer.created_timestamp,
+      createdTimestamp: 1_700_000_000_000,
     });
   });
 
@@ -123,34 +125,13 @@ describe('PerpsInternalTransferSchema', () => {
     ).toBe('future_transfer_type');
   });
 
-  it('rejects missing and empty classifications', () => {
+  it('preserves unavailable classifications and rejects empty values', () => {
     const { type: _type, ...withoutType } = rawTransfer;
 
-    expect(PerpsInternalTransferSchema.safeParse(withoutType).success).toBe(
-      false,
-    );
+    expect(PerpsInternalTransferSchema.parse(withoutType).type).toBeNull();
     expect(
       PerpsInternalTransferSchema.safeParse({ ...rawTransfer, type: '' })
         .success,
-    ).toBe(false);
-  });
-});
-
-describe('PerpsInternalTransferResponseSchema', () => {
-  it('normalizes strict accepted responses', () => {
-    expect(
-      PerpsInternalTransferResponseSchema.parse({
-        status: 'ok',
-        transfer_id: 42,
-      }),
-    ).toEqual({ status: 'ok', transferId: 42 });
-
-    expect(
-      PerpsInternalTransferResponseSchema.safeParse({
-        status: 'ok',
-        transfer_id: 42,
-        unexpected: true,
-      }).success,
     ).toBe(false);
   });
 });

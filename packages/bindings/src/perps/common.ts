@@ -13,7 +13,7 @@ import {
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
 export const PerpsUint64Schema = z
   .string()
-  .regex(/^(0|[1-9][0-9]{0,19})$/)
+  .regex(/^(0|[1-9][0-9]{0,19})$/, { abort: true })
   .refine((value) => value.length < 20 || value <= '18446744073709551615')
   .transform((value) => value as BigIntString);
 
@@ -53,7 +53,10 @@ export type PerpsWithdrawalId = Tagged<BigIntString, 'PerpsWithdrawalId'>;
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export type PerpsInternalTransferId = Tagged<number, 'PerpsInternalTransferId'>;
+export type PerpsInternalTransferId = Tagged<
+  BigIntString,
+  'PerpsInternalTransferId'
+>;
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
@@ -131,11 +134,9 @@ export const PerpsWithdrawalIdSchema = PerpsUint64Schema.transform(
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export const PerpsInternalTransferIdSchema = z
-  .number()
-  .int()
-  .nonnegative()
-  .transform(taggedInteger<PerpsInternalTransferId>);
+export const PerpsInternalTransferIdSchema = PerpsUint64Schema.transform(
+  (id) => id as PerpsInternalTransferId,
+);
 
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
