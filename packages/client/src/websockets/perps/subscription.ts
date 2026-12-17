@@ -3,13 +3,14 @@ import {
   PerpsBookEventSchema,
   PerpsCandleEventSchema,
   PerpsInstrumentScalesSchema,
+  PerpsMarketControlFrameSchema,
   type PerpsMarketDataEvent,
   type PerpsMarketScale,
   PerpsStatisticEventSchema,
   PerpsTickerEventSchema,
   PerpsTradeEventSchema,
 } from '@polymarket/bindings/subscriptions';
-import { invariant } from '@polymarket/types';
+import { invariant, setNonBlockingTimeout } from '@polymarket/types';
 import { z } from 'zod';
 import type {
   PerpsMarketDataSubscription,
@@ -36,6 +37,12 @@ type PerpsSubscriptionEntry = SubscriptionRegistryEntry<
 >;
 
 type PerpsSubscriptionServerState = Set<string>;
+
+type ActiveCommand = {
+  id: number;
+  op: 'subscribe' | 'resync';
+  retryTimer?: ReturnType<typeof setNonBlockingTimeout>;
+};
 
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
@@ -71,7 +78,7 @@ export class PerpsSubscriptionManager
   #closing: Promise<void> | undefined;
   #nextRequestId = 1;
   readonly #connection = new WebSocketConnection();
-  readonly #commands = new Map<string, number>();
+  readonly #commands = new Map<string, ActiveCommand>();
   readonly #reconnectScheduler = new ReconnectScheduler();
   readonly #subscriptions = new SubscriptionRegistry<
     PerpsMarketDataSubscription,
@@ -167,7 +174,7 @@ export class PerpsSubscriptionManager
   }
 
   #onConnectionMessage(message: unknown): void {
-    const control = ControlSchema.safeParse(message);
+    const control = PerpsMarketControlFrameSchema.safeParse(message);
     if (control.success) {
       const frame = control.data;
       if (frame.type === 'gap' && frame.action === 'resubscribe') {
@@ -176,10 +183,23 @@ export class PerpsSubscriptionManager
           this.#sendCommand('resync', channel);
         return;
       }
-      const channel = Array.from(this.#commands).find(
-        ([, id]) => id === frame.request_id,
-      )?.[0];
-      if (channel === undefined) return;
+      const match = Array.from(this.#commands).find(
+        ([, command]) => command.id === frame.request_id,
+      );
+      if (!match) return;
+      const [channel, command] = match;
+      if (
+        frame.type === 'error' &&
+        frame.code === 'draining' &&
+        frame.retryable &&
+        frame.retry_after_ms !== undefined
+      ) {
+        command.retryTimer ??= setNonBlockingTimeout(
+          () => this.#sendCommand(command.op, channel),
+          frame.retry_after_ms,
+        );
+        return;
+      }
       if (frame.type === 'resync_required') {
         const market = nativeMarket(channel);
         if (market === undefined) {
@@ -244,6 +264,8 @@ export class PerpsSubscriptionManager
   }
 
   #resetSubscriptions(): void {
+    for (const command of this.#commands.values())
+      clearTimeout(command.retryTimer);
     this.#commands.clear();
     this.#scaleRequests.abort();
     this.#scaleRequests = new AbortController();
@@ -280,6 +302,7 @@ export class PerpsSubscriptionManager
     const id = this.#nextRequestId++;
     const command = { op, ...selector, request_id: id };
     const instrumentId = nativeMarket(key);
+    clearTimeout(this.#commands.get(key)?.retryTimer);
     if (op === 'unsubscribe') {
       this.#commands.delete(key);
       if (
@@ -295,7 +318,7 @@ export class PerpsSubscriptionManager
       return;
     }
 
-    this.#commands.set(key, id);
+    this.#commands.set(key, { id, op });
     if (instrumentId === undefined || this.#scales.has(instrumentId)) {
       this.#connection.send(command);
       return;
@@ -303,10 +326,10 @@ export class PerpsSubscriptionManager
     // Load before sending subscribe so the first image can be decoded synchronously.
     void this.#loadScale(instrumentId).then(
       () => {
-        if (this.#commands.get(key) === id) this.#connection.send(command);
+        if (this.#commands.get(key)?.id === id) this.#connection.send(command);
       },
       (error) => {
-        if (this.#commands.get(key) === id) {
+        if (this.#commands.get(key)?.id === id) {
           this.#fail(
             key,
             error instanceof Error
@@ -458,16 +481,6 @@ const pendingCodes = new Set([
   'last_unavailable',
   'statistics_pending',
 ]);
-const ControlSchema = z.object({
-  type: z.enum(['gap', 'resync_required', 'selector', 'error', 'redirect']),
-  schema: z.literal(0),
-  action: z.string().optional(),
-  code: z.string().optional(),
-  request_id: z.number().int().optional(),
-  coverage: z
-    .array(z.object({ coverage: z.enum(['local', 'unassigned', 'redirect']) }))
-    .optional(),
-});
 
 const DisplayEventSchema = z.union([
   PerpsBboEventSchema,

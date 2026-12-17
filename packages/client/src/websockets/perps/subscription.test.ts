@@ -23,6 +23,54 @@ const manager = new PerpsSubscriptionManager({
   api: new ServiceClient({ root: production.perps.rest }),
 });
 
+// Refuse the first installation from market 10, then serve quotes on the same socket.
+function drainingBbo(op: 'subscribe' | 'resync', retryAfterMs: number) {
+  const requestIds: number[] = [];
+  const refusal = Promise.withResolvers<void>();
+  const quote = {
+    type: 'bbo',
+    schema: 0,
+    wal_identity: '91',
+    ch: 'bbo::10',
+    ts: 1,
+    ets: null,
+    sq: '42',
+    data: { iid: 10, bp: '123.45', bq: '1', ap: '123.50', aq: '2' },
+  };
+  server.use(
+    perpsSubscriptions.addEventListener('connection', ({ client }) => {
+      client.addEventListener('message', (event) => {
+        const command = JSON.parse(String(event.data));
+        if (command.channel !== 'bbo' || command.market !== 10) return;
+        if (op === 'resync' && command.op === 'subscribe') {
+          client.send(JSON.stringify({ ...quote, sq: '41' }));
+          client.send(
+            JSON.stringify({ type: 'gap', schema: 0, action: 'resubscribe' }),
+          );
+        }
+        if (command.op !== op) return;
+        requestIds.push(command.request_id);
+        if (requestIds.length === 1) {
+          client.send(
+            JSON.stringify({
+              type: 'error',
+              schema: 0,
+              code: 'draining',
+              request_id: command.request_id,
+              retryable: true,
+              retry_after_ms: retryAfterMs,
+            }),
+          );
+          refusal.resolve();
+        } else {
+          client.send(JSON.stringify(quote));
+        }
+      });
+    }),
+  );
+  return { requestIds, refused: refusal.promise };
+}
+
 describe('PerpsSubscriptionManager', () => {
   beforeAll(() => {
     server.listen({ onUnhandledRequest: 'bypass' });
@@ -145,6 +193,60 @@ describe('PerpsSubscriptionManager', () => {
         })),
       ),
     );
+  });
+
+  it.each([
+    'subscribe',
+    'resync',
+  ] as const)('keeps the same quote iterator through a retryable %s refusal', async (op) => {
+    vi.useFakeTimers();
+    const retryAfterMs = 275;
+    const { requestIds, refused } = drainingBbo(op, retryAfterMs);
+    const handle = await createPublicClient().subscribe([
+      { topic: 'perps.bbo', instrumentId: 10 },
+    ]);
+    const iterator = handle[Symbol.asyncIterator]();
+    try {
+      await refused;
+      await vi.advanceTimersByTimeAsync(0);
+      if (op === 'resync')
+        await expect(iterator.next()).resolves.toMatchObject({
+          value: { sequence: '41' },
+        });
+      await vi.advanceTimersByTimeAsync(retryAfterMs - 1);
+      expect(requestIds).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(requestIds).toHaveLength(2);
+      expect(requestIds[1]).not.toBe(requestIds[0]);
+      await expect(iterator.next()).resolves.toMatchObject({
+        done: false,
+        value: { sequence: '42', payload: { bidPrice: '123.45' } },
+      });
+    } finally {
+      await handle.close();
+    }
+  });
+
+  it('cancels a pending drain retry when the last handle for its channel closes', async () => {
+    vi.useFakeTimers();
+    const { requestIds, refused } = drainingBbo('subscribe', 275);
+    const client = createPublicClient();
+    const other = await client.subscribe([
+      { topic: 'perps.bbo', instrumentId: 20 },
+    ]);
+    const handle = await client.subscribe([
+      { topic: 'perps.bbo', instrumentId: 10 },
+    ]);
+    try {
+      await refused;
+      await vi.advanceTimersByTimeAsync(0);
+      await handle.close();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(requestIds).toHaveLength(1);
+    } finally {
+      await handle.close();
+      await other.close();
+    }
   });
 
   it('reports incomplete all-market coverage on the affected handle', async () => {

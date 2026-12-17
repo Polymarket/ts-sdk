@@ -15,6 +15,21 @@ import {
   toEpochMilliseconds,
 } from '../shared';
 
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export const PerpsMarketControlFrameSchema = z.object({
+  type: z.enum(['gap', 'resync_required', 'selector', 'error', 'redirect']),
+  schema: z.literal(0),
+  action: z.string().optional(),
+  code: z.string().optional(),
+  retryable: z.boolean().optional().catch(undefined),
+  // Larger delays overflow the WebSocket client's JavaScript timer.
+  retry_after_ms: z.int().min(0).max(2_147_483_647).optional().catch(undefined),
+  request_id: z.number().int().optional(),
+  coverage: z
+    .array(z.object({ coverage: z.enum(['local', 'unassigned', 'redirect']) }))
+    .optional(),
+});
+
 const native = z.object({
   schema: z.literal(0),
   wal_identity: PerpsUint64Schema,
