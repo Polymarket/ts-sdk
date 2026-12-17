@@ -423,14 +423,14 @@ export type SecurePerpsActions = PublicPerpsActions & {
   openPerpsSession(request?: OpenPerpsSessionRequest): Promise<PerpsSession>;
 
   /**
-   * Revokes delegated Perps credentials by proxy address.
+   * Revokes a saved Perps session delegation.
    *
    * @remarks
    * This can revoke credentials outside the currently open Perps session.
    *
    * @example
    * ```ts
-   * await client.revokePerpsCredentials({ proxy: session.credentials.proxy });
+   * await client.revokePerpsCredentials({ credentials: session.credentials });
    * ```
    *
    * @throws {@link RevokePerpsCredentialsError}

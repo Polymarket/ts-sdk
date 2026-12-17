@@ -1,11 +1,10 @@
-import type { BigIntString, PrivateKey } from '@polymarket/types';
+import type { BigIntString } from '@polymarket/types';
 import { z } from 'zod';
 import {
   type BaseUnits,
   BaseUnitsSchema,
   DecimalishSchema,
   type DecimalString,
-  type EvmAddress,
   type TxHash,
   TxHashSchema,
   toDecimalString,
@@ -48,11 +47,11 @@ export type PerpsTradeId = Tagged<BigIntString, 'PerpsTradeId'>;
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export type PerpsFundingPaymentId = Tagged<number, 'PerpsFundingPaymentId'>;
+export type PerpsFundingPaymentId = Tagged<string, 'PerpsFundingPaymentId'>;
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export type PerpsWithdrawalId = Tagged<number, 'PerpsWithdrawalId'>;
+export type PerpsWithdrawalId = Tagged<BigIntString, 'PerpsWithdrawalId'>;
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
@@ -120,19 +119,16 @@ export const PerpsTradeIdSchema = PerpsUint64Schema.transform(
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
 export const PerpsFundingPaymentIdSchema = z
-  .number()
-  .int()
-  .nonnegative()
-  .transform(taggedInteger<PerpsFundingPaymentId>);
+  .string()
+  .min(1)
+  .transform((id) => id as PerpsFundingPaymentId);
 
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export const PerpsWithdrawalIdSchema = z
-  .number()
-  .int()
-  .nonnegative()
-  .transform(taggedInteger<PerpsWithdrawalId>);
+export const PerpsWithdrawalIdSchema = PerpsUint64Schema.transform(
+  (id) => id as PerpsWithdrawalId,
+);
 
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
@@ -417,15 +413,21 @@ export const PerpsDataResponseSchema = <T extends z.ZodType>(itemSchema: T) =>
     more: z.boolean(),
   });
 
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export const PerpsKeysetResponseSchema = <T extends z.ZodType>(item: T) =>
+  z.discriminatedUnion('more', [
+    z.object({ data: z.array(item), more: z.literal(false) }),
+    z.object({
+      data: z.array(item),
+      more: z.literal(true),
+      cursor: z.string().min(1),
+    }),
+  ]);
+
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export type PerpsCredentials = {
-  proxy: EvmAddress;
-  privateKey: PrivateKey;
-  secret: string;
-  expiresAt: number;
-};
+export type PerpsCredentials = import('./delegation').PerpsSessionDelegation;
 
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.

@@ -3,11 +3,18 @@ import {
   toDecimalString,
   toEpochMilliseconds,
 } from '@polymarket/bindings';
-import { PerpsInstrumentIdSchema } from '@polymarket/bindings/perps';
+import {
+  PerpsChaseIdSchema,
+  PerpsInstrumentIdSchema,
+  PerpsTwapIdSchema,
+} from '@polymarket/bindings/perps';
 import { expect, it, vi } from 'vitest';
 import { UserInputError } from '../../errors';
 import { createRetailApi } from './retail-api';
 import {
+  cancelRetailChase,
+  controlRetailTwap,
+  fetchRetailTwaps,
   placeRetailTrailingStop,
   startRetailChase,
   startRetailTwap,
@@ -30,6 +37,7 @@ it('converts duration, quantity and limit prices exactly and signs the native st
       return Response.json({
         ok: true,
         wal_sequence: '8',
+        ...(req.url.endsWith('/twap') ? { ts: 1700000000012 } : {}),
         order_id: '9007199254740993',
         parent_id: '9007199254740994',
       });
@@ -48,20 +56,19 @@ it('converts duration, quantity and limit prices exactly and signs the native st
     slippageBps: 5,
     reduceOnly: true,
   };
-  expect((await startRetailTwap(api, twap, scales)).order_id).toBe(
-    '9007199254740993',
-  );
+  expect(await startRetailTwap(api, twap, scales)).toEqual({
+    twapId: '9007199254740993',
+    timestamp: 1700000000012,
+  });
   expect(
-    (
-      await startRetailChase(api, {
-        instrumentId: 2,
-        clientOrderId,
-        side: OrderSide.SELL,
-        quantity: '3',
-        maxDistanceBps: 20,
-      })
-    ).parent_id,
-  ).toBe('9007199254740994');
+    await startRetailChase(api, {
+      instrumentId: 2,
+      clientOrderId,
+      side: OrderSide.SELL,
+      quantity: '3',
+      maxDistanceBps: 20,
+    }),
+  ).toEqual({ chaseId: '9007199254740994' });
   await expect(
     startRetailTwap(api, { ...twap, maxPrice: '140.123' }, scales),
   ).rejects.toThrow(UserInputError);
@@ -186,4 +193,97 @@ it('preserves a standalone trailing stop with its activation and partial close q
     takeProfit: { orderId: '9007199254740993' },
     stopLoss: { orderId: '9007199254740994' },
   });
+});
+
+it('uses the exact parent ID for reads and controls and omits an unavailable creation time', async () => {
+  const twapId = PerpsTwapIdSchema.parse('9007199254740993');
+  const chaseId = PerpsChaseIdSchema.parse('18446744073709551615');
+  const parent = {
+    market: 7,
+    parent_id: twapId,
+    kind: 'twap',
+    side: 'buy',
+    status: 'open',
+    total: '200',
+    filled: '50',
+    updated_at_ns: '61000000000',
+    execution: {
+      reduce_only: false,
+      slip_bps: 2,
+      twap: { interval_ns: '30000000000' },
+    },
+    twap: {
+      start_at_ns: '1000000000',
+      duration_ns: '60000000000',
+      paused: false,
+      randomized: false,
+      min_price_ticks: '100',
+      max_price_ticks: '200',
+      slices_sent: 1,
+      slice_count: 2,
+    },
+  };
+  const writes: [string, string, unknown][] = [];
+  const api = createRetailApi({
+    root: 'https://perps.example',
+    credential: { readProof: () => 'read', writeProof: () => 'write' },
+    fetch: async (input) => {
+      const request = new Request(input);
+      const url = new URL(request.url);
+      if (request.method === 'GET') {
+        expect(url.pathname).toBe('/v1/account/parents');
+        expect(request.headers.get('authorization')).toBe('read');
+        if (url.searchParams.get('kind') === 'twap')
+          return Response.json([parent]);
+        const id = url.searchParams.get('parent_id');
+        expect([twapId, chaseId]).toContain(id);
+        return Response.json([
+          { ...parent, parent_id: id, kind: id === twapId ? 'twap' : 'chase' },
+        ]);
+      }
+      writes.push([request.method, url.pathname, await request.json()]);
+      return Response.json({ ok: true, wal_sequence: '20' });
+    },
+  });
+  const [run] = await fetchRetailTwaps(api, async () => ({
+    priceDecimals: 1,
+    quantityDecimals: 2,
+  }));
+  expect(run).toMatchObject({
+    twapId,
+    quantity: '2',
+    filledQuantity: '0.5',
+    startedAt: 1000,
+    endsAt: 61000,
+  });
+  expect(run).not.toHaveProperty('createdAt');
+  for (const action of ['pause', 'resume', 'cancel'] as const)
+    await controlRetailTwap(api, { twapId }, action);
+  await cancelRetailChase(api, { chaseId });
+  expect(writes).toEqual([
+    [
+      'POST',
+      '/v1/orders/twap',
+      {
+        market_id: 7,
+        target_parent_id: twapId,
+        side: 'buy',
+        client_order_id: expect.any(String),
+        action: 2,
+      },
+    ],
+    [
+      'POST',
+      '/v1/orders/twap',
+      {
+        market_id: 7,
+        target_parent_id: twapId,
+        side: 'buy',
+        client_order_id: expect.any(String),
+        action: 3,
+      },
+    ],
+    ['POST', '/v1/orders/cancel-parent', { market_id: 7, parent_id: twapId }],
+    ['DELETE', '/v1/trade/chases', { iid: 7, chid: chaseId }],
+  ]);
 });

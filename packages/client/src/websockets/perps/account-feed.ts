@@ -1,16 +1,18 @@
 import {
   PerpsAccountBuilderFillsSchema,
   type PerpsAccountId,
+  PerpsAccountPortfolioImageSchema,
   type PerpsAccountPublication,
   PerpsAccountPublicationSchema,
   PerpsAccountSubscribedSchema,
+  PerpsPortfolioMarkDeltaSchema,
   PerpsPushChallengeSchema,
   PerpsPushEnvelopeSchema,
   PerpsPushNotificationEnvelopeSchema,
 } from '@polymarket/bindings/perps';
 import type { PerpsBuilderFillUpdateEvent } from '@polymarket/bindings/subscriptions';
 import type { z } from 'zod';
-import { UnexpectedResponseError } from '../../errors';
+import { RequestRejectedError, UnexpectedResponseError } from '../../errors';
 import { RetailConnection } from './retail-connection';
 import type { RetailCredential } from './retail-credentials';
 
@@ -18,6 +20,9 @@ export class PerpsAccountFeed {
   readonly #connection: RetailConnection;
   #requestId = 0;
   #generation?: string;
+  #image?: z.output<typeof PerpsAccountPortfolioImageSchema>;
+  #imageSequence?: bigint;
+  #frontier = 0n;
   #wal?: string;
   #builderFillsInstalled = false;
   #challenge?: z.output<typeof PerpsPushChallengeSchema>;
@@ -52,6 +57,9 @@ export class PerpsAccountFeed {
       protocol: 'matchbox-push-v0-account',
       onOpen: () => {
         this.#generation = undefined;
+        this.#image = undefined;
+        this.#imageSequence = undefined;
+        this.#frontier = 0n;
         this.#wal = undefined;
         this.#builderFillsInstalled = false;
         this.#challenge = undefined;
@@ -87,6 +95,9 @@ export class PerpsAccountFeed {
               );
             this.#generation = ack.data.generation_id;
             this.#wal = ack.data.cut.wal_identity;
+            this.#frontier = BigInt(ack.data.cut.seq);
+            this.#image = undefined;
+            this.#imageSequence = undefined;
             this.#builderFillsInstalled =
               options.includeBuilderFills === true &&
               ack.data.include?.includes('builder_fills') === true;
@@ -103,13 +114,78 @@ export class PerpsAccountFeed {
             if (
               !event.success ||
               event.data.account !== options.accountId ||
+              (event.data.subscription_id !== undefined &&
+                event.data.subscription_id !==
+                  `account::${options.accountId}`) ||
+              (event.data.record_cut !== undefined &&
+                (event.data.record_cut.wal_identity !== this.#wal ||
+                  event.data.record_cut.seq !== event.data.seq)) ||
               event.data.wal_identity !== this.#wal ||
               event.data.generation_id !== this.#generation
             )
               throw new UnexpectedResponseError(
                 'Invalid Perps account publication.',
               );
-            options.onPublication(event.data);
+            const publication = event.data;
+            const seq = BigInt(publication.seq);
+            if (publication.delivery === 'mark_delta') {
+              const delta = PerpsPortfolioMarkDeltaSchema.parse(publication);
+              if (
+                !this.#image ||
+                this.#imageSequence === undefined ||
+                this.#imageSequence < BigInt(delta.base_seq) ||
+                seq < this.#frontier ||
+                delta.portfolio.sequence !== publication.seq
+              )
+                throw new UnexpectedResponseError(
+                  'Perps valuation delta requires a fresh snapshot.',
+                );
+              const updates = new Map(
+                delta.portfolio.positions.map((row) => [row.market, row]),
+              );
+              if (
+                updates.size !== this.#image.positions.length ||
+                updates.size !== delta.portfolio.positions.length
+              )
+                throw new UnexpectedResponseError(
+                  'Perps valuation delta changed the position set.',
+                );
+              const positions = this.#image.positions.map((pos) => {
+                const update = updates.get(pos.market);
+                if (!update)
+                  throw new UnexpectedResponseError(
+                    'Perps valuation delta refers to another position set.',
+                  );
+                return { ...pos, ...update };
+              });
+              this.#image = { ...this.#image, ...delta.portfolio, positions };
+              options.onPublication({
+                ...publication,
+                changes: [{ family: 'portfolio', facts: this.#image }],
+              });
+            } else {
+              if (publication.delivery === 'snapshot') {
+                this.#image =
+                  publication.portfolio == null
+                    ? undefined
+                    : PerpsAccountPortfolioImageSchema.parse(
+                        publication.portfolio,
+                      );
+                this.#imageSequence = seq;
+              } else {
+                const replacement = publication.changes?.findLast(
+                  (change) => change.family === 'portfolio',
+                );
+                if (replacement) {
+                  this.#image = PerpsAccountPortfolioImageSchema.parse(
+                    replacement.facts,
+                  );
+                  this.#imageSequence = seq;
+                }
+              }
+              options.onPublication(publication);
+            }
+            if (seq > this.#frontier) this.#frontier = seq;
             break;
           }
           case 'builder_fills': {
@@ -154,8 +230,9 @@ export class PerpsAccountFeed {
             );
           case 'error':
           case 'account_closed':
-            throw new UnexpectedResponseError(
+            throw new RequestRejectedError(
               'Perps account subscription was refused or closed.',
+              { status: 403 },
             );
         }
       },

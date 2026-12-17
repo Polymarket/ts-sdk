@@ -19,9 +19,11 @@ import {
 } from '../testing';
 import { PerpsSubscriptionManager } from './subscription';
 
-const perpsSubscriptions = ws.link(production.perps.ws);
+const perpsSubscriptions = ws.link(production.perps.accountWs);
 const server = setupServer();
-const manager = new PerpsSubscriptionManager({ url: production.perps.ws });
+const manager = new PerpsSubscriptionManager({
+  url: production.perps.accountWs,
+});
 
 describe('PerpsSubscriptionManager', () => {
   beforeAll(() => {
@@ -139,7 +141,7 @@ describe('PerpsSubscriptionManager', () => {
       server,
       subscribe: async () => {
         const observedManager = new PerpsSubscriptionManager({
-          url: production.perps.ws,
+          url: production.perps.accountWs,
         });
         const events = await observedManager.subscribe({
           instrumentId: 1,

@@ -13,6 +13,7 @@ import {
   PerpsInternalTransferDirectionSchema,
   PerpsInternalTransferIdSchema,
   PerpsInternalTransferTypeSchema,
+  PerpsKeysetResponseSchema,
   PerpsTxHashSchema,
   PerpsWithdrawalIdSchema,
   PerpsWithdrawalStatusSchema,
@@ -56,7 +57,7 @@ export type PerpsDeposit = z.infer<typeof PerpsDepositSchema>;
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
 export const ListPerpsDepositsResponseSchema =
-  PerpsDataResponseSchema(PerpsDepositSchema);
+  PerpsKeysetResponseSchema(PerpsDepositSchema);
 
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
@@ -114,7 +115,7 @@ export type PerpsWithdrawal = z.infer<typeof PerpsWithdrawalSchema>;
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export const ListPerpsWithdrawalsResponseSchema = PerpsDataResponseSchema(
+export const ListPerpsWithdrawalsResponseSchema = PerpsKeysetResponseSchema(
   PerpsWithdrawalSchema,
 );
 

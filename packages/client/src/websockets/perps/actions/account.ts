@@ -97,11 +97,9 @@ const PerpsIntervalHistoryRequestBaseSchema = z.object({
   end: TimestampInputSchema.optional(),
 });
 
-const PerpsDescendingAccountHistoryKindSchema = z.enum([
+const PerpsDescendingAccountHistoryKindSchema = z.literal(
   'perpsFundingPayments',
-  'perpsDeposits',
-  'perpsWithdrawals',
-]);
+);
 
 const PerpsAscendingAccountHistoryKindSchema = z.enum([
   'perpsEquityHistory',
@@ -329,17 +327,7 @@ export function listPerpsFills(
             cursor: cursor ?? params.cursor,
           }),
         })
-        .then((response): Page<PerpsAccountFill[]> => {
-          const last = response.data.at(-1);
-          if (!response.more || last === undefined) {
-            return { items: response.data, hasMore: false };
-          }
-          return {
-            items: response.data,
-            hasMore: true,
-            nextCursor: toPaginationCursor(last.tradeId),
-          };
-        }),
+        .then(keysetPage),
     params.cursor,
   );
 }
@@ -444,31 +432,76 @@ export function listPerpsFundingPayments(
   }, cursor);
 }
 
-const ListPerpsDepositsInitialRequestSchema =
-  PerpsHistoryRequestBaseSchema.extend({
-    cursor: PaginationCursorSchema.optional(),
-    depositStatus: PerpsDepositStatusSchema.optional(),
-    hash: TxHashSchema.optional(),
-  }) satisfies z.ZodType<
-    Exclude<ListPerpsDepositsRequest, { cursor: PaginationCursor }>
-  >;
+type KeysetResult<T> =
+  | { data: T[]; more: false }
+  | { data: T[]; more: true; cursor: string };
 
-const ListPerpsDepositsCursorRequestSchema = z.object({
-  cursor: PaginationCursorSchema,
-}) satisfies z.ZodType<
-  Extract<ListPerpsDepositsRequest, { cursor: PaginationCursor }>
->;
+function keysetPage<T>(response: KeysetResult<T>): Page<T[]> {
+  return response.more
+    ? {
+        items: response.data,
+        hasMore: true,
+        nextCursor: toPaginationCursor(response.cursor),
+      }
+    : { items: response.data, hasMore: false };
+}
 
-const ListPerpsDepositsRequestSchema = z.union([
-  ListPerpsDepositsInitialRequestSchema.transform(({ cursor, ...request }) => ({
-    cursor,
-    params: toPerpsHistoryParams(request, NINETY_DAYS_MS),
-  })),
-  ListPerpsDepositsCursorRequestSchema.transform(({ cursor }) => ({
-    cursor,
-    params: undefined,
-  })),
-]);
+const moneyHistoryFilters = z.object({
+  startTimestamp: TimestampInputSchema.optional(),
+  endTimestamp: TimestampInputSchema.optional(),
+  depositStatus: PerpsDepositStatusSchema.optional(),
+  withdrawalStatus: PerpsWithdrawalStatusSchema.optional(),
+  hash: TxHashSchema.optional(),
+});
+
+function listMoneyHistory<T>(
+  api: ServiceClient,
+  kind: 'deposits' | 'withdrawals',
+  schema: z.ZodType<KeysetResult<T>>,
+  request: {
+    cursor?: PaginationCursor;
+    start?: number;
+    end?: number;
+    depositStatus?: PerpsDepositStatus;
+    withdrawalStatus?: PerpsWithdrawalStatus;
+    hash?: string;
+  },
+): Paginated<T[]> {
+  const { cursor, start, end, ...filters } = request;
+  const query = { ...filters, startTimestamp: start, endTimestamp: end };
+  const stateSchema = z.object({
+    kind: z.literal(kind),
+    query: moneyHistoryFilters,
+    cursor: z.string().min(1),
+  });
+  return paginate(async (pageCursor) => {
+    const state =
+      pageCursor === undefined
+        ? { kind, query, cursor: undefined }
+        : decodeCursorState(
+            pageCursor,
+            stateSchema,
+            'Invalid Perps account pagination cursor',
+          );
+    const response = await api.get(`/v1/account/${kind}`, {
+      schema,
+      params: toPerpsSearchParams({ ...state.query, cursor: state.cursor }),
+    });
+    return response.more
+      ? {
+          items: response.data,
+          hasMore: true,
+          nextCursor: encodeCursorState({ ...state, cursor: response.cursor }),
+        }
+      : { items: response.data, hasMore: false };
+  }, cursor);
+}
+
+const ListPerpsDepositsRequestSchema = PerpsHistoryRequestBaseSchema.extend({
+  cursor: PaginationCursorSchema.optional(),
+  depositStatus: PerpsDepositStatusSchema.optional(),
+  hash: TxHashSchema.optional(),
+});
 
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
@@ -498,73 +531,19 @@ export function listPerpsDeposits(
   api: ServiceClient,
   request: ListPerpsDepositsRequest = {},
 ): Paginated<PerpsDeposit[]> {
-  const { cursor, params } = parseUserInput(
-    request,
-    ListPerpsDepositsRequestSchema,
+  return listMoneyHistory(
+    api,
+    'deposits',
+    ListPerpsDepositsResponseSchema,
+    parseUserInput(request, ListPerpsDepositsRequestSchema),
   );
-  return paginate((pageCursor) => {
-    let state: PerpsDescendingAccountCursorState;
-    if (pageCursor === undefined) {
-      invariant(params !== undefined, 'Expected initial Perps deposit params.');
-      state = { kind: 'perpsDeposits', seenKeys: [], ...params };
-    } else {
-      state = decodeCursorState(
-        pageCursor,
-        PerpsDescendingAccountCursorStateSchema,
-        'Invalid Perps account pagination cursor',
-      );
-    }
-    const { kind: _kind, seenKeys: _seenKeys, ...searchParams } = state;
-    const seenKeys = new Set(state.seenKeys);
-
-    return api
-      .get('/v1/account/deposits', {
-        schema: ListPerpsDepositsResponseSchema,
-        params: toPerpsSearchParams(searchParams),
-      })
-      .then((response): Page<PerpsDeposit[]> => {
-        const items = response.data.filter(
-          (deposit) => !seenKeys.has(deposit.hash),
-        );
-        return toPerpsDescendingAccountPage({
-          getKey: (deposit) => deposit.hash,
-          getTimestamp: latestPerpsDepositTimestamp,
-          items,
-          responseData: response.data,
-          responseMore: response.more,
-          state,
-        });
-      });
-  }, cursor);
 }
 
-const ListPerpsWithdrawalsInitialRequestSchema =
-  PerpsHistoryRequestBaseSchema.extend({
-    cursor: PaginationCursorSchema.optional(),
-    withdrawalStatus: PerpsWithdrawalStatusSchema.optional(),
-    hash: TxHashSchema.optional(),
-  }) satisfies z.ZodType<
-    Exclude<ListPerpsWithdrawalsRequest, { cursor: PaginationCursor }>
-  >;
-
-const ListPerpsWithdrawalsCursorRequestSchema = z.object({
-  cursor: PaginationCursorSchema,
-}) satisfies z.ZodType<
-  Extract<ListPerpsWithdrawalsRequest, { cursor: PaginationCursor }>
->;
-
-const ListPerpsWithdrawalsRequestSchema = z.union([
-  ListPerpsWithdrawalsInitialRequestSchema.transform(
-    ({ cursor, ...request }) => ({
-      cursor,
-      params: toPerpsHistoryParams(request, NINETY_DAYS_MS),
-    }),
-  ),
-  ListPerpsWithdrawalsCursorRequestSchema.transform(({ cursor }) => ({
-    cursor,
-    params: undefined,
-  })),
-]);
+const ListPerpsWithdrawalsRequestSchema = PerpsHistoryRequestBaseSchema.extend({
+  cursor: PaginationCursorSchema.optional(),
+  withdrawalStatus: PerpsWithdrawalStatusSchema.optional(),
+  hash: TxHashSchema.optional(),
+});
 
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
@@ -594,47 +573,12 @@ export function listPerpsWithdrawals(
   api: ServiceClient,
   request: ListPerpsWithdrawalsRequest = {},
 ): Paginated<PerpsWithdrawal[]> {
-  const { cursor, params } = parseUserInput(
-    request,
-    ListPerpsWithdrawalsRequestSchema,
+  return listMoneyHistory(
+    api,
+    'withdrawals',
+    ListPerpsWithdrawalsResponseSchema,
+    parseUserInput(request, ListPerpsWithdrawalsRequestSchema),
   );
-  return paginate((pageCursor) => {
-    let state: PerpsDescendingAccountCursorState;
-    if (pageCursor === undefined) {
-      invariant(
-        params !== undefined,
-        'Expected initial Perps withdrawal params.',
-      );
-      state = { kind: 'perpsWithdrawals', seenKeys: [], ...params };
-    } else {
-      state = decodeCursorState(
-        pageCursor,
-        PerpsDescendingAccountCursorStateSchema,
-        'Invalid Perps account pagination cursor',
-      );
-    }
-    const { kind: _kind, seenKeys: _seenKeys, ...searchParams } = state;
-    const seenKeys = new Set(state.seenKeys);
-
-    return api
-      .get('/v1/account/withdrawals', {
-        schema: ListPerpsWithdrawalsResponseSchema,
-        params: toPerpsSearchParams(searchParams),
-      })
-      .then((response): Page<PerpsWithdrawal[]> => {
-        const items = response.data.filter(
-          (withdrawal) => !seenKeys.has(String(withdrawal.withdrawalId)),
-        );
-        return toPerpsDescendingAccountPage({
-          getKey: (withdrawal) => String(withdrawal.withdrawalId),
-          getTimestamp: latestPerpsWithdrawalTimestamp,
-          items,
-          responseData: response.data,
-          responseMore: response.more,
-          state,
-        });
-      });
-  }, cursor);
 }
 
 const ListPerpsInternalTransfersInitialRequestSchema =
@@ -1180,14 +1124,6 @@ function toPerpsSearchParams(params: object): URLSearchParams {
     params as Record<string, string | number | boolean | undefined>,
     snakeCase(),
   );
-}
-
-function latestPerpsDepositTimestamp(deposit: PerpsDeposit): number {
-  return deposit.confirmedTimestamp ?? deposit.createdTimestamp;
-}
-
-function latestPerpsWithdrawalTimestamp(withdrawal: PerpsWithdrawal): number {
-  return withdrawal.confirmedTimestamp ?? withdrawal.createdTimestamp;
 }
 
 function toPerpsDescendingAccountPage<T>(request: {

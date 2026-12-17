@@ -1,3 +1,4 @@
+import type { BigIntString } from '@polymarket/types';
 import { z } from 'zod';
 import {
   DecimalStringSchema,
@@ -8,17 +9,15 @@ import {
   PerpsClientOrderIdSchema,
   PerpsInstrumentIdSchema,
   PerpsOrderIdSchema,
+  PerpsUint64Schema,
 } from './common';
 
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
-export type PerpsChaseId = number & { readonly __tag: 'PerpsChaseId' };
+export type PerpsChaseId = BigIntString & { readonly __tag: 'PerpsChaseId' };
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
-export const PerpsChaseIdSchema = z
-  .number()
-  .int()
-  .positive()
-  .max(Number.MAX_SAFE_INTEGER)
-  .transform((value) => value as PerpsChaseId);
+export const PerpsChaseIdSchema = PerpsUint64Schema.refine(
+  (value) => value !== '0',
+).transform((value) => value as PerpsChaseId);
 const DecimalSchema = z
   .string()
   .regex(/^\d+(?:\.\d+)?$/)
@@ -70,11 +69,11 @@ export const PerpsChaseAcceptedSchema = z
   .object({
     status: z.literal('ok'),
     chid: PerpsChaseIdSchema,
-    ts: EpochMillisecondsSchema,
+    ts: EpochMillisecondsSchema.optional(),
   })
   .transform((accepted) => ({
     chaseId: accepted.chid,
-    timestamp: accepted.ts,
+    ...(accepted.ts === undefined ? {} : { timestamp: accepted.ts }),
   }));
 /** Acceptance does not guarantee a child has rested or any quantity will fill.
  * @experimental This API may change in a breaking way in any release, including patch releases.

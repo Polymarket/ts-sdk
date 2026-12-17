@@ -387,7 +387,7 @@ class BasePublicClient<
         }),
         perpsSubscriptions: new PerpsSubscriptionManager({
           headers: config.environment.perps.headers,
-          url: config.environment.perps.ws,
+          url: config.environment.perps.accountWs,
         }),
       },
     });
@@ -681,14 +681,15 @@ class BaseSecureClient<
         realtime,
         perpsSubscriptions: new PerpsSubscriptionManager({
           headers: config.environment.perps.headers,
-          url: config.environment.perps.ws,
+          url: config.environment.perps.accountWs,
         }),
         perpsSession: new PerpsSessionManager({
           fetch: config.fetch,
-          chainId: config.environment.chainId,
           headers: config.environment.perps.headers,
           restUrl: config.environment.perps.rest,
-          wsUrl: config.environment.perps.ws,
+          accountWs: config.environment.perps.accountWs,
+          orderWs: config.environment.perps.orderWs,
+          owner: config.account.signer,
         }),
       },
     });

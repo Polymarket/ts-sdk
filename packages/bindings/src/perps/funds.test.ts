@@ -12,7 +12,7 @@ import {
 } from './funds';
 
 const baseWithdrawal = {
-  withdraw_id: 1,
+  withdraw_id: '18446744073709551615',
   asset: 'USDC',
   amount: '1000000',
   fee: '0',

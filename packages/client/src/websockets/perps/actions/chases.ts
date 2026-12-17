@@ -4,6 +4,7 @@ import {
   FetchPerpsChasesResponseSchema,
   type PerpsChase,
   type PerpsChaseAccepted,
+  type PerpsChaseId,
   PerpsChaseIdSchema,
   PerpsClientOrderIdSchema,
   PerpsCommandAckSchema,
@@ -210,7 +211,7 @@ export async function fetchPerpsChases(
     schema: FetchPerpsChasesResponseSchema,
   });
 }
-const CancelPerpsChaseRequestSchema = z.object({
+export const CancelPerpsChaseRequestSchema = z.object({
   chaseId: PerpsChaseIdSchema,
   expiresAt: z
     .number()
@@ -221,7 +222,7 @@ const CancelPerpsChaseRequestSchema = z.object({
 });
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
 export type CancelPerpsChaseRequest = {
-  chaseId: number;
+  chaseId: PerpsChaseId;
   /** Command deadline in Unix milliseconds. */ expiresAt?: number;
 };
 /** @experimental This API may change in a breaking way in any release, including patch releases. */

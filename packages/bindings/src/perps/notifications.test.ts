@@ -270,7 +270,7 @@ describe('Perps account event horizons', () => {
     {
       ch: 'funding',
       data: {
-        id: 1,
+        id: 'funding:29:23:7:10:3600000000000',
         iid: 1,
         sz: '1',
         fr: '0',
@@ -286,7 +286,7 @@ describe('Perps account event horizons', () => {
     {
       ch: 'withdrawals',
       data: {
-        withdraw_id: 1,
+        withdraw_id: '1',
         asset: 'USDC',
         amount: '1',
         fee: '0',

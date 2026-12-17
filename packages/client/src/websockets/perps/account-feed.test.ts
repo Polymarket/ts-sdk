@@ -224,6 +224,84 @@ describe('Perps account feed', () => {
       await feed.close();
     }
   });
+  it('merges mark updates into the full position image and recovers if the base is missing', async () => {
+    const { feed, options } = setup();
+    try {
+      const opening = feed.connect();
+      await vi.waitFor(() => expect(TestSocket.latest.readyState).toBe(1));
+      const socket = TestSocket.latest;
+      socket.receive(challenge);
+      socket.receive(request);
+      await opening;
+      const envelope = {
+        type: 'order_lifecycle',
+        schema: 0,
+        account: 7,
+        generation_id: 'generation',
+        wal_identity: '91',
+      };
+      socket.receive({
+        ...envelope,
+        seq: '44',
+        delivery: 'snapshot',
+        portfolio: { positions: [{ market: 7, entry_price: '120' }] },
+      });
+      const delta = {
+        ...envelope,
+        seq: '45',
+        delivery: 'mark_delta',
+        base_seq: '44',
+        portfolio: {
+          sequence: '45',
+          equity: '100',
+          available_order_margin: '90',
+          initial_margin: '10',
+          maintenance_margin: '5',
+          total_position_value: '110',
+          withdrawable: '85',
+          in_liquidation: false,
+          positions: [
+            [
+              7,
+              '10',
+              '5',
+              '110',
+              '50',
+              '2',
+              '0.1',
+              '1',
+              '2',
+              '1',
+              { tier: '2' },
+            ],
+          ],
+        },
+      };
+      socket.receive(delta);
+      expect(
+        options.onPublication.mock.lastCall?.[0].changes[0].facts,
+      ).toMatchObject({
+        equity: '100',
+        positions: [
+          {
+            market: 7,
+            entry_price: '120',
+            liquidation_price: '50',
+            adl_index: '2',
+          },
+        ],
+      });
+      socket.receive({ ...delta, base_seq: '46' });
+      expect(options.onDisconnect).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: expect.stringContaining('fresh snapshot'),
+        }),
+      );
+      expect(options.onPublication).toHaveBeenCalledTimes(2);
+    } finally {
+      await feed.close();
+    }
+  });
   it('refuses a public-only echo before sending a proof', async () => {
     TestSocket.echo = 'matchbox-push-v0';
     const { feed, options } = setup();

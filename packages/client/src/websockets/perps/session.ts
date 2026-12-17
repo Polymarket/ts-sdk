@@ -1,6 +1,8 @@
-import { type BigIntString, EvmAddressSchema } from '@polymarket/bindings';
+import { EvmAddressSchema } from '@polymarket/bindings';
 import type { PerpsPositionSnapshots } from '@polymarket/bindings/perps';
 import {
+  accountPublicationEvents,
+  FetchPerpsInstrumentsResponseSchema,
   type PerpsAccountConfig,
   type PerpsAccountFill,
   type PerpsAccountFundingPayment,
@@ -14,8 +16,6 @@ import {
   type PerpsCancelOrderResult,
   type PerpsChase,
   type PerpsChaseAccepted,
-  type PerpsCommandAck,
-  PerpsCommandAckSchema,
   type PerpsCredentials,
   type PerpsDeposit,
   type PerpsEquityPoint,
@@ -33,12 +33,11 @@ import {
 } from '@polymarket/bindings/perps';
 import {
   PerpsNotificationsResyncFrameSchema,
+  PerpsNotificationUpdateEventSchema,
   type PerpsSessionEvent,
-  PerpsSessionUpdateEventSchema,
 } from '@polymarket/bindings/subscriptions';
-import { invariant, setNonBlockingTimeout } from '@polymarket/types';
+import type { EvmAddress } from '@polymarket/types';
 import { type Pushable, pushable } from 'it-pushable';
-import { z } from 'zod';
 import {
   type ApprovePerpsBuilderFeeError,
   type ApprovePerpsBuilderFeeRequest,
@@ -56,7 +55,7 @@ import {
   RateLimitError,
   RequestRejectedError,
   SigningError,
-  TimeoutError,
+  type TimeoutError,
   TransportError,
   UnexpectedResponseError,
   UserInputError,
@@ -64,15 +63,13 @@ import {
 import { parseUserInput } from '../../input';
 import type { Paginated } from '../../pagination';
 import type { Fetch } from '../../request-options';
-import { ServiceClient } from '../../ServiceClient';
-import { PerpsWebSocketHeartbeat } from '../heartbeat';
-import { ReconnectScheduler, WebSocketConnection } from '../lifecycle';
+import type { ServiceClient } from '../../ServiceClient';
+import { PerpsAccountFeed } from './account-feed';
 import {
   type FetchPerpsAccountConfigRequest,
   type FetchPerpsOpenOrdersRequest,
   type FetchPerpsOrdersRequest,
   fetchPerpsAccountConfig,
-  fetchPerpsAutoCancelStatus,
   fetchPerpsBalances,
   fetchPerpsOpenOrders,
   fetchPerpsOrders,
@@ -114,23 +111,15 @@ import {
 import {
   type CancelPerpsChaseRequest,
   type CreatePerpsChaseRequest,
-  cancelPerpsChase,
-  createPerpsChase,
   fetchPerpsChases,
 } from './actions/chases';
 import {
   type ArmPerpsAutoCancelRequest,
-  armPerpsAutoCancel,
   type CancelAllPerpsOrdersRequest,
   type CancelPerpsOrderRequest,
   type CancelPerpsOrdersRequest,
-  cancelAllOrders,
   cancelPerpsOrder,
-  cancelPerpsOrders,
   type DisarmPerpsAutoCancelRequest,
-  disarmPerpsAutoCancel,
-  type PerpsCommandRequest,
-  type PerpsDeleteCommandRequest,
   type PlacePerpsOrderRequest,
   type PlacePerpsOrderRequestWithOptions,
   type PlacePerpsOrderResult,
@@ -139,10 +128,6 @@ import {
   type PlacePerpsPositionTpSlRequest,
   type PlacePerpsPositionTpSlResult,
   type PostPerpsOrdersRequest,
-  placePerpsOrder,
-  placePerpsPositionTpSl,
-  postPerpsOrders,
-  toPerpsCommandBodyOp,
   type UpdatePerpsLeverageRequest,
   type UpdatePerpsLeveragesRequest,
   type UpdatePerpsMarginRequest,
@@ -150,76 +135,27 @@ import {
   updatePerpsLeverages,
   updatePerpsMargin,
 } from './actions/trading';
-import {
-  type CancelPerpsTwapRequest,
-  type CreatePerpsTwapRequest,
-  cancelPerpsTwap,
-  createPerpsTwap,
-  fetchPerpsTwaps,
-  type PausePerpsTwapRequest,
-  pausePerpsTwap,
-  type ResumePerpsTwapRequest,
-  resumePerpsTwap,
+import type {
+  CancelPerpsTwapRequest,
+  CreatePerpsTwapRequest,
+  PausePerpsTwapRequest,
+  ResumePerpsTwapRequest,
 } from './actions/twaps';
-import { type PerpsSignableValue, signPerpsOp } from './signing';
-
-const AUTH_TIMEOUT_MS = 30_000;
-const COMMAND_TIMEOUT_MS = 30_000;
-// Purposefully generous: backend order updates are expected in the ~100ms range.
-const ORDER_PLACEMENT_UPDATE_TIMEOUT_MS = 2000;
-const PERPS_SESSION_CHANNELS = [
-  'balances',
-  'portfolio',
-  'orders',
-  'fills',
-  'funding',
-  'deposits',
-  'withdrawals',
-  'notifications',
-  'tpsl',
-] as const;
-
-// Notification and builder-fill frames carry the source event's engine sequence, which is not
-// dense per channel: unrelated engine events skip values and one event can
-// emit several notifications sharing one sequence. Local sequence-gap
-// detection would misfire. Notification loss is reported by server resync
-// control frames instead.
-const SERVER_RESYNC_CHANNELS: ReadonlySet<string> = new Set([
-  'notifications',
-  'builderFills',
-]);
-
-const PerpsResponseEnvelopeSchema = z
-  .object({
-    id: z.number().int().positive().optional(),
-    data: z.unknown().optional(),
-  })
-  .passthrough();
-
-/** @experimental This API may change in a breaking way in any release, including patch releases. */
-export type { ApprovePerpsBuilderFeeError };
-
-const PerpsSessionAckSchema = z
-  .union([PerpsCommandAckSchema, z.array(PerpsCommandAckSchema)])
-  .transform((response) =>
-    Array.isArray(response)
-      ? (response.find((item) => item.status === 'err') ?? response[0])
-      : response,
-  );
-
-type PendingResponse = {
-  reject(error: Error): void;
-  resolve(value: unknown): void;
-  schema: z.ZodType;
-};
-
-type EventWaiter = {
-  promise: Promise<PerpsSessionEvent>;
-  predicate(event: PerpsSessionEvent): boolean;
-  reject(error: Error): void;
-  resolve(event: PerpsSessionEvent): void;
-  timeout?: ReturnType<typeof setNonBlockingTimeout>;
-};
+import {
+  armRetailLease,
+  createRetailApi,
+  disarmRetailLease,
+  readRetailLease,
+} from './retail-api';
+import type { RetailCredential } from './retail-credentials';
+import { RetailOrderEntry } from './retail-order-entry';
+import {
+  cancelRetailChase,
+  controlRetailTwap,
+  fetchRetailTwaps,
+  startRetailChase,
+  startRetailTwap,
+} from './retail-strategies';
 
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
 export type {
@@ -301,6 +237,8 @@ export {
   UpdatePerpsLeveragesError,
   UpdatePerpsMarginError,
 } from './actions/trading';
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export type { ApprovePerpsBuilderFeeError };
 
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
@@ -310,8 +248,8 @@ export type PerpsSessionOptions = {
   approveBuilderFee?: PerpsBuilderFeeApprover;
   /** Builder selector whose saved approval is restored, or previously resolved terms. */
   builderAttribution?: string | PerpsBuilderTermsInput;
-  chainId: number;
-  credentials: PerpsCredentials;
+  credential: RetailCredential;
+  owner: EvmAddress;
   /** Fetch implementation for session HTTP requests. */
   fetch?: Fetch;
   headers?: Record<string, string>;
@@ -322,7 +260,8 @@ export type PerpsSessionOptions = {
   includeBuilderFills?: boolean;
   onClose: (session: PerpsSession) => void;
   restUrl: string;
-  wsUrl: string;
+  accountWs: string;
+  orderWs: string;
 };
 
 /**
@@ -385,23 +324,14 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
   readonly credentials: PerpsCredentials;
   readonly #approveBuilderFee: PerpsBuilderFeeApprover | undefined;
   readonly #api: ServiceClient;
-  readonly #chainId: number;
-  readonly #headers: Record<string, string> | undefined;
+  readonly #owner: EvmAddress;
   readonly #onClose: (session: PerpsSession) => void;
-  readonly #wsUrl: string;
-  readonly #connection = new WebSocketConnection({
-    heartbeat: new PerpsWebSocketHeartbeat(),
-  });
+  readonly #account: PerpsAccountFeed;
+  readonly #entry: RetailOrderEntry;
   readonly #queue: Pushable<PerpsSessionEvent> = pushable({ objectMode: true });
-  readonly #pending = new Map<number, PendingResponse>();
-  readonly #eventWaiters = new Set<EventWaiter>();
-  readonly #reconnectScheduler = new ReconnectScheduler();
-  readonly #sequences = new Map<string, BigIntString>();
   #builderAddress: string | undefined;
   #builderAttribution: PerpsBuilderTermsInput | undefined;
   #builderConsentChange: Promise<unknown> = Promise.resolve();
-  readonly #includeBuilderFills: boolean;
-  #nextRequestId = 1;
   #closing: Promise<void> | undefined;
 
   /**
@@ -409,7 +339,6 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
    */
   constructor(options: PerpsSessionOptions) {
     this.#approveBuilderFee = options.approveBuilderFee;
-    this.#includeBuilderFills = options.includeBuilderFills ?? false;
     this.#builderAttribution =
       options.builderAttribution === undefined ||
       typeof options.builderAttribution === 'string'
@@ -424,17 +353,50 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
       typeof options.builderAttribution === 'string'
         ? parseUserInput(options.builderAttribution, EvmAddressSchema)
         : this.#builderAttribution?.builderAddress;
-    this.#api = new ServiceClient({
+    this.#api = createRetailApi({
+      root: options.restUrl,
       fetch: options.fetch,
       headers: options.headers,
-      resolveHeaders: async () => this.#authenticatedHeaders(),
-      root: options.restUrl,
+      credential: options.credential,
     });
-    this.#chainId = options.chainId;
-    this.credentials = options.credentials;
-    this.#headers = options.headers;
+    this.credentials = options.credential.credentials;
+    this.#owner = options.owner;
     this.#onClose = options.onClose;
-    this.#wsUrl = options.wsUrl;
+    this.#entry = new RetailOrderEntry({
+      url: options.orderWs,
+      headers: options.headers,
+      writeProof: options.credential.writeProof.bind(options.credential),
+      api: this.#api,
+      fetchPortfolio: () => this.fetchPortfolio(),
+      resolveInstrument: (id) => this.#resolveInstrument(id),
+      getBuilderAttribution: () => this.#builderAttribution,
+    });
+    const publish = (event: PerpsSessionEvent) => {
+      if (this.closed) return;
+      this.#entry.publish(event);
+      this.#queue.push(event);
+    };
+    this.#account = new PerpsAccountFeed({
+      url: options.accountWs,
+      headers: options.headers,
+      accountId: this.credentials.accountId,
+      accountProof: options.credential.accountProof.bind(options.credential),
+      includeBuilderFills: options.includeBuilderFills,
+      onBuilderFills: publish,
+      onPublication: (frame) => {
+        for (const event of accountPublicationEvents(frame)) publish(event);
+      },
+      onNotification: (facts) => {
+        const result = PerpsNotificationUpdateEventSchema.safeParse(facts);
+        if (result.success) publish(result.data);
+        else {
+          const resync = PerpsNotificationsResyncFrameSchema.safeParse(facts);
+          if (resync.success) publish(resync.data);
+        }
+      },
+      onResync: () => publish({ type: 'resync', reason: 'sequence_gap' }),
+      onDisconnect: () => publish({ type: 'resync', reason: 'reconnect' }),
+    });
   }
 
   /**
@@ -490,7 +452,12 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
         ? Object.freeze({ builderAddress: this.#builderAddress, feeRate })
         : undefined;
     }
-    await this.#connect(false);
+    try {
+      await Promise.all([this.#account.connect(), this.#entry.connect()]);
+    } catch (error) {
+      await this.close();
+      throw error;
+    }
   }
 
   /**
@@ -702,7 +669,7 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
   async fetchPositionSnapshots(
     request: PerpsPositionSnapshotSelection,
   ): Promise<PerpsPositionSnapshots> {
-    return fetchOwnPerpsPositionSnapshots(this.#api, request);
+    return fetchOwnPerpsPositionSnapshots(this.#api, this.#owner, request);
   }
 
   /**
@@ -742,7 +709,7 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
    * @experimental This API may change in a breaking way in any release, including patch releases.
    */
   async fetchAutoCancelStatus(): Promise<PerpsAutoCancelStatus> {
-    return await fetchPerpsAutoCancelStatus(this.#api);
+    return readRetailLease(this.#api);
   }
 
   /**
@@ -1005,7 +972,7 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
   async placeOrder(
     request: PlacePerpsOrderRequestWithOptions,
   ): Promise<PlacePerpsOrderResult | PlacePerpsOrderWithTpSlResult> {
-    return await placePerpsOrder(this, request);
+    return await this.#entry.placeOrder(request);
   }
 
   /**
@@ -1022,7 +989,7 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
   async postOrders(
     request: PostPerpsOrdersRequest,
   ): Promise<PerpsPostOrderAck[]> {
-    return await postPerpsOrders(this, request);
+    return await this.#entry.postOrders(request);
   }
 
   /**
@@ -1053,7 +1020,7 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
   async placePositionTpSl(
     request: PlacePerpsPositionTpSlRequest,
   ): Promise<PlacePerpsPositionTpSlResult> {
-    return await placePerpsPositionTpSl(this, request);
+    return await this.#entry.placePositionTpSl(request);
   }
 
   /**
@@ -1079,7 +1046,7 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
   async cancelOrder(
     request: CancelPerpsOrderRequest,
   ): Promise<PerpsCancelOrderResult> {
-    return await cancelPerpsOrder(this, request);
+    return await cancelPerpsOrder(this.#entry, request);
   }
 
   /**
@@ -1108,7 +1075,7 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
   async cancelOrders(
     request: CancelPerpsOrdersRequest,
   ): Promise<PerpsCancelOrderResult[]> {
-    return await cancelPerpsOrders(this, request);
+    return await this.#entry.cancelOrders(request);
   }
 
   /**
@@ -1125,7 +1092,7 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
    * @experimental This API may change in a breaking way in any release, including patch releases.
    */
   async cancelAllOrders(request?: CancelAllPerpsOrdersRequest): Promise<void> {
-    await cancelAllOrders(this, request);
+    await this.#entry.cancelAllOrders(request);
   }
 
   /**
@@ -1162,11 +1129,7 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
    * @experimental This API may change in a breaking way in any release, including patch releases.
    */
   async armAutoCancel(request: ArmPerpsAutoCancelRequest): Promise<void> {
-    await armPerpsAutoCancel(
-      this.#api,
-      (op, expiresAt) => this.#createSignedCommand(op, expiresAt),
-      request,
-    );
+    await armRetailLease(this.#api, request);
   }
 
   /**
@@ -1185,11 +1148,7 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
   async disarmAutoCancel(
     request?: DisarmPerpsAutoCancelRequest,
   ): Promise<void> {
-    await disarmPerpsAutoCancel(
-      this.#api,
-      (op, expiresAt) => this.#createSignedCommand(op, expiresAt),
-      request,
-    );
+    await disarmRetailLease(this.#api, request);
   }
 
   /**
@@ -1212,7 +1171,7 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
   async updateLeverage(
     request: UpdatePerpsLeverageRequest,
   ): Promise<PerpsUpdateLeverageResult> {
-    return await updatePerpsLeverage(this, request);
+    return await updatePerpsLeverage(this.#entry, request);
   }
 
   /**
@@ -1244,7 +1203,7 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
   async updateLeverages(
     request: UpdatePerpsLeveragesRequest,
   ): Promise<PerpsUpdateLeverageBatchResult[]> {
-    return await updatePerpsLeverages(this, request);
+    return await updatePerpsLeverages(this.#entry, request);
   }
 
   /**
@@ -1267,155 +1226,7 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
    * @experimental This API may change in a breaking way in any release, including patch releases.
    */
   async updateMargin(request: UpdatePerpsMarginRequest): Promise<void> {
-    await updatePerpsMargin(this, request);
-  }
-
-  async #connect(emitResync: boolean): Promise<void> {
-    await this.#connection.connect({
-      onConnectionLost: () => this.#handleConnectionLost(),
-      onError: () => undefined,
-      onMessage: (message) => this.#handleMessage(message),
-      onOpen: () => undefined,
-      headers: this.#headers,
-      url: this.#wsUrl,
-    });
-    await this.#authenticate();
-    await this.#subscribe();
-
-    this.#reconnectScheduler.resetBackoff();
-    if (emitResync) {
-      this.#sequences.clear();
-      this.#queue.push({
-        reason: 'reconnect',
-        type: 'resync',
-      });
-    }
-  }
-
-  async #authenticate(): Promise<void> {
-    await this.#sendRequest(
-      {
-        id: this.#nextRequestId++,
-        op: {
-          args: {
-            proxy: this.credentials.proxy,
-            secret: this.credentials.secret,
-          },
-          type: 'auth',
-        },
-        req: 'post',
-      },
-      PerpsSessionAckSchema,
-      AUTH_TIMEOUT_MS,
-      'Perps session authentication timed out.',
-    );
-  }
-
-  async #subscribe(): Promise<void> {
-    await this.#sendRequest(
-      {
-        id: this.#nextRequestId++,
-        req: 'sub',
-        chs: PERPS_SESSION_CHANNELS,
-      },
-      PerpsSessionAckSchema,
-      COMMAND_TIMEOUT_MS,
-      'Perps session subscription timed out.',
-    );
-
-    if (this.#includeBuilderFills) {
-      // Optional receipts must not delay or fail core session readiness. Retry
-      // on each reconnect; pending requests are cleaned up on timeout or close.
-      void this.#sendRequest(
-        {
-          id: this.#nextRequestId++,
-          req: 'sub',
-          chs: ['builderFills'],
-        },
-        PerpsSessionAckSchema,
-        COMMAND_TIMEOUT_MS,
-        'Perps builder fills subscription timed out.',
-      ).catch(() => undefined);
-    }
-  }
-
-  #authenticatedHeaders(): HeadersInit {
-    return {
-      'POLYMARKET-PROXY': this.credentials.proxy,
-      'POLYMARKET-SECRET': this.credentials.secret,
-    };
-  }
-
-  /**
-   * @internal
-   * @experimental This API may change in a breaking way in any release, including patch releases.
-   */
-  async executeCommand<T>(
-    request: PerpsCommandRequest,
-    responseSchema: z.ZodType<T>,
-  ): Promise<T> {
-    const bodyOp = toPerpsCommandBodyOp(request.op);
-    const command = this.#createSignedCommand(request.op, request.expiresAt);
-    return await this.#sendRequest(
-      {
-        ...command,
-        id: this.#nextRequestId++,
-        op: bodyOp,
-        req: 'post',
-      },
-      responseSchema,
-      COMMAND_TIMEOUT_MS,
-      'Perps command response timed out.',
-    );
-  }
-
-  /**
-   * @internal
-   * @experimental This API may change in a breaking way in any release, including patch releases.
-   */
-  async executeCommandWithEvent<TResponse, TEvent extends PerpsSessionEvent>(
-    request: PerpsCommandRequest,
-    responseSchema: z.ZodType<TResponse>,
-    predicate: (event: PerpsSessionEvent) => event is TEvent,
-  ): Promise<readonly [TResponse, TEvent]> {
-    const waiter = this.#createEventWaiter(predicate);
-    const command = this.executeCommand(request, responseSchema);
-    // The waiter is already active; its deadline begins after acknowledgement.
-    void command.then(
-      () =>
-        this.#startEventWaiterTimeout(
-          waiter,
-          ORDER_PLACEMENT_UPDATE_TIMEOUT_MS,
-        ),
-      () => undefined,
-    );
-
-    try {
-      const [commandResponse, event] = await Promise.all([
-        command,
-        waiter.promise,
-      ]);
-      return [commandResponse, event as TEvent];
-    } finally {
-      this.#removeEventWaiter(waiter);
-    }
-  }
-
-  /**
-   * @internal
-   * @experimental This API may change in a breaking way in any release, including patch releases.
-   */
-  async executeDeleteCommand<T>(
-    request: PerpsDeleteCommandRequest<T>,
-  ): Promise<T> {
-    const command = this.#createSignedCommand(request.op, request.expiresAt);
-    return await this.#api.del(request.path, {
-      schema: request.responseSchema,
-      json: {
-        ...command,
-        op: toPerpsCommandBodyOp(request.op),
-      },
-    });
+    await updatePerpsMargin(this.#entry, request);
   }
 
   /** Create a chase using this session. Reconcile uncertain submissions before trying again.
@@ -1425,22 +1236,14 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
   async createChase(
     request: CreatePerpsChaseRequest,
   ): Promise<PerpsChaseAccepted> {
-    return await createPerpsChase(
-      this.#api,
-      this.#createSignedCommand.bind(this),
-      request,
-    );
+    return await startRetailChase(this.#api, request);
   }
   /** End a chase and cancel its resting child; completed fills remain.
    * @throws {@link CancelPerpsChaseError} Thrown on failure.
    * @experimental This API may change in a breaking way in any release, including patch releases.
    */
   async cancelChase(request: CancelPerpsChaseRequest): Promise<void> {
-    return await cancelPerpsChase(
-      this.#api,
-      this.#createSignedCommand.bind(this),
-      request,
-    );
+    return await cancelRetailChase(this.#api, request);
   }
   /** Fetch all running chases without pagination. Ended chases are absent.
    * @throws {@link FetchPerpsChasesError} Thrown on failure.
@@ -1457,10 +1260,8 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
   async createTwap(
     request: CreatePerpsTwapRequest,
   ): Promise<PerpsTwapAccepted> {
-    return await createPerpsTwap(
-      this.#api,
-      this.#createSignedCommand.bind(this),
-      request,
+    return await startRetailTwap(this.#api, request, (id) =>
+      this.#resolveInstrument(id),
     );
   }
 
@@ -1469,11 +1270,7 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
    * @experimental This API may change in a breaking way in any release, including patch releases.
    */
   async pauseTwap(request: PausePerpsTwapRequest): Promise<void> {
-    return await pausePerpsTwap(
-      this.#api,
-      this.#createSignedCommand.bind(this),
-      request,
-    );
+    return await controlRetailTwap(this.#api, request, 'pause');
   }
 
   /** Resume a TWAP using this session's credentials.
@@ -1481,11 +1278,7 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
    * @experimental This API may change in a breaking way in any release, including patch releases.
    */
   async resumeTwap(request: ResumePerpsTwapRequest): Promise<void> {
-    return await resumePerpsTwap(
-      this.#api,
-      this.#createSignedCommand.bind(this),
-      request,
-    );
+    return await controlRetailTwap(this.#api, request, 'resume');
   }
 
   /** Cancel a TWAP using this session's credentials.
@@ -1493,11 +1286,7 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
    * @experimental This API may change in a breaking way in any release, including patch releases.
    */
   async cancelTwap(request: CancelPerpsTwapRequest): Promise<void> {
-    return await cancelPerpsTwap(
-      this.#api,
-      this.#createSignedCommand.bind(this),
-      request,
-    );
+    return await controlRetailTwap(this.#api, request, 'cancel');
   }
 
   /** Fetch all active TWAPs. Ended runs are absent; no pagination.
@@ -1505,264 +1294,28 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
    * @experimental This API may change in a breaking way in any release, including patch releases.
    */
   async fetchTwaps(): Promise<PerpsTwap[]> {
-    return await fetchPerpsTwaps(this.#api);
+    return await fetchRetailTwaps(this.#api, (id) =>
+      this.#resolveInstrument(id),
+    );
   }
-  #createSignedCommand(op: PerpsSignableValue, expiresAt?: number) {
-    const salt = randomUint32();
-    const timestamp = Date.now();
-    let signature: string;
-    try {
-      signature = signPerpsOp({
-        chainId: this.#chainId,
-        op,
-        privateKey: this.credentials.privateKey,
-        salt,
-        timestamp,
-      });
-    } catch (error) {
-      throw SigningError.fromError(
-        error,
-        'Could not sign the Perps session command',
-      );
-    }
-
-    const body: Record<string, unknown> = {
-      salt,
-      sig: signature,
-      ts: timestamp,
-    };
-    if (expiresAt !== undefined) body.exp = expiresAt;
-    return body;
+  async #resolveInstrument(id: number) {
+    const instruments = await this.#api.get('/v1/info/instruments', {
+      schema: FetchPerpsInstrumentsResponseSchema,
+      params: new URLSearchParams({ instrument_id: String(id) }),
+    });
+    const instrument = instruments.find((item) => item.id === id);
+    if (!instrument)
+      throw new UnexpectedResponseError('Unknown Perps instrument.');
+    return instrument;
   }
-
-  async #sendRequest<T>(
-    frame: Record<string, unknown> & { id: number },
-    schema: z.ZodType<T>,
-    timeoutMs: number,
-    timeoutMessage: string,
-  ): Promise<T> {
-    const pending = createPendingResponse(schema);
-    this.#pending.set(frame.id, pending);
-    const timeout = setNonBlockingTimeout(() => {
-      pending.reject(new TransportError(timeoutMessage));
-    }, timeoutMs);
-
-    try {
-      if (!this.#connection.send(frame)) {
-        throw new TransportError('Perps session transport is not open.');
-      }
-      return await pending.promise;
-    } finally {
-      clearTimeout(timeout);
-      this.#pending.delete(frame.id);
-    }
-  }
-
   async #shutdown(): Promise<void> {
-    this.#reconnectScheduler.stop();
-    this.#rejectPending(new TransportError('Perps session closed.'));
-    this.#rejectEventWaiters(new TransportError('Perps session closed.'));
     this.#queue.end();
-    await this.#connection.close();
-    this.#onClose(this);
-  }
-
-  #handleMessage(rawMessage: unknown): void {
-    if (this.#handleResponse(rawMessage)) return;
-
-    const resync = PerpsNotificationsResyncFrameSchema.safeParse(rawMessage);
-    if (resync.success) {
-      this.#emitEvent(resync.data);
-      return;
-    }
-
-    const parsed = PerpsSessionUpdateEventSchema.safeParse(rawMessage);
-    if (!parsed.success) return;
-
-    const event = parsed.data;
-    this.#pushSequenceGapIfNeeded(event);
-    this.#emitEvent(event);
-  }
-
-  #handleResponse(rawMessage: unknown): boolean {
-    const parsed = PerpsResponseEnvelopeSchema.safeParse(rawMessage);
-    if (!parsed.success || parsed.data.id === undefined) return false;
-
-    const pending = this.#pending.get(parsed.data.id);
-    if (pending === undefined) return true;
-
-    const data = pending.schema.safeParse(parsed.data.data);
-    if (!data.success) {
-      const ack = errorAckFrom(parsed.data.data ?? parsed.data);
-      if (ack !== undefined) {
-        pending.reject(new RequestRejectedError(ack.error, { status: 200 }));
-      } else {
-        pending.reject(
-          new TransportError('Perps session unexpected response.'),
-        );
-      }
-      return true;
-    }
-
-    if (isRejectedPerpsAck(data.data)) {
-      pending.reject(
-        new RequestRejectedError(data.data.error, { status: 200 }),
-      );
-    } else {
-      pending.resolve(data.data);
-    }
-    return true;
-  }
-
-  #handleConnectionLost(): void {
-    this.#rejectPending(new TransportError('Perps session connection closed.'));
-    this.#rejectEventWaiters(
-      new TransportError('Perps session connection closed.'),
-    );
-    if (this.#closing !== undefined) return;
-
-    this.#reconnectScheduler.schedule({
-      reconnect: () => this.#connect(true),
-      shouldReconnect: () => this.#closing === undefined,
-    });
-  }
-
-  #rejectPending(error: Error): void {
-    for (const pending of this.#pending.values()) {
-      pending.reject(error);
-    }
-    this.#pending.clear();
-  }
-
-  #pushSequenceGapIfNeeded(event: {
-    channel: string;
-    sequence: BigIntString;
-  }): void {
-    if (SERVER_RESYNC_CHANNELS.has(event.channel)) return;
-
-    const previousSequence = this.#sequences.get(event.channel);
-    this.#sequences.set(event.channel, event.sequence);
-
-    if (
-      previousSequence === undefined ||
-      BigInt(event.sequence) === BigInt(previousSequence) + 1n
-    ) {
-      return;
-    }
-
-    this.#emitEvent({
-      channel: event.channel,
-      previousSequence,
-      reason: 'sequence_gap',
-      sequence: event.sequence,
-      type: 'resync',
-    });
-  }
-
-  #emitEvent(event: PerpsSessionEvent): void {
-    this.#resolveEventWaiters(event);
-    this.#queue.push(event);
-  }
-
-  #createEventWaiter(
-    predicate: (event: PerpsSessionEvent) => boolean,
-  ): EventWaiter {
-    let resolve!: (event: PerpsSessionEvent) => void;
-    let reject!: (error: Error) => void;
-    const promise = new Promise<PerpsSessionEvent>(
-      (resolvePromise, rejectPromise) => {
-        resolve = resolvePromise;
-        reject = rejectPromise;
-      },
-    );
-    const waiter: EventWaiter = {
-      promise,
-      predicate,
-      reject,
-      resolve,
-    };
-    this.#eventWaiters.add(waiter);
-    return waiter;
-  }
-
-  #startEventWaiterTimeout(waiter: EventWaiter, timeoutMs: number): void {
-    if (!this.#eventWaiters.has(waiter)) return;
-    waiter.timeout = setNonBlockingTimeout(() => {
-      this.#removeEventWaiter(waiter);
-      waiter.reject(new TimeoutError('Perps event wait timed out.'));
-    }, timeoutMs);
-  }
-
-  #resolveEventWaiters(event: PerpsSessionEvent): void {
-    for (const waiter of Array.from(this.#eventWaiters)) {
-      if (waiter.predicate(event)) {
-        this.#removeEventWaiter(waiter);
-        waiter.resolve(event);
-      }
+    try {
+      await Promise.all([this.#entry.close(), this.#account.close()]);
+    } finally {
+      this.#onClose(this);
     }
   }
-
-  #removeEventWaiter(waiter: EventWaiter): void {
-    if (!this.#eventWaiters.delete(waiter)) return;
-    if (waiter.timeout !== undefined) clearTimeout(waiter.timeout);
-  }
-
-  #rejectEventWaiters(error: Error): void {
-    for (const waiter of Array.from(this.#eventWaiters)) {
-      this.#removeEventWaiter(waiter);
-      waiter.reject(error);
-    }
-  }
-}
-
-function createPendingResponse<T>(
-  schema: z.ZodType<T>,
-): PendingResponse & { promise: Promise<T> } {
-  let resolve!: (value: T) => void;
-  let reject!: (error: Error) => void;
-  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
-    resolve = resolvePromise;
-    reject = rejectPromise;
-  });
-
-  return { promise, reject, resolve, schema };
-}
-
-function isRejectedPerpsAck(
-  value: unknown,
-): value is Extract<PerpsCommandAck, { status: 'err' }> {
-  // Array schemas own per-item error policy; only schema failures recurse into them.
-  if (Array.isArray(value)) return false;
-  return errorAckFrom(value) !== undefined;
-}
-
-function errorAckFrom(value: unknown): { error: string } | undefined {
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      const error = errorAckFrom(item);
-      if (error !== undefined) return error;
-    }
-    return undefined;
-  }
-  if (typeof value !== 'object' || value === null) {
-    return undefined;
-  }
-
-  const ack = value as { error?: unknown; status?: unknown };
-  if (ack.status !== 'err') return undefined;
-
-  return {
-    error: typeof ack.error === 'string' ? ack.error : 'Perps command failed.',
-  };
-}
-
-function randomUint32(): number {
-  const [value] = globalThis.crypto.getRandomValues(new Uint32Array(1));
-  invariant(
-    value !== undefined,
-    'Expected crypto.getRandomValues to return a salt.',
-  );
-  return value;
 }
 
 /** @experimental This API may change in a breaking way in any release, including patch releases. */

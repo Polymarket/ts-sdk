@@ -11,8 +11,8 @@ import { PerpsChaseIdSchema } from './chases';
 import {
   PerpsAssetSchema,
   PerpsClientOrderIdSchema,
-  PerpsDataResponseSchema,
   PerpsInstrumentIdSchema,
+  PerpsKeysetResponseSchema,
   PerpsOrderIdSchema,
   PerpsSideSchema,
   PerpsTimeInForceSchema,
@@ -516,14 +516,14 @@ export const PerpsAccountFillSchema = z
     fee: FeeDecimalSchema,
     builder_fee: FeeDecimalSchema.optional(),
     total_fee: FeeDecimalSchema.optional(),
-    builder: PerpsBuilderTermsSchema.optional(),
+    builder: PerpsBuilderTermsSchema.nullish(),
     fee_asset: PerpsAssetSchema,
     previous_size: DecimalStringSchema,
     previous_entry_price: DecimalStringSchema,
     pnl: DecimalStringSchema,
     liquidation: z.boolean(),
     adl: z.boolean(),
-    liquidation_details: PerpsLiquidationDetailsSchema.optional(),
+    liquidation_details: PerpsLiquidationDetailsSchema.nullish(),
     timestamp: EpochMillisecondsSchema,
     hash: PerpsTxHashSchema,
   })
@@ -545,7 +545,7 @@ export const PerpsAccountFillSchema = z
     totalFee:
       fill.total_fee ??
       totalFee(fill.fee, fill.builder_fee ?? toDecimalString('0')),
-    ...(fill.builder === undefined ? {} : { builder: fill.builder }),
+    ...(fill.builder == null ? {} : { builder: fill.builder }),
     feeAsset: fill.fee_asset,
     previousSize: fill.previous_size,
     previousEntryPrice: fill.previous_entry_price,
@@ -554,7 +554,7 @@ export const PerpsAccountFillSchema = z
     /** Whether this fill came from auto-deleveraging. */
     adl: fill.adl,
     /** Present for backstop liquidations; ordinary order-book liquidations omit it. */
-    liquidationDetails: fill.liquidation_details,
+    liquidationDetails: fill.liquidation_details ?? undefined,
     timestamp: fill.timestamp,
     hash: fill.hash,
   }));
@@ -567,7 +567,7 @@ export type PerpsAccountFill = z.infer<typeof PerpsAccountFillSchema>;
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export const ListPerpsFillsResponseSchema = PerpsDataResponseSchema(
+export const ListPerpsFillsResponseSchema = PerpsKeysetResponseSchema(
   PerpsAccountFillSchema,
 );
 

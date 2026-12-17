@@ -6,13 +6,12 @@ import {
 } from '@polymarket/bindings';
 import {
   type PerpsBuilderApproval,
-  type PerpsCredentials,
   PerpsKnownInternalTransferType,
   PerpsPnlInterval,
   PerpsSortDirection,
   PerpsTimeInForce,
 } from '@polymarket/bindings/perps';
-import { expectEvmAddress, expectPrivateKey } from '@polymarket/types';
+import { expectEvmAddress } from '@polymarket/types';
 import { HttpResponse, http, ws } from 'msw';
 import { setupServer } from 'msw/node';
 import {
@@ -34,19 +33,16 @@ import {
   UnexpectedResponseError,
   UserInputError,
 } from '../../errors';
-import {
-  captureConnection,
-  expectDropsUnknownFrame,
-  waitForNextEvent,
-} from '../testing';
+import { waitForNextEvent } from '../testing';
+import { credential, mockAccountSocket, owner } from './retail-test-fixture';
 import {
   type PerpsOrderRequest,
   PerpsSession,
   type PerpsSessionOptions,
 } from './session';
-import { createPerpsOpTypedDataPayload, signPerpsOp } from './signing';
 
-const perps = ws.link(production.perps.ws);
+const orderWs = 'wss://orders.example/v1/orders/ws';
+const perps = ws.link(orderWs);
 const server = setupServer();
 
 /**
@@ -55,16 +51,11 @@ const server = setupServer();
  */
 const MAX_EXPECTED_PAGES = 3;
 
-const credentials = {
-  expiresAt: Date.now() + 30 * 60_000,
-  privateKey: expectPrivateKey(
-    '0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
-  ),
-  proxy: expectEvmAddress('0x0000000000000000000000000000000000000001'),
-  secret: 'secret',
-} satisfies PerpsCredentials;
-
+let account: ReturnType<typeof mockAccountSocket>;
 describe('PerpsSession', () => {
+  beforeEach(() => {
+    account = mockAccountSocket(server);
+  });
   beforeAll(() => {
     server.listen({ onUnhandledRequest: 'bypass' });
   });
@@ -76,586 +67,6 @@ describe('PerpsSession', () => {
 
   afterAll(() => {
     server.close();
-  });
-
-  it('fetches snapshots for the authenticated credential owner', async () => {
-    const address = '0x1111111111111111111111111111111111111111';
-    server.use(
-      http.get(
-        `${production.perps.rest}/v1/account/credentials`,
-        ({ request }) => {
-          expect(request.headers.get('POLYMARKET-PROXY')).toBe(
-            credentials.proxy,
-          );
-          return HttpResponse.json({ address, keys: [] });
-        },
-      ),
-      http.post(
-        `${production.perps.rest}/v1/info/position-snapshots`,
-        async ({ request }) => {
-          expect(request.headers.get('POLYMARKET-SECRET')).toBe(
-            credentials.secret,
-          );
-          expect(await request.json()).toEqual({
-            address,
-            active_instrument_ids: [7],
-          });
-          return HttpResponse.json({
-            history_as_of_at: 0,
-            active: [{ instrument_id: 7, status: 'not_found' }],
-            history: [],
-          });
-        },
-      ),
-    );
-    const session = createSession();
-    await expect(
-      session.fetchPositionSnapshots({ activeInstrumentIds: [7] }),
-    ).resolves.toMatchObject({
-      active: [{ instrumentId: 7, status: 'not_found' }],
-    });
-    await session.close();
-  });
-
-  describe('chase lifecycle', () => {
-    it('does not retry cancellation after a lost acknowledgement', async () => {
-      let writes = 0;
-      server.use(
-        http.delete(`${production.perps.rest}/v1/trade/chases`, () => {
-          writes++;
-          return HttpResponse.error();
-        }),
-      );
-      const session = createSession();
-      try {
-        await expect(
-          session.cancelChase({ chaseId: 1 }),
-        ).rejects.toBeInstanceOf(TransportError);
-        expect(writes).toBe(1);
-      } finally {
-        await session.close();
-      }
-    });
-    it('delivers chase child identity through the private order iterator', async () => {
-      mockSuccessfulSession();
-      const connection = captureConnection(server, perps);
-      const session = createSession();
-      await session.connect();
-      try {
-        const nextEvent = waitForNextEvent(session);
-        const frame = orderUpdate('open', 'a'.repeat(32));
-        await connection.send({ ...frame, data: { ...frame.data, chid: 123 } });
-        await expect(nextEvent).resolves.toMatchObject({
-          value: { type: 'order', payload: { chaseId: 123 } },
-        });
-      } finally {
-        await session.close();
-      }
-    });
-    it.each([
-      {
-        request: {
-          instrumentId: 1,
-          side: OrderSide.BUY,
-          quantity: '1.000000000000000001',
-        },
-        args: {
-          iid: 1,
-          buy: true,
-          qty: '1.000000000000000001',
-          po: true,
-          ro: false,
-        },
-        op: ['createChase', [1, true, '1.000000000000000001', true, false]],
-        hash: '0x49bb16d14842595245b19ddc957a9d56fe389bebbb419a8ba384ddcefbbdc100',
-      },
-      {
-        request: {
-          instrumentId: 1,
-          side: OrderSide.SELL,
-          quantity: 1e-8,
-          limitPrice: '1.000000000000000001',
-          maxDistance: '0',
-          maxDistanceBps: 1000,
-          postOnly: false,
-          reduceOnly: true,
-          clientOrderId: 'a'.repeat(32),
-        },
-        args: {
-          iid: 1,
-          buy: false,
-          qty: '0.00000001',
-          lim: '1.000000000000000001',
-          max_dist: '0',
-          max_dist_bps: 1000,
-          po: false,
-          ro: true,
-          c: 'a'.repeat(32),
-        },
-        op: [
-          'createChase',
-          [
-            1,
-            false,
-            '0.00000001',
-            '1.000000000000000001',
-            '0',
-            1000,
-            false,
-            true,
-            'a'.repeat(32),
-          ],
-        ],
-        hash: '0xcaed1e7545bd77ee7256f65e289acb851dafca4c3d52cee69cc999f31042f7b6',
-      },
-    ])('signs exact create tuples, reads privately and cancels the same identity ($hash)', async (fixture) => {
-      const signedOp = fixture.op as import('./signing').PerpsSignedOp;
-      expect(
-        createPerpsOpTypedDataPayload({
-          chainId: 137,
-          op: signedOp,
-          salt: 1,
-          timestamp: 1,
-        }).message.data,
-      ).toBe(fixture.hash);
-      let writes = 0;
-      server.use(
-        http.post(
-          `${production.perps.rest}/v1/trade/chases`,
-          async ({ request }) => {
-            const body = (await request.json()) as {
-              sig: string;
-              salt: number;
-              ts: number;
-              exp: number;
-              op: unknown;
-            };
-            expect(body.op).toEqual({
-              type: 'createChase',
-              args: fixture.args,
-            });
-            expect(body.exp).toBe(1767225660000);
-            expect(body.sig).toBe(
-              signPerpsOp({
-                chainId: production.chainId,
-                op: signedOp,
-                privateKey: credentials.privateKey,
-                salt: body.salt,
-                timestamp: body.ts,
-              }),
-            );
-            writes++;
-            return HttpResponse.json({
-              status: 'ok',
-              chid: 9007199254740991,
-              ts: 1767225600000,
-            });
-          },
-        ),
-        http.get(
-          `${production.perps.rest}/v1/account/chases`,
-          ({ request }) => {
-            expect(request.headers.get('polymarket-proxy')).toBe(
-              credentials.proxy,
-            );
-            expect(request.headers.get('polymarket-secret')).toBe(
-              credentials.secret,
-            );
-            return HttpResponse.json([]);
-          },
-        ),
-        http.delete(
-          `${production.perps.rest}/v1/trade/chases`,
-          async ({ request }) => {
-            const body = (await request.json()) as {
-              sig: string;
-              salt: number;
-              ts: number;
-              op: unknown;
-            };
-            expect(body.op).toEqual({
-              type: 'cancelChase',
-              args: { chid: 9007199254740991 },
-            });
-            expect(body.sig).toBe(
-              signPerpsOp({
-                chainId: production.chainId,
-                op: ['cancelChase', [9007199254740991]],
-                privateKey: credentials.privateKey,
-                salt: body.salt,
-                timestamp: body.ts,
-              }),
-            );
-            writes++;
-            return HttpResponse.json({ status: 'ok' });
-          },
-        ),
-      );
-      const session = createSession();
-      try {
-        const accepted = await session.createChase({
-          ...fixture.request,
-          expiresAt: 1767225660000,
-        });
-        expect(accepted).toEqual({
-          chaseId: 9007199254740991,
-          timestamp: 1767225600000,
-        });
-        expect(await session.fetchChases()).toEqual([]);
-        await session.cancelChase({ chaseId: accepted.chaseId });
-        expect(writes).toBe(2);
-      } finally {
-        await session.close();
-      }
-    });
-    it.each([
-      { quantity: '0' },
-      { quantity: 'NaN' },
-      { quantity: '0.00000000000000000000000000001' },
-      { quantity: '79228162514264337593543950336' },
-      { limitPrice: '-1' },
-      { maxDistance: '1', maxDistanceBps: 50 },
-      { maxDistanceBps: 0 },
-      { maxDistanceBps: 1001 },
-      { maxDistanceBps: 1.5 },
-      { expiresAt: -1 },
-      { clientOrderId: 'bad' },
-      { instrumentId: 4294967296 },
-    ])('validates full input before signing/dispatch %j', async (invalid) => {
-      const salt = vi.spyOn(crypto, 'getRandomValues');
-      let writes = 0;
-      server.use(
-        http.post(`${production.perps.rest}/v1/trade/chases`, () => {
-          writes++;
-          return HttpResponse.json({ status: 'ok' });
-        }),
-      );
-      const session = createSession();
-      try {
-        await expect(
-          session.createChase({
-            instrumentId: 1,
-            side: OrderSide.BUY,
-            quantity: '1',
-            ...invalid,
-          }),
-        ).rejects.toBeInstanceOf(UserInputError);
-        expect(writes).toBe(0);
-        expect(salt).not.toHaveBeenCalled();
-        await expect(
-          session.cancelChase({ chaseId: 9007199254740992 }),
-        ).rejects.toBeInstanceOf(UserInputError);
-      } finally {
-        salt.mockRestore();
-        await session.close();
-      }
-    });
-    it.each([
-      'timeout',
-      'transport',
-      'malformed',
-      'domain',
-      'disabled',
-    ])('never resubmits uncertain/rejected writes: %s', async (mode) => {
-      let writes = 0;
-      server.use(
-        http.post(`${production.perps.rest}/v1/trade/chases`, () => {
-          writes++;
-          if (mode === 'transport') return HttpResponse.error();
-          if (mode === 'timeout')
-            return HttpResponse.json({ error: 'timeout' }, { status: 500 });
-          if (mode === 'disabled')
-            return HttpResponse.json({ error: 'not_found' }, { status: 404 });
-          if (mode === 'domain')
-            return HttpResponse.json({
-              status: 'err',
-              error: 'chase_limit_exceeded',
-            });
-          return HttpResponse.json({ status: 'ok', chid: 1 });
-        }),
-      );
-      const session = createSession();
-      try {
-        const expected =
-          mode === 'transport'
-            ? TransportError
-            : mode === 'malformed'
-              ? UnexpectedResponseError
-              : RequestRejectedError;
-        await expect(
-          session.createChase({
-            instrumentId: 1,
-            side: OrderSide.BUY,
-            quantity: '1',
-          }),
-        ).rejects.toBeInstanceOf(expected);
-        expect(writes).toBe(1);
-      } finally {
-        await session.close();
-      }
-    });
-  });
-
-  describe('TWAP lifecycle', () => {
-    it('signs every optional field in source order and normalizes decimal exponent input', async () => {
-      server.use(
-        http.post(
-          `${production.perps.rest}/v1/trade/twaps`,
-          async ({ request }) => {
-            const body = (await request.json()) as {
-              sig: string;
-              salt: number;
-              ts: number;
-              exp: number;
-              op: unknown;
-            };
-            expect(body.op).toEqual({
-              type: 'createTwap',
-              args: {
-                iid: 5,
-                buy: false,
-                qty: '0.00000001',
-                dur: 3600000,
-                ivl: 60000,
-                rnd: true,
-                slip_bps: 10000,
-                min_px: '1.000000000000000001',
-                max_px: '1.000000000000000002',
-                ro: true,
-                c: 'a'.repeat(32),
-              },
-            });
-            expect(body.exp).toBe(1767225660000);
-            expect(body.sig).toBe(
-              signPerpsOp({
-                chainId: production.chainId,
-                op: [
-                  'createTwap',
-                  [
-                    5,
-                    false,
-                    '0.00000001',
-                    3600000,
-                    60000,
-                    true,
-                    10000,
-                    '1.000000000000000001',
-                    '1.000000000000000002',
-                    true,
-                    'a'.repeat(32),
-                  ],
-                ],
-                privateKey: credentials.privateKey,
-                salt: body.salt,
-                timestamp: body.ts,
-              }),
-            );
-            return HttpResponse.json({
-              status: 'ok',
-              twid: 1,
-              ts: 1767225600000,
-            });
-          },
-        ),
-      );
-      await createSession().createTwap({
-        instrumentId: 5,
-        side: OrderSide.SELL,
-        quantity: 1e-8,
-        durationMs: 3600000,
-        intervalMs: 60000,
-        randomize: true,
-        slippageBps: 10000,
-        minPrice: '1.000000000000000001',
-        maxPrice: '1.000000000000000002',
-        reduceOnly: true,
-        clientOrderId: 'a'.repeat(32),
-        expiresAt: 1767225660000,
-      });
-    });
-
-    it('signs the exact default tuple, reads and controls the accepted identity', async () => {
-      const signedOp = [
-        'createTwap',
-        [1, true, '1.000000000000000001', 300000, false, 0, false],
-      ] as const;
-      expect(
-        createPerpsOpTypedDataPayload({
-          chainId: 1,
-          op: signedOp,
-          salt: 1,
-          timestamp: 1,
-        }).message.data,
-      ).toBe(
-        '0x68225979ea9c0dda2641be3e25f940f6d515138c2aeb54320ea2be8e5a0b5e25',
-      );
-      const commands: unknown[] = [];
-      server.use(
-        http.post(
-          `${production.perps.rest}/v1/trade/twaps`,
-          async ({ request }) => {
-            const body = (await request.json()) as {
-              sig: string;
-              salt: number;
-              ts: number;
-              op: unknown;
-            };
-            expect(body.op).toEqual({
-              type: 'createTwap',
-              args: {
-                iid: 1,
-                buy: true,
-                qty: '1.000000000000000001',
-                dur: 300000,
-                rnd: false,
-                slip_bps: 0,
-                ro: false,
-              },
-            });
-            expect(body.sig).toBe(
-              signPerpsOp({
-                chainId: production.chainId,
-                op: signedOp,
-                privateKey: credentials.privateKey,
-                salt: body.salt,
-                timestamp: body.ts,
-              }),
-            );
-            commands.push(body.op);
-            return HttpResponse.json({
-              status: 'ok',
-              twid: 9007199254740991,
-              ts: 1767225600000,
-            });
-          },
-        ),
-        http.get(`${production.perps.rest}/v1/account/twaps`, () =>
-          HttpResponse.json([]),
-        ),
-        http.patch(
-          `${production.perps.rest}/v1/trade/twaps`,
-          async ({ request }) => {
-            commands.push(await request.json());
-            return HttpResponse.json({ status: 'ok' });
-          },
-        ),
-        http.delete(
-          `${production.perps.rest}/v1/trade/twaps`,
-          async ({ request }) => {
-            commands.push(await request.json());
-            return HttpResponse.json({ status: 'ok' });
-          },
-        ),
-      );
-      const session = createSession();
-      const accepted = await session.createTwap({
-        instrumentId: 1,
-        side: OrderSide.BUY,
-        quantity: '1.000000000000000001',
-        durationMs: 300000,
-      });
-      expect(accepted).toEqual({
-        twapId: 9007199254740991,
-        timestamp: 1767225600000,
-      });
-      expect(await session.fetchTwaps()).toEqual([]);
-      await session.pauseTwap({ twapId: accepted.twapId });
-      await session.resumeTwap({ twapId: accepted.twapId });
-      await session.cancelTwap({ twapId: accepted.twapId });
-      expect(commands).toHaveLength(4);
-      expect(commands[1]).toMatchObject({
-        op: {
-          type: 'controlTwap',
-          args: { twid: accepted.twapId, act: 'pause' },
-        },
-      });
-      expect(commands[2]).toMatchObject({
-        op: {
-          type: 'controlTwap',
-          args: { twid: accepted.twapId, act: 'resume' },
-        },
-      });
-      expect(commands[3]).toMatchObject({
-        op: { type: 'cancelTwap', args: { twid: accepted.twapId } },
-      });
-    });
-    it.each([
-      { intervalMs: 31000 },
-      { quantity: '0' },
-      { quantity: 'garbage' },
-      { durationMs: 86400001 },
-      { slippageBps: 10001 },
-      { minPrice: '1.000000000000000002', maxPrice: '1.000000000000000001' },
-    ])('validates all input before signing and dispatch: %j', async (invalid) => {
-      let writes = 0;
-      server.use(
-        http.post(`${production.perps.rest}/v1/trade/twaps`, () => {
-          writes++;
-          return HttpResponse.json({ status: 'ok' });
-        }),
-      );
-      const session = createSession();
-      await expect(
-        session.createTwap({
-          instrumentId: 1,
-          side: OrderSide.BUY,
-          quantity: '1',
-          durationMs: 300000,
-          ...invalid,
-        }),
-      ).rejects.toBeInstanceOf(UserInputError);
-      expect(writes).toBe(0);
-    });
-    it('does not retry a TWAP cancellation after a lost response', async () => {
-      let writes = 0;
-      server.use(
-        http.delete(`${production.perps.rest}/v1/trade/twaps`, () => {
-          writes++;
-          return HttpResponse.error();
-        }),
-      );
-      const session = createSession();
-      await expect(session.cancelTwap({ twapId: 1 })).rejects.toBeInstanceOf(
-        TransportError,
-      );
-      expect(writes).toBe(1);
-    });
-    it('surfaces uncertain and malformed creates without resubmission', async () => {
-      let writes = 0;
-      server.use(
-        http.post(`${production.perps.rest}/v1/trade/twaps`, () => {
-          writes++;
-          return HttpResponse.json({ error: 'timeout' }, { status: 500 });
-        }),
-      );
-      const session = createSession();
-      const request = {
-        instrumentId: 1,
-        side: OrderSide.BUY,
-        quantity: '1',
-        durationMs: 300000,
-      };
-      await expect(session.createTwap(request)).rejects.toBeInstanceOf(
-        RequestRejectedError,
-      );
-      expect(writes).toBe(1);
-      server.use(
-        http.post(`${production.perps.rest}/v1/trade/twaps`, () =>
-          HttpResponse.json({ status: 'ok', twid: 1 }),
-        ),
-      );
-      await expect(session.createTwap(request)).rejects.toBeInstanceOf(
-        UnexpectedResponseError,
-      );
-      server.use(
-        http.post(`${production.perps.rest}/v1/trade/twaps`, () =>
-          HttpResponse.json({ status: 'err', error: 'twap_limit_exceeded' }),
-        ),
-      );
-      await expect(session.createTwap(request)).rejects.toMatchObject({
-        message: 'twap_limit_exceeded',
-      });
-    });
   });
 
   describe('builder consent', () => {
@@ -687,7 +98,7 @@ describe('PerpsSession', () => {
                 ? []
                 : [
                     {
-                      trader: credentials.proxy,
+                      trader: owner,
                       builder: builderAddress,
                       max_fee_rate: approvedMaxFeeRate,
                       approval_version: 1,
@@ -814,7 +225,13 @@ describe('PerpsSession', () => {
       let approved = false;
       const frames = mockCommandSession((frame) =>
         frame.op?.type === 'createOrders' && !approved
-          ? [{ status: 'err', error: 'builder_approval_required' }]
+          ? [
+              {
+                status: 'err',
+                error: 'builder_approval_required',
+                coid: clientOrderIdFromFrame(frame),
+              },
+            ]
           : responseForFrame(frame),
       );
       const session = createSession({
@@ -826,6 +243,7 @@ describe('PerpsSession', () => {
       });
       await session.connect();
       const order = {
+        clientOrderId: '01'.repeat(16),
         instrumentId: 1,
         side: OrderSide.BUY,
         quantity: '1',
@@ -948,386 +366,6 @@ describe('PerpsSession', () => {
     });
   });
 
-  describe('successful session', () => {
-    let frames: unknown[];
-
-    beforeEach(() => {
-      frames = mockSuccessfulSession();
-    });
-
-    it('keeps pre-ack builder frames and treats sparse sequences as valid', async () => {
-      server.resetHandlers();
-      server.use(
-        perps.addEventListener('connection', ({ client }) => {
-          client.addEventListener('message', (message) => {
-            const frame = JSON.parse(String(message.data));
-            if (frame.chs?.includes('builderFills')) {
-              for (const sequence of ['10', '100'])
-                client.send(
-                  JSON.stringify({
-                    ch: 'builderFills',
-                    ts: 1_700_000_000_000,
-                    ets: 1_699_999_999_000,
-                    sq: sequence,
-                    data: [],
-                  }),
-                );
-            }
-            client.send(
-              JSON.stringify({ id: frame.id, data: { status: 'ok' } }),
-            );
-          });
-        }),
-      );
-      const session = createSession({ includeBuilderFills: true });
-      await session.connect();
-      for (const sequence of ['10', '100']) {
-        await expect(waitForNextEvent(session)).resolves.toMatchObject({
-          value: {
-            type: 'builderFill',
-            sequence,
-          },
-        });
-      }
-      await session.close();
-    });
-
-    it('authenticates and subscribes to session channels', async () => {
-      const session = createSession();
-
-      await session.connect();
-
-      expect(frames).toEqual([
-        {
-          id: 1,
-          op: {
-            args: {
-              proxy: credentials.proxy,
-              secret: credentials.secret,
-            },
-            type: 'auth',
-          },
-          req: 'post',
-        },
-        {
-          id: 2,
-          req: 'sub',
-          chs: [
-            'balances',
-            'portfolio',
-            'orders',
-            'fills',
-            'funding',
-            'deposits',
-            'withdrawals',
-            'notifications',
-            'tpsl',
-          ],
-        },
-      ]);
-
-      await session.close();
-    });
-
-    it('emits resync on sequence gaps', async () => {
-      const connection = captureConnection(server, perps);
-      const session = createSession();
-
-      await session.connect();
-
-      const firstEvent = waitForNextEvent(session);
-      await connection.send(
-        balanceUpdate({ balance: '1', sequence: '18446744073709551613' }),
-      );
-      await expect(firstEvent).resolves.toMatchObject({
-        done: false,
-        value: {
-          channel: 'balances',
-          payload: { asset: 'USDC', balance: '1', value: '1' },
-          sequence: '18446744073709551613',
-          type: 'balance',
-        },
-      });
-
-      const nextEvent = waitForNextEvent(session);
-      await connection.send(
-        balanceUpdate({ balance: '2', sequence: '18446744073709551615' }),
-      );
-
-      await expect(nextEvent).resolves.toMatchObject({
-        done: false,
-        value: {
-          channel: 'balances',
-          previousSequence: '18446744073709551613',
-          reason: 'sequence_gap',
-          sequence: '18446744073709551615',
-          type: 'resync',
-        },
-      });
-      await expect(waitForNextEvent(session)).resolves.toMatchObject({
-        done: false,
-        value: {
-          channel: 'balances',
-          payload: { asset: 'USDC', balance: '2', value: '2' },
-          sequence: '18446744073709551615',
-          type: 'balance',
-        },
-      });
-
-      await session.close();
-    });
-
-    it('drops unknown frames without closing the session', async () => {
-      await expectDropsUnknownFrame({
-        expectedEvent: { channel: 'balances', type: 'balance' },
-        link: perps,
-        server,
-        subscribe: async () => {
-          const session = new PerpsSession({
-            chainId: production.chainId,
-            credentials,
-            onClose: () => undefined,
-            restUrl: production.perps.rest,
-            wsUrl: production.perps.ws,
-          });
-          await session.connect();
-          return { close: () => session.close(), events: session };
-        },
-        unknownFrame: { ch: 'future_channel', data: { hello: 'world' } },
-        validFrame: balanceUpdate({ balance: '1', sequence: '1' }),
-      });
-    });
-
-    it('emits one event for a batched fill frame', async () => {
-      const connection = captureConnection(server, perps);
-      const session = createSession();
-
-      await session.connect();
-
-      await connection.send(
-        fillsUpdate({ sequence: '1', tradeIds: ['1', '2'] }),
-      );
-
-      await expect(waitForNextEvent(session)).resolves.toMatchObject({
-        done: false,
-        value: {
-          channel: 'fills',
-          payload: [
-            { instrumentId: 1, side: 'long', tradeId: '1' },
-            { instrumentId: 1, side: 'long', tradeId: '2' },
-          ],
-          sequence: '1',
-          type: 'fill',
-        },
-      });
-
-      await session.close();
-    });
-
-    it('emits a funding event with the funding payment id', async () => {
-      const connection = captureConnection(server, perps);
-      const session = createSession();
-
-      await session.connect();
-
-      await connection.send(fundingUpdate({ id: 3_055_723_280_187_747 }));
-
-      await expect(waitForNextEvent(session)).resolves.toMatchObject({
-        done: false,
-        value: {
-          channel: 'funding',
-          payload: {
-            funding: '0.5',
-            id: 3_055_723_280_187_747,
-            instrumentId: 1,
-          },
-          sequence: '1',
-          type: 'funding',
-        },
-      });
-
-      await session.close();
-    });
-  });
-
-  describe('reconnects', () => {
-    let connectionFrames: Array<{
-      client: { close: () => void };
-      frames: unknown[];
-    }>;
-
-    beforeEach(() => {
-      connectionFrames = mockSuccessfulSessions();
-    });
-
-    it('restores builder fills separately and emits one resync', async () => {
-      const session = createSession({ includeBuilderFills: true });
-      vi.useFakeTimers();
-      try {
-        await session.connect();
-        connectionFrames[0]?.client.close();
-        await vi.advanceTimersToNextTimerAsync();
-        await vi.waitFor(() =>
-          expect(connectionFrames[1]?.frames[2]).toMatchObject({
-            req: 'sub',
-            chs: ['builderFills'],
-          }),
-        );
-        await expect(waitForNextEvent(session)).resolves.toMatchObject({
-          value: { type: 'resync', reason: 'reconnect' },
-        });
-      } finally {
-        await session.close();
-      }
-    });
-
-    it.each([
-      'rejection',
-      'timeout',
-    ] as const)('keeps core events flowing through connect and reconnect after builder fills %s', async (failure) => {
-      server.resetHandlers();
-      const connections: Array<{
-        close(): void;
-        send(data: string): void;
-      }> = [];
-      const subscriptions: string[][] = [];
-      server.use(
-        perps.addEventListener('connection', ({ client }) => {
-          connections.push(client);
-          client.addEventListener('message', (message) => {
-            const frame = JSON.parse(String(message.data));
-            if (frame.req === 'sub') subscriptions.push(frame.chs);
-            if (frame.chs?.includes('builderFills')) {
-              if (failure === 'rejection') {
-                client.send(
-                  JSON.stringify({
-                    id: frame.id,
-                    data: [{ status: 'err', error: 'builder_not_enabled' }],
-                  }),
-                );
-              }
-              return;
-            }
-            client.send(
-              JSON.stringify({ id: frame.id, data: { status: 'ok' } }),
-            );
-          });
-        }),
-      );
-      const session = createSession({ includeBuilderFills: true });
-      vi.useFakeTimers();
-      try {
-        // Readiness must not wait for the optional subscription's deadline.
-        await session.connect();
-        for (const index of [0, 1]) {
-          await vi.waitFor(() =>
-            expect(subscriptions).toHaveLength((index + 1) * 2),
-          );
-          expect(subscriptions[index * 2]).toContain('orders');
-          expect(subscriptions[index * 2]).not.toContain('builderFills');
-          expect(subscriptions[index * 2 + 1]).toEqual(['builderFills']);
-          for (const sequence of ['1', '2']) {
-            if (sequence === '2') await vi.advanceTimersByTimeAsync(30_000);
-            const next = waitForNextEvent(session);
-            connections[index]?.send(
-              JSON.stringify(balanceUpdate({ balance: '1', sequence })),
-            );
-            await expect(next).resolves.toMatchObject({
-              value: { type: 'balance', sequence },
-            });
-          }
-          if (index === 0) {
-            connections[0]?.close();
-            await vi.advanceTimersToNextTimerAsync();
-            await expect(waitForNextEvent(session)).resolves.toMatchObject({
-              value: { type: 'resync', reason: 'reconnect' },
-            });
-          }
-        }
-        expect(connections).toHaveLength(2);
-      } finally {
-        await session.close();
-      }
-    });
-
-    it('reauthenticates, resubscribes, and emits resync', async () => {
-      const session = createSession();
-      const connection = captureConnection(server, perps);
-
-      vi.useFakeTimers();
-
-      try {
-        await session.connect();
-        await vi.waitFor(() => {
-          expect(connectionFrames[0]?.frames).toHaveLength(2);
-        });
-
-        const serverResync = waitForNextEvent(session);
-        await connection.send({
-          ch: 'notifications',
-          ets: 1_699_999_999_000,
-          sq: 1050,
-          ts: 1_700_000_000_000,
-          type: 'resync',
-        });
-        await expect(serverResync).resolves.toMatchObject({
-          value: { reason: 'server', sequence: '1050', type: 'resync' },
-        });
-
-        const nextEvent = waitForNextEvent(session);
-        connectionFrames[0]?.client.close();
-        await vi.advanceTimersToNextTimerAsync();
-
-        await vi.waitFor(() => {
-          expect(connectionFrames[1]?.frames).toEqual([
-            {
-              id: 3,
-              op: {
-                args: {
-                  proxy: credentials.proxy,
-                  secret: credentials.secret,
-                },
-                type: 'auth',
-              },
-              req: 'post',
-            },
-            {
-              id: 4,
-              req: 'sub',
-              chs: [
-                'balances',
-                'portfolio',
-                'orders',
-                'fills',
-                'funding',
-                'deposits',
-                'withdrawals',
-                'notifications',
-                'tpsl',
-              ],
-            },
-          ]);
-        });
-        await expect(nextEvent).resolves.toMatchObject({
-          done: false,
-          value: {
-            reason: 'reconnect',
-            type: 'resync',
-          },
-        });
-        const nextNotification = waitForNextEvent(session);
-        await connection.send(
-          notificationUpdate({ sequence: 1080, type: 'position_opened' }),
-        );
-        await expect(nextNotification).resolves.toMatchObject({
-          value: { sequence: '1080', type: 'notification' },
-        });
-      } finally {
-        await session.close();
-      }
-    });
-  });
-
   describe('commands', () => {
     let frames: unknown[];
 
@@ -1358,8 +396,8 @@ describe('PerpsSession', () => {
         orderId: '123',
         status: 'ok',
       });
-      expect(frames[2]).toMatchObject({
-        id: 3,
+      expect(frames[1]).toMatchObject({
+        id: 2,
         op: {
           args: [
             {
@@ -1375,8 +413,7 @@ describe('PerpsSession', () => {
           type: 'createOrders',
         },
         req: 'post',
-        salt: expect.any(Number),
-        sig: expect.stringMatching(/^0x[0-9a-f]{130}$/),
+        authorization: expect.stringMatching(/^Matchbox-Session /),
         ts: expect.any(Number),
       });
 
@@ -1410,7 +447,7 @@ describe('PerpsSession', () => {
           status,
         },
       });
-      expect(frames[2]).toMatchObject({
+      expect(frames[1]).toMatchObject({
         op: { type: 'createOrders' },
         req: 'post',
       });
@@ -1446,7 +483,7 @@ describe('PerpsSession', () => {
             } as never,
           }),
         ).rejects.toBeInstanceOf(UserInputError);
-        expect(frames).toHaveLength(2);
+        expect(frames).toHaveLength(1);
       } finally {
         await session.close();
       }
@@ -1482,7 +519,7 @@ describe('PerpsSession', () => {
             })
           : await session.placeOrder({ ...request, expiresAt });
         expect(placement.order.timeInForce).toBe(PerpsTimeInForce.GTD);
-        expect(frames[2]).toMatchObject({
+        expect(frames[1]).toMatchObject({
           exp: expiresAt,
           op: {
             args: withExits
@@ -1494,12 +531,12 @@ describe('PerpsSession', () => {
           },
         });
         if (withExits) {
-          expect(frames[2]).not.toMatchObject({
+          expect(frames[1]).not.toMatchObject({
             op: {
               args: [expect.anything(), { gtd_expiry: expect.anything() }],
             },
           });
-          expect(frames[2]).not.toMatchObject({
+          expect(frames[1]).not.toMatchObject({
             op: { args: [expect.anything(), { tif: expect.anything() }] },
           });
         }
@@ -1537,7 +574,7 @@ describe('PerpsSession', () => {
             status,
           },
         });
-        expect(frames[2]).toMatchObject({
+        expect(frames[1]).toMatchObject({
           op: {
             args: [{ c: expect.stringMatching(/^[0-9a-f]{32}$/) }],
           },
@@ -1574,6 +611,7 @@ describe('PerpsSession', () => {
 
     it('uses the command timeout while waiting for the acknowledgement', async () => {
       server.resetHandlers();
+      account = mockAccountSocket(server);
       mockCommandSession((frame) =>
         frame.op?.type === 'createOrders'
           ? NO_RESPONSE
@@ -1593,7 +631,7 @@ describe('PerpsSession', () => {
           timeInForce: PerpsTimeInForce.GTC,
         });
         const rejection = expect(placement).rejects.toMatchObject({
-          message: 'Perps command response timed out.',
+          message: 'Perps order receipt timed out.',
           name: TransportError.name,
         });
 
@@ -1788,7 +826,7 @@ describe('PerpsSession', () => {
             status: 'err',
           },
         ]);
-        expect(frames[2]).toMatchObject({
+        expect(frames[1]).toMatchObject({
           op: {
             args: [{ buy: true }, { buy: false }],
             type: 'createOrders',
@@ -1834,8 +872,8 @@ describe('PerpsSession', () => {
         },
       });
 
-      expect(frames[2]).toMatchObject({
-        id: 3,
+      expect(frames[1]).toMatchObject({
+        id: 2,
         op: {
           args: [
             {
@@ -1918,7 +956,7 @@ describe('PerpsSession', () => {
         },
       });
 
-      expect(frames[2]).toMatchObject({
+      expect(frames[1]).toMatchObject({
         op: {
           args: [
             {
@@ -1963,7 +1001,7 @@ describe('PerpsSession', () => {
         },
       });
 
-      expect(frames[2]).toMatchObject({
+      expect(frames[1]).toMatchObject({
         op: {
           args: [
             {
@@ -1998,8 +1036,8 @@ describe('PerpsSession', () => {
         leverage: 5,
         status: 'ok',
       });
-      expect(frames[2]).toMatchObject({
-        id: 3,
+      expect(frames[1]).toMatchObject({
+        id: 2,
         op: {
           args: {
             cross: false,
@@ -2009,8 +1047,7 @@ describe('PerpsSession', () => {
           type: 'updateLeverage',
         },
         req: 'post',
-        salt: expect.any(Number),
-        sig: expect.stringMatching(/^0x[0-9a-f]{130}$/),
+        authorization: expect.stringMatching(/^Matchbox-Session /),
         ts: expect.any(Number),
       });
 
@@ -2066,8 +1103,8 @@ describe('PerpsSession', () => {
           status: 'ok',
         },
       ]);
-      expect(frames[2]).toMatchObject({
-        id: 3,
+      expect(frames[1]).toMatchObject({
+        id: 2,
         op: {
           args: [
             { cross: false, iid: 1, lev: 5 },
@@ -2076,8 +1113,7 @@ describe('PerpsSession', () => {
           type: 'updateLeverages',
         },
         req: 'post',
-        salt: expect.any(Number),
-        sig: expect.stringMatching(/^0x[0-9a-f]{130}$/),
+        authorization: expect.stringMatching(/^Matchbox-Session /),
         ts: expect.any(Number),
       });
 
@@ -2186,7 +1222,7 @@ describe('PerpsSession', () => {
             ],
           }),
         ).rejects.toBeInstanceOf(UnexpectedResponseError);
-        expect(frames).toHaveLength(3);
+        expect(frames).toHaveLength(2);
       } finally {
         await session.close();
       }
@@ -2194,6 +1230,7 @@ describe('PerpsSession', () => {
 
     it('does not resubmit a leverage batch after a response timeout', async () => {
       server.resetHandlers();
+      account = mockAccountSocket(server);
       let submissions = 0;
       mockCommandSession((frame) => {
         if (frame.op?.type === 'updateLeverages') {
@@ -2235,7 +1272,7 @@ describe('PerpsSession', () => {
             ],
           }),
         ).rejects.toBeInstanceOf(UserInputError);
-        expect(frames).toHaveLength(2);
+        expect(frames).toHaveLength(1);
       } finally {
         await session.close();
       }
@@ -2251,8 +1288,8 @@ describe('PerpsSession', () => {
           instrumentId: 7,
         }),
       ).resolves.toBeUndefined();
-      expect(frames[2]).toMatchObject({
-        id: 3,
+      expect(frames[1]).toMatchObject({
+        id: 2,
         op: {
           args: {
             amt: '-1234567890.123456789012345678',
@@ -2261,8 +1298,7 @@ describe('PerpsSession', () => {
           type: 'updateMargin',
         },
         req: 'post',
-        salt: expect.any(Number),
-        sig: expect.stringMatching(/^0x[0-9a-f]{130}$/),
+        authorization: expect.stringMatching(/^Matchbox-Session /),
         ts: expect.any(Number),
       });
 
@@ -2284,7 +1320,7 @@ describe('PerpsSession', () => {
             instrumentId: 7,
           }),
         ).rejects.toBeInstanceOf(UserInputError);
-        expect(frames).toHaveLength(2);
+        expect(frames).toHaveLength(1);
       } finally {
         await session.close();
       }
@@ -2327,15 +1363,14 @@ describe('PerpsSession', () => {
         orderId: '123',
         status: 'ok',
       });
-      expect(frames[2]).toMatchObject({
-        id: 3,
+      expect(frames[1]).toMatchObject({
+        id: 2,
         op: {
           args: [{ iid: 1, coid: '0123456789abcdef0123456789abcdef' }],
           type: 'cancelOrdersCOID',
         },
         req: 'post',
-        salt: expect.any(Number),
-        sig: expect.stringMatching(/^0x[0-9a-f]{130}$/),
+        authorization: expect.stringMatching(/^Matchbox-Session /),
         ts: expect.any(Number),
       });
 
@@ -2375,58 +1410,6 @@ describe('PerpsSession', () => {
       }
     });
 
-    it('cancels all orders through the signed REST endpoint', async () => {
-      const requests: Array<{
-        body: unknown;
-        proxy: string | null;
-        secret: string | null;
-      }> = [];
-      server.use(
-        http.delete(
-          `${production.perps.rest}/v1/trade/orders/all`,
-          async ({ request }) => {
-            requests.push({
-              body: await request.json(),
-              proxy: request.headers.get('polymarket-proxy'),
-              secret: request.headers.get('polymarket-secret'),
-            });
-            return HttpResponse.json({ status: 'ok' });
-          },
-        ),
-      );
-      const session = createSession();
-
-      await session.cancelAllOrders({
-        expiresAt: 1_700_000_005_000,
-        instrumentId: 1,
-      });
-      await session.cancelAllOrders();
-
-      expect(requests).toHaveLength(2);
-      expect(requests[0]).toMatchObject({
-        proxy: credentials.proxy,
-        secret: credentials.secret,
-        body: {
-          exp: 1_700_000_005_000,
-          op: { args: { iid: 1 }, type: 'cancelAll' },
-          salt: expect.any(Number),
-          sig: expect.stringMatching(/^0x[0-9a-f]{130}$/),
-          ts: expect.any(Number),
-        },
-      });
-      expect(requests[1]).toMatchObject({
-        proxy: credentials.proxy,
-        secret: credentials.secret,
-        body: {
-          op: { args: {}, type: 'cancelAll' },
-          salt: expect.any(Number),
-          sig: expect.stringMatching(/^0x[0-9a-f]{130}$/),
-          ts: expect.any(Number),
-        },
-      });
-      expect(requests[1]?.body).not.toHaveProperty('exp');
-    });
-
     it('rejects arming auto-cancel less than five seconds ahead', async () => {
       const session = createSession();
 
@@ -2437,7 +1420,7 @@ describe('PerpsSession', () => {
 
     it('throws AutoCancelDailyLimitError when arming hits the daily limit', async () => {
       server.use(
-        http.patch(`${production.perps.rest}/v1/trade/auto-cancel`, () =>
+        http.patch(`${production.perps.rest}/v2/account/lease`, () =>
           HttpResponse.json(
             { status: 'err', error: 'auto_cancel_daily_limit_reached' },
             { status: 422 },
@@ -2452,84 +1435,12 @@ describe('PerpsSession', () => {
     });
   });
 
-  describe('TP/SL lifecycle events', () => {
-    it('emits TP/SL lifecycle updates', async () => {
-      mockSuccessfulSession();
-      const connection = captureConnection(server, perps);
-      const session = createSession();
-
-      await session.connect();
-
-      for (const [index, status] of [
-        'armed',
-        'activated',
-        'expired',
-      ].entries()) {
-        const nextEvent = waitForNextEvent(session);
-        await connection.send({
-          ch: 'tpsl::1',
-          data: { oid: '123', st: status },
-          ets: 1_699_999_999_000,
-          sq: String(index + 1),
-          ts: 1_700_000_000_000,
-        });
-
-        await expect(nextEvent).resolves.toMatchObject({
-          done: false,
-          value: {
-            channel: 'tpsl::1',
-            payload: { orderId: '123', status },
-            sequence: String(index + 1),
-            type: 'tpsl',
-          },
-        });
-      }
-      await session.close();
-    });
-
-    it('drops TP/SL updates with unrecognized statuses without closing the session', async () => {
-      mockSuccessfulSession();
-      const connection = captureConnection(server, perps);
-      const session = createSession();
-
-      await session.connect();
-
-      const nextEvent = waitForNextEvent(session);
-      await connection.send({
-        ch: 'tpsl::1',
-        data: { oid: '123', st: 'future_status' },
-        ets: 1_699_999_999_000,
-        sq: '1',
-        ts: 1_700_000_000_000,
-      });
-      await connection.send({
-        ch: 'tpsl::1',
-        data: { oid: '123', st: 'armed' },
-        ets: 1_699_999_999_000,
-        sq: '2',
-        ts: 1_700_000_000_000,
-      });
-
-      // The unrecognized-status frame is dropped; the valid update sent
-      // afterwards arriving as the next event proves the session survived.
-      await expect(nextEvent).resolves.toMatchObject({
-        done: false,
-        value: {
-          channel: 'tpsl::1',
-          payload: { orderId: '123', status: 'armed' },
-          sequence: '2',
-          type: 'tpsl',
-        },
-      });
-
-      await session.close();
-    });
-  });
-
   describe('notifications', () => {
     it('delivers ADL settlements through the existing session iterator', async () => {
       mockSuccessfulSession();
-      const connection = captureConnection(server, perps);
+      const connection = {
+        send: (payload: unknown) => account.notify(payload),
+      };
       const session = createSession();
       await session.connect();
 
@@ -2578,7 +1489,9 @@ describe('PerpsSession', () => {
 
     it('emits notification events from the notifications channel', async () => {
       mockSuccessfulSession();
-      const connection = captureConnection(server, perps);
+      const connection = {
+        send: (payload: unknown) => account.notify(payload),
+      };
       const session = createSession();
 
       await session.connect();
@@ -2611,7 +1524,9 @@ describe('PerpsSession', () => {
       0, 1_699_999_999_000,
     ])('emits server resync horizon %s and continues notifications without synthetic gaps', async (horizon) => {
       mockSuccessfulSession();
-      const connection = captureConnection(server, perps);
+      const connection = {
+        send: (payload: unknown) => account.notify(payload),
+      };
       const session = createSession();
 
       await session.connect();
@@ -2660,7 +1575,9 @@ describe('PerpsSession', () => {
 
     it('does not synthesize sequence-gap resyncs for notification sequences', async () => {
       mockSuccessfulSession();
-      const connection = captureConnection(server, perps);
+      const connection = {
+        send: (payload: unknown) => account.notify(payload),
+      };
       const session = createSession();
 
       await session.connect();
@@ -2697,27 +1614,22 @@ describe('PerpsSession', () => {
 
     it('drops notification frames with unknown types without closing the session', async () => {
       mockSuccessfulSession();
-      await expectDropsUnknownFrame({
-        expectedEvent: { channel: 'notifications', type: 'notification' },
-        link: perps,
-        server,
-        subscribe: async () => {
-          const session = createSession();
-          await session.connect();
-          return { close: () => session.close(), events: session };
-        },
-        unknownFrame: {
-          ch: 'notifications',
-          data: { id: NOTIFICATION_ID, type: 'future_notification' },
-          ets: 1_699_999_999_000,
-          sq: 1,
-          ts: 1_700_000_000_000,
-        },
-        validFrame: notificationUpdate({
-          sequence: 2,
-          type: 'position_opened',
-        }),
-      });
+      const session = createSession();
+      await session.connect();
+      try {
+        const next = waitForNextEvent(session);
+        account.notify(
+          notificationUpdate({ sequence: 1, type: 'future_notification' }),
+        );
+        account.notify(
+          notificationUpdate({ sequence: 2, type: 'position_opened' }),
+        );
+        await expect(next).resolves.toMatchObject({
+          value: { type: 'notification', sequence: '2' },
+        });
+      } finally {
+        await session.close();
+      }
     });
 
     it('pages notifications and pins since_seq across pages', async () => {
@@ -2939,11 +1851,8 @@ describe('PerpsSession', () => {
         http.get(
           `${production.perps.rest}/v1/account/balances`,
           ({ request }) => {
-            expect(request.headers.get('polymarket-proxy')).toBe(
-              credentials.proxy,
-            );
-            expect(request.headers.get('polymarket-secret')).toBe(
-              credentials.secret,
+            expect(request.headers.get('Authorization')).toMatch(
+              /^Matchbox-Session /,
             );
             return HttpResponse.json([
               { asset: 'USDC', balance: '12.34', value: '12.34' },
@@ -3014,6 +1923,7 @@ describe('PerpsSession', () => {
           if (params.get('cursor') === null) {
             return HttpResponse.json({
               data: [accountFill(3, 3000), accountFill(2, 2000)],
+              cursor: 'fills-cut-abc',
               more: true,
             });
           }
@@ -3041,7 +1951,7 @@ describe('PerpsSession', () => {
         instrumentId === undefined ? '' : `&instrument_id=${instrumentId}`;
       expect(requests.map((params) => params.toString())).toEqual([
         `start_timestamp=0&end_timestamp=3000${filter}`,
-        `start_timestamp=0&end_timestamp=3000${filter}&cursor=2`,
+        `start_timestamp=0&end_timestamp=3000${filter}&cursor=fills-cut-abc`,
       ]);
     });
 
@@ -3089,6 +1999,50 @@ describe('PerpsSession', () => {
       ]);
     });
 
+    it('resumes filtered deposits with the server cursor, including rows sharing a transaction hash', async () => {
+      const hash = `0x${'aa'.repeat(32)}`;
+      const address = `0x${'11'.repeat(20)}`;
+      const row = {
+        hash,
+        from: address,
+        to: address,
+        asset: 'pUSD',
+        amount: '10',
+        status: 'pending',
+        confirmations: 0,
+        required_confirmations: 1,
+        created_timestamp: 100,
+      };
+      const params: URLSearchParams[] = [];
+      server.use(
+        http.get(
+          `${production.perps.rest}/v1/account/deposits`,
+          ({ request }) => {
+            const search = new URL(request.url).searchParams;
+            params.push(search);
+            return HttpResponse.json(
+              !search.has('cursor')
+                ? { more: true, data: [row], cursor: 'money-cut' }
+                : { more: false, data: [{ ...row, amount: '20' }] },
+            );
+          },
+        ),
+      );
+      const session = createSession();
+      const first = await session
+        .listDeposits({ hash, start: 0, end: 200 })
+        .firstPage();
+      expect(first.nextCursor).toBeDefined();
+      const second = await session
+        .listDeposits({ cursor: first.nextCursor })
+        .firstPage();
+      expect(second.items.map((row) => row.amount)).toEqual(['20']);
+      expect(params.map((p) => [p.get('hash'), p.get('cursor')])).toEqual([
+        [hash, null],
+        [hash, 'money-cut'],
+      ]);
+    });
+
     it('yields an overlapping window boundary item only once', async () => {
       const requests: URLSearchParams[] = [];
       server.use(
@@ -3115,7 +2069,7 @@ describe('PerpsSession', () => {
       const session = createSession();
 
       const pages: string[][] = [];
-      const ids: number[] = [];
+      const ids: string[] = [];
       for await (const page of session.listFundingPayments({
         end: 3000,
         start: 0,
@@ -3126,7 +2080,7 @@ describe('PerpsSession', () => {
       }
 
       expect(pages.flat()).toEqual(['1', '2', '3']);
-      expect(ids).toEqual([1, 2, 3]);
+      expect(ids).toEqual(['1', '2', '3']);
       expect(requests.map((params) => params.get('end_timestamp'))).toEqual([
         '3000',
         '2000',
@@ -3363,11 +2317,12 @@ function createSession(
   options: Partial<PerpsSessionOptions> = {},
 ): PerpsSession {
   return new PerpsSession({
-    chainId: production.chainId,
-    credentials,
+    credential,
+    owner,
     onClose: () => undefined,
     restUrl: production.perps.rest,
-    wsUrl: production.perps.ws,
+    accountWs: production.perps.accountWs,
+    orderWs,
     ...options,
   });
 }
@@ -3420,9 +2375,9 @@ function mockOrderPlacementSession(request: {
             request.status,
             clientOrderIdFromFrame(frame),
           );
-          update.data.tif = request.timeInForce ?? PerpsTimeInForce.GTC;
+          update.facts.tif = request.timeInForce ?? PerpsTimeInForce.GTC;
           if (request.updateBeforeAck) {
-            client.send(JSON.stringify(update));
+            account.publish([update]);
           }
           client.send(
             JSON.stringify({
@@ -3431,7 +2386,7 @@ function mockOrderPlacementSession(request: {
             }),
           );
           if (!request.updateBeforeAck) {
-            setTimeout(() => client.send(JSON.stringify(update)), 0);
+            setTimeout(() => account.publish([update]), 0);
           }
           return;
         }
@@ -3553,118 +2508,25 @@ function mockSuccessfulSession(): unknown[] {
   return frames;
 }
 
-function mockSuccessfulSessions(): Array<{
-  client: { close: () => void };
-  frames: unknown[];
-}> {
-  const connections: Array<{
-    client: { close: () => void };
-    frames: unknown[];
-  }> = [];
-
-  server.use(
-    perps.addEventListener('connection', ({ client }) => {
-      const frames: unknown[] = [];
-      connections.push({ client, frames });
-      client.addEventListener('message', (event) => {
-        const frame = JSON.parse(String(event.data));
-        frames.push(frame);
-        const data =
-          frame.req === 'sub' ? [{ status: 'ok' }] : { status: 'ok' };
-        client.send(
-          JSON.stringify({
-            id: frame.id,
-            data,
-          }),
-        );
-      });
-    }),
-  );
-
-  return connections;
-}
-
-function balanceUpdate(request: { balance: string; sequence: string }) {
-  return {
-    ch: 'balances',
-    data: {
-      asset: 'USDC',
-      balance: request.balance,
-      value: request.balance,
-    },
-    ets: 1_699_999_999_000,
-    sq: request.sequence,
-    ts: 1_700_000_000_000,
-  };
-}
-
-function fillsUpdate(request: { sequence: string; tradeIds: string[] }) {
-  return {
-    ch: 'fills',
-    data: request.tradeIds.map((tid) => ({
-      coid: '550e8400e29b41d4a716446655440000',
-      fea: 'USDC',
-      fee: '1.25',
-      iid: 1,
-      liq: false,
-      adl: false,
-      oid: '123',
-      p: '100.00',
-      pep: '100.00',
-      pnl: '100.00',
-      psz: '26.86',
-      qty: '10.00',
-      side: 'long',
-      taker: true,
-      tid,
-      ts: 1_700_000_000_000,
-    })),
-    ets: 1_699_999_999_000,
-    sq: request.sequence,
-    ts: 1_700_000_000_000,
-  };
-}
-
-function fundingUpdate(request: { id: number }) {
-  return {
-    ch: 'funding',
-    data: {
-      fr: '0.0001',
-      fua: 'USDC',
-      fund: '0.5',
-      id: request.id,
-      iid: 1,
-      sz: '10.00',
-      ts: 1_700_000_000_000,
-    },
-    ets: 1_699_999_999_000,
-    sq: '1',
-    ts: 1_700_000_000_000,
-  };
-}
-
 function orderUpdate(status: string, clientOrderId: string) {
   return {
-    ch: 'orders',
-    data: {
+    family: 'order',
+    facts: {
       buy: true,
-      coid: clientOrderId,
-      cts: 1_700_000_000_000,
-      fill: status === 'filled' ? '1.5' : '0',
-      iid: 1,
-      oid: '123',
-      p: '100.00',
-      po: false,
-      qty: '1.5',
-      rest: status === 'filled' ? '0' : '1.5',
+      client_order_id: clientOrderId,
+      created_timestamp: 1700000000000,
+      updated_timestamp: 1700000000000,
+      order_id: '123',
+      instrument_id: 1,
+      quantity: '1.5',
+      price: '100.00',
+      filled_quantity: status === 'filled' ? '1.5' : '0',
+      resting_quantity: status === 'filled' ? '0' : '1.5',
+      post_only: false,
       ro: false,
       status,
       tif: 'gtc',
-      uts: 1_700_000_000_000,
     },
-    ets: 1_699_999_999_000,
-    sq: '1',
-    ts: 1_700_000_000_000,
   };
 }
 
@@ -3748,7 +2610,7 @@ function fundingPayment(funding: string, timestamp: number) {
     funding,
     funding_asset: 'USDC',
     funding_rate: '0.0001',
-    id: Number(funding),
+    id: funding,
     instrument_id: 1,
     size: '1',
     timestamp,
@@ -3797,7 +2659,7 @@ function builderApproval(
   approvalVersion: number,
 ): PerpsBuilderApproval {
   return {
-    trader: credentials.proxy,
+    trader: owner,
     builder: expectEvmAddress(builder),
     maxFeeRate: toDecimalString(maxFeeRate),
     approvalVersion,

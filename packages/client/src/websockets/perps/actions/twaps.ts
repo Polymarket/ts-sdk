@@ -8,6 +8,7 @@ import {
   PerpsDecimalInputSchema,
   type PerpsTwap,
   type PerpsTwapAccepted,
+  type PerpsTwapId,
   PerpsTwapIdSchema,
 } from '@polymarket/bindings/perps';
 import { z } from 'zod';
@@ -231,7 +232,7 @@ export async function fetchPerpsTwaps(
   });
 }
 
-const TwapIdentityRequestSchema = z.object({
+export const TwapIdentityRequestSchema = z.object({
   twapId: PerpsTwapIdSchema,
   expiresAt: z
     .number()
@@ -242,7 +243,7 @@ const TwapIdentityRequestSchema = z.object({
 });
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
 export type PausePerpsTwapRequest = {
-  twapId: number /** Command deadline in Unix milliseconds. */;
+  twapId: PerpsTwapId /** Command deadline in Unix milliseconds. */;
   expiresAt?: number;
 };
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
@@ -291,7 +292,7 @@ export async function pausePerpsTwap(
 }
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
 export type ResumePerpsTwapRequest = {
-  twapId: number /** Command deadline in Unix milliseconds. */;
+  twapId: PerpsTwapId /** Command deadline in Unix milliseconds. */;
   expiresAt?: number;
 };
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
@@ -340,7 +341,7 @@ export async function resumePerpsTwap(
 }
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
 export type CancelPerpsTwapRequest = {
-  twapId: number /** Command deadline in Unix milliseconds. */;
+  twapId: PerpsTwapId /** Command deadline in Unix milliseconds. */;
   expiresAt?: number;
 };
 /** @experimental This API may change in a breaking way in any release, including patch releases. */

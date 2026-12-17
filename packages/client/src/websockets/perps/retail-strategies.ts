@@ -3,9 +3,14 @@ import {
   type PerpsInstrument,
   type PerpsPortfolio,
   PerpsRetailChaseReceiptSchema,
+  PerpsRetailParentSchema,
+  PerpsRetailReceiptSchema,
   PerpsRetailTriggerBatchSchema,
+  PerpsRetailTwapParentSchema,
   PerpsRetailTwapReceiptSchema,
+  PerpsTwapSchema,
 } from '@polymarket/bindings/perps';
+import { z } from 'zod';
 import {
   RequestRejectedError,
   UnexpectedResponseError,
@@ -14,6 +19,8 @@ import {
 import { parseUserInput } from '../../input';
 import type { ServiceClient } from '../../ServiceClient';
 import {
+  type CancelPerpsChaseRequest,
+  CancelPerpsChaseRequestSchema,
   type CreatePerpsChaseRequest,
   CreatePerpsChaseRequestSchema,
 } from './actions/chases';
@@ -27,6 +34,8 @@ import {
 import {
   type CreatePerpsTwapRequest,
   CreatePerpsTwapRequestSchema,
+  type PausePerpsTwapRequest,
+  TwapIdentityRequestSchema,
 } from './actions/twaps';
 
 function units(value: string, decimals: number, maximum: bigint): string {
@@ -89,7 +98,10 @@ export async function startRetailTwap(
   });
   if (!receipt.ok)
     throw new RequestRejectedError(receipt.code, { status: 200 });
-  return receipt;
+  return {
+    twapId: receipt.order_id,
+    ...(receipt.ts === undefined ? {} : { timestamp: receipt.ts }),
+  };
 }
 
 export async function startRetailChase(
@@ -115,7 +127,10 @@ export async function startRetailChase(
   });
   if (!receipt.ok)
     throw new RequestRejectedError(receipt.code, { status: 200 });
-  return receipt;
+  return {
+    chaseId: receipt.parent_id,
+    ...(receipt.ts === undefined ? {} : { timestamp: receipt.ts }),
+  };
 }
 
 export async function placeRetailTrailingStop(
@@ -210,4 +225,138 @@ export async function placeRetailTrailingStop(
     else tpSl.stopLoss = { orderId: outcome.order_id };
   }
   return { tpSl };
+}
+
+async function fetchParent(
+  api: ServiceClient,
+  kind: 'twap' | 'chase',
+  id: string,
+) {
+  const parents = await api.get('/v1/account/parents', {
+    params: new URLSearchParams({ parent_id: id }),
+    schema: z.array(PerpsRetailParentSchema),
+  });
+  const parent = parents.find(
+    (row) => row.parent_id === id && row.kind === kind,
+  );
+  if (!parent)
+    throw new RequestRejectedError('Perps strategy parent was not found.', {
+      status: 404,
+    });
+  return parent;
+}
+export async function cancelRetailChase(
+  api: ServiceClient,
+  request: CancelPerpsChaseRequest,
+) {
+  const input = parseUserInput(request, CancelPerpsChaseRequestSchema);
+  const parent = await fetchParent(api, 'chase', input.chaseId);
+  const receipt = await api.del('/v1/trade/chases', {
+    retry: false,
+    schema: PerpsRetailReceiptSchema,
+    json: {
+      iid: parent.market,
+      chid: input.chaseId,
+      exp: input.expiresAt?.toString(),
+    },
+  });
+  if (!receipt.ok)
+    throw new RequestRejectedError(receipt.code, { status: 200 });
+}
+
+export async function controlRetailTwap(
+  api: ServiceClient,
+  request: PausePerpsTwapRequest,
+  action: 'pause' | 'resume' | 'cancel',
+) {
+  const input = parseUserInput(request, TwapIdentityRequestSchema);
+  const parent = await fetchParent(api, 'twap', input.twapId);
+  const cancel = action === 'cancel';
+  const body = cancel
+    ? { market_id: parent.market, parent_id: input.twapId }
+    : {
+        market_id: parent.market,
+        target_parent_id: input.twapId,
+        side: parent.side,
+        client_order_id: randomClientOrderId(),
+        action: action === 'pause' ? 2 : 3,
+      };
+  const receipt = await api.post(
+    cancel ? '/v1/orders/cancel-parent' : '/v1/orders/twap',
+    {
+      retry: false,
+      schema: PerpsRetailReceiptSchema,
+      json: { ...body, exp: input.expiresAt?.toString() },
+    },
+  );
+  if (!receipt.ok)
+    throw new RequestRejectedError(receipt.code, { status: 200 });
+}
+
+function displayUnits(atoms: string, decimals: number) {
+  const digits = atoms.padStart(decimals + 1, '0');
+  if (!decimals) return digits;
+  const fraction = digits.slice(-decimals).replace(/0+$/, '');
+  const whole = digits.slice(0, -decimals);
+  return fraction ? `${whole}.${fraction}` : whole;
+}
+
+export async function fetchRetailTwaps(
+  api: ServiceClient,
+  resolveInstrument: (
+    id: number,
+  ) => Promise<Pick<PerpsInstrument, 'priceDecimals' | 'quantityDecimals'>>,
+) {
+  const parents = await api.get('/v1/account/parents', {
+    params: new URLSearchParams({ kind: 'twap' }),
+    schema: z.array(PerpsRetailTwapParentSchema),
+  });
+  const active = parents.filter((parent) => parent.status === 'open');
+  const instruments = new Map(
+    await Promise.all(
+      [...new Set(active.map((p) => p.market))].map(
+        async (id) => [id, await resolveInstrument(id)] as const,
+      ),
+    ),
+  );
+  return active.map((parent) => {
+    const terms = parent.execution;
+    const progress = parent.twap;
+    const market = instruments.get(parent.market);
+    if (!terms || !progress || !market)
+      throw new UnexpectedResponseError(
+        'Perps did not return complete active TWAP terms.',
+      );
+    const start = BigInt(progress.start_at_ns);
+    const duration = BigInt(progress.duration_ns);
+    const milliseconds = (ns: bigint) => Number(ns / 1000000n);
+    const coid = parent.client_order_id
+      ?.map((byte) => byte.toString(16).padStart(2, '0'))
+      .join('');
+    return PerpsTwapSchema.parse({
+      twid: parent.parent_id,
+      iid: parent.market,
+      buy: parent.side === 'buy',
+      qty: displayUnits(parent.total, market.quantityDecimals),
+      fill: displayUnits(parent.filled, market.quantityDecimals),
+      dur: milliseconds(duration),
+      ivl: milliseconds(BigInt(terms.twap.interval_ns)),
+      rnd: progress.randomized,
+      ro: terms.reduce_only,
+      slip_bps: terms.slip_bps,
+      min_px: displayUnits(progress.min_price_ticks, market.priceDecimals),
+      max_px: displayUnits(progress.max_price_ticks, market.priceDecimals),
+      st: progress.paused ? 'paused' : 'running',
+      slices: progress.slices_sent,
+      slice_count: progress.slice_count,
+      sts: milliseconds(start),
+      ets: milliseconds(start + duration),
+      cts:
+        parent.created_at_ns == null
+          ? undefined
+          : milliseconds(BigInt(parent.created_at_ns)),
+      oid: progress.bound_child_id ?? undefined,
+      coid: progress.source_client_order_id ?? coid,
+    });
+  });
 }

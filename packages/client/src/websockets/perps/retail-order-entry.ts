@@ -100,6 +100,9 @@ export class RetailOrderEntry implements PerpsOrderEntry {
   placeOrder(request: PlacePerpsOrderRequest): Promise<PlacePerpsOrderResult>;
   placeOrder(
     request: PlacePerpsOrderRequestWithOptions,
+  ): Promise<PlacePerpsOrderResult | PlacePerpsOrderWithTpSlResult>;
+  placeOrder(
+    request: PlacePerpsOrderRequestWithOptions,
   ): Promise<PlacePerpsOrderResult | PlacePerpsOrderWithTpSlResult> {
     return placePerpsOrder(this, request);
   }

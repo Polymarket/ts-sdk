@@ -1,4 +1,6 @@
 export * from './account';
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export * from './account-publication';
 export * from './auto-cancel';
 export * from './builders';
 /** @experimental This API may change in a breaking way in any release, including patch releases. */

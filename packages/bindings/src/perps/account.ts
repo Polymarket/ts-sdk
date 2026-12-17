@@ -82,12 +82,11 @@ export const PerpsPortfolioPositionSchema = z
     unrealized_pnl: DecimalStringSchema,
     return_on_equity: DecimalStringSchema,
     cumulative_funding: DecimalStringSchema,
-    adl_index: z.union([
-      z.literal(0),
-      z.literal(1),
-      z.literal(2),
-      z.literal(3),
-    ]),
+    adl_index: z.preprocess(
+      (tier) =>
+        typeof tier === 'string' && /^[0-3]$/.test(tier) ? Number(tier) : tier,
+      z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]),
+    ),
   })
   .transform((position) => ({
     instrumentId: position.instrument_id,

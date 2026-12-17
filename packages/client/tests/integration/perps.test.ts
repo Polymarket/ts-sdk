@@ -112,9 +112,9 @@ describe('Perps integration', () => {
       const startedAt = Date.now();
       const session = await secureClientWithDepositWallet.openPerpsSession();
 
-      expect(session.credentials.proxy).toMatch(/^0x[0-9a-f]{40}$/i);
+      expect(session.credentials.accountId).toBeGreaterThan(0);
       expect(session.credentials.privateKey).toMatch(/^0x[0-9a-f]{64}$/i);
-      expect(session.credentials.secret).toEqual(expect.any(String));
+      expect(session.credentials.walletSignature).toMatch(/^0x[0-9a-f]{130}$/i);
       expect(session.credentials.expiresAt).toBeGreaterThanOrEqual(
         startedAt + DEFAULT_PERPS_CREDENTIAL_EXPIRES_IN,
       );
@@ -345,7 +345,7 @@ describe('Perps integration', () => {
             await session.close();
           } finally {
             await secureClientWithDepositWallet.revokePerpsCredentials({
-              proxy: session.credentials.proxy,
+              credentials: session.credentials,
             });
           }
         }
@@ -388,7 +388,7 @@ describe('Perps integration', () => {
       await session.close();
 
       await secureClientWithDepositWallet.revokePerpsCredentials({
-        proxy: credentials.proxy,
+        credentials,
       });
 
       await expect(
@@ -398,7 +398,7 @@ describe('Perps integration', () => {
   );
 
   it.runIf(runMeteredTests)(
-    'rejects delegated Perps credentials with an invalid secret',
+    'rejects a malformed saved delegation',
     async ({ secureClientWithDepositWallet }) => {
       const session = await secureClientWithDepositWallet.openPerpsSession({
         expiresIn: 30 * 60_000,
@@ -409,10 +409,10 @@ describe('Perps integration', () => {
           secureClientWithDepositWallet.openPerpsSession({
             credentials: {
               ...session.credentials,
-              secret: 'invalid-secret',
+              walletSignature: 'invalid',
             },
           }),
-        ).rejects.toBeInstanceOf(RequestRejectedError);
+        ).rejects.toBeInstanceOf(UserInputError);
       } finally {
         await session.close();
       }

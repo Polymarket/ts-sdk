@@ -149,50 +149,37 @@ describe('position snapshot HTTP boundary', () => {
     }
   });
 
-  it('resolves the authenticated owner rather than using the proxy, and propagates auth failures', async () => {
-    const paths: string[] = [];
-    const api = new ServiceClient({
-      root,
-      resolveHeaders: async () => ({
-        'POLYMARKET-PROXY': 'proxy',
-        'POLYMARKET-SECRET': 'secret',
-      }),
-    });
+  it('sends the verified session owner directly and propagates authorization failures', async () => {
+    const api = new ServiceClient({ root });
     server.use(
-      http.get(`${root}/v1/account/credentials`, ({ request }) => {
-        paths.push('credentials');
-        expect(request.headers.get('POLYMARKET-SECRET')).toBe('secret');
-        return HttpResponse.json({ address, keys: [] });
-      }),
       http.post(`${root}/v1/info/position-snapshots`, async ({ request }) => {
-        paths.push('snapshots');
         expect(await request.json()).toEqual({
           address,
           active_instrument_ids: [7],
         });
-        expect(request.headers.get('POLYMARKET-PROXY')).toBe('proxy');
         return HttpResponse.json(empty);
       }),
     );
     await expect(
-      fetchOwnPerpsPositionSnapshots(api, { activeInstrumentIds: [7] }),
+      fetchOwnPerpsPositionSnapshots(api, address, {
+        activeInstrumentIds: [7],
+      }),
     ).resolves.toMatchObject({ historyAsOfAt: 0 });
-    expect(paths).toEqual(['credentials', 'snapshots']);
     await expect(
-      fetchOwnPerpsPositionSnapshots(api, {
+      fetchOwnPerpsPositionSnapshots(api, address, {
         address,
         activeInstrumentIds: [7],
       } as never),
     ).rejects.toBeInstanceOf(UserInputError);
-    expect(paths).toHaveLength(2);
     server.use(
-      http.get(`${root}/v1/account/credentials`, () =>
+      http.post(`${root}/v1/info/position-snapshots`, () =>
         HttpResponse.json({ error: 'invalid credentials' }, { status: 401 }),
       ),
     );
     await expect(
-      fetchOwnPerpsPositionSnapshots(api, { activeInstrumentIds: [7] }),
+      fetchOwnPerpsPositionSnapshots(api, address, {
+        activeInstrumentIds: [7],
+      }),
     ).rejects.toBeInstanceOf(RequestRejectedError);
-    expect(paths).toHaveLength(2);
   });
 });

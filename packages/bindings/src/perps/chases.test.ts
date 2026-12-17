@@ -3,7 +3,7 @@ import { PerpsChaseAcceptedSchema, PerpsChaseSchema } from './chases';
 import { PerpsOrderSchema, PerpsOrderUpdateSchema } from './orders';
 
 const chase = {
-  chid: 9007199254740991,
+  chid: '18446744073709551615',
   iid: 1,
   buy: true,
   qty: '1.000000000000000001',

@@ -15,12 +15,9 @@ import {
   type PerpsBook,
   PerpsBookSchema,
   type PerpsCandle,
-  PerpsCreateProxyResponseSchema,
   type PerpsCredentials,
-  PerpsCredentialsResponseSchema,
   type PerpsDecimalInput,
   PerpsDecimalInputSchema,
-  PerpsDeleteProxyResponseSchema,
   type PerpsFeeScheduleEntry,
   type PerpsFundingRate,
   type PerpsInstrument,
@@ -40,15 +37,9 @@ import {
 import {
   type EvmAddress,
   type EvmSignature,
-  expectEvmAddress,
-  expectPrivateKey,
   invariant,
-  isPrivateKey,
   isSameEvmAddress,
-  type PrivateKey,
 } from '@polymarket/types';
-import * as Address from 'ox/Address';
-import * as Secp256k1 from 'ox/Secp256k1';
 import * as TypedData from 'ox/TypedData';
 import { z } from 'zod';
 import { MAX_UINT256, perpsDepositCall } from '../abis';
@@ -79,6 +70,10 @@ import {
   type TypedDataPayload,
 } from '../types';
 import { SignerType } from '../wallet';
+import {
+  openRetailCredential,
+  revokeRetailCredential,
+} from '../websockets/perps/retail-credentials';
 import type { PerpsSession } from '../websockets/perps/session';
 import {
   createPerpsOpTypedDataPayload,
@@ -990,18 +985,6 @@ function nextPerpsTradeCursorSeenIds(
   return Array.from(seen);
 }
 
-const PrivateKeySchema = z.custom<PrivateKey>(
-  (value) => isPrivateKey(value),
-  'Expected a hex-encoded 32-byte private key.',
-);
-
-const PerpsCredentialsSchema = z.object({
-  proxy: z.string().transform((value) => expectEvmAddress(value)),
-  privateKey: PrivateKeySchema,
-  secret: z.string().min(1),
-  expiresAt: z.number().int().positive(),
-});
-
 const DEFAULT_PERPS_CREDENTIAL_EXPIRES_IN = 7 * 24 * 60 * 60 * 1000;
 
 const CreatePerpsSessionRequestSchema = z.strictObject({
@@ -1012,28 +995,18 @@ const CreatePerpsSessionRequestSchema = z.strictObject({
     .int()
     .positive()
     .default(DEFAULT_PERPS_CREDENTIAL_EXPIRES_IN),
-  label: z.string().min(1).optional(),
 }) satisfies z.ZodType<CreatePerpsSessionRequest>;
 
 const ResumePerpsSessionRequestSchema = z.strictObject({
   builderAttribution: EvmAddressSchema.optional(),
   includeBuilderFills: z.boolean().optional(),
-  credentials: PerpsCredentialsSchema,
+  credentials: z.unknown(),
 }) satisfies z.ZodType<ResumePerpsSessionRequest>;
 
 const OpenPerpsSessionRequestSchema = z.union([
   CreatePerpsSessionRequestSchema,
   ResumePerpsSessionRequestSchema,
 ]) satisfies z.ZodType<OpenPerpsSessionRequest>;
-
-const RevokePerpsCredentialsRequestInputSchema = z.object({
-  proxy: z.string(),
-}) satisfies z.ZodType<RevokePerpsCredentialsRequest>;
-
-const RevokePerpsCredentialsRequestSchema =
-  RevokePerpsCredentialsRequestInputSchema.transform((request) => ({
-    proxy: expectEvmAddress(request.proxy),
-  }));
 
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
@@ -1045,13 +1018,7 @@ export type CreatePerpsSessionRequest = {
   includeBuilderFills?: boolean;
   /** Delegated credential lifetime in milliseconds. */
   expiresIn?: number;
-  /** Optional label for the delegated credentials. */
-  label?: string;
 };
-type ParsedCreatePerpsSessionRequest = z.output<
-  typeof CreatePerpsSessionRequestSchema
->;
-
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
@@ -1061,7 +1028,7 @@ export type ResumePerpsSessionRequest = {
   /** Include builder receipts for this authenticated account in the session iterator. */
   includeBuilderFills?: boolean;
   /** Existing delegated Perps credentials to validate and resume. */
-  credentials: PerpsCredentials;
+  credentials: unknown;
 };
 
 /**
@@ -1075,8 +1042,8 @@ export type OpenPerpsSessionRequest =
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
 export type RevokePerpsCredentialsRequest = {
-  /** Proxy address whose delegated credentials should be revoked. */
-  proxy: string;
+  /** Saved session credentials to revoke. */
+  credentials: PerpsCredentials;
 };
 
 const PerpsBaseUnitAmountSchema = z.bigint().positive().max(MAX_UINT256);
@@ -1305,12 +1272,20 @@ export async function openPerpsSession(
   request: OpenPerpsSessionRequest = {},
 ): Promise<PerpsSession> {
   const params = parseUserInput(request, OpenPerpsSessionRequestSchema);
-  const credentials =
-    'credentials' in params
-      ? await resumePerpsCredentials(client, params.credentials)
-      : await createPerpsCredentials(client, params);
+  if (!client.environment.perps.orderWs) {
+    throw new UserInputError(
+      'Configure perps.orderWs to open a retail session.',
+    );
+  }
+  const credential = await openRetailCredential(
+    client.perps,
+    client.signer,
+    client.account.signer,
+    'credentials' in params ? params.credentials : undefined,
+    'expiresIn' in params ? params.expiresIn : undefined,
+  );
   return client.webSockets.perpsSession.connect(
-    credentials,
+    credential,
     params.builderAttribution,
     approvePerpsBuilderFee.bind(null, client),
     params.includeBuilderFills,
@@ -1318,10 +1293,10 @@ export async function openPerpsSession(
 }
 
 /**
- * Revokes delegated Perps credentials by proxy address.
+ * Revokes a saved Perps session delegation.
  *
  * @remarks
- * This signs the revocation with the owner account. It can revoke credentials
+ * The saved session key signs its own revocation. It can revoke credentials
  * outside the currently open Perps session.
  *
  * @throws {@link RevokePerpsCredentialsError}
@@ -1333,41 +1308,15 @@ export async function revokePerpsCredentials(
   client: BaseSecureClient,
   request: RevokePerpsCredentialsRequest,
 ): Promise<void> {
-  const params = parseUserInput(request, RevokePerpsCredentialsRequestSchema);
-  const op = {
-    type: 'deleteProxy' as const,
-    args: {
-      proxy: params.proxy,
-    },
-  };
-  const signedOp = [
-    'deleteProxy',
-    [params.proxy],
-  ] as const satisfies PerpsSignedOp;
-  const salt = randomUint32();
-  const timestamp = Date.now();
-  const signature = await signPerpsOwnerOp(client, {
-    salt,
-    signedOp,
-    timestamp,
-  });
-
-  const response = await client.perps.del('/v1/account/proxy', {
-    schema: PerpsDeleteProxyResponseSchema,
-    json: {
-      op,
-      salt,
-      sig: signature,
-      ts: timestamp,
-    },
-  });
-
-  if (response.status === 'err') {
-    throw new RequestRejectedError(
-      response.error ?? 'Perps credentials revocation was rejected.',
-      { status: 200 },
-    );
-  }
+  const { credentials } = parseUserInput(
+    request,
+    z.object({ credentials: z.unknown() }),
+  );
+  await revokeRetailCredential(
+    client.perps,
+    client.account.signer,
+    credentials,
+  );
 }
 
 /**
@@ -1561,119 +1510,6 @@ export async function transferPerpsCollateral(
   );
 }
 
-async function createPerpsCredentials(
-  client: BaseSecureClient,
-  request: ParsedCreatePerpsSessionRequest,
-): Promise<PerpsCredentials> {
-  const privateKey = createPerpsProxyPrivateKey();
-  const proxy = addressFromPrivateKey(privateKey);
-  const owner = client.account.signer;
-  const expiresAt = Date.now() + request.expiresIn;
-  const timestamp = Date.now();
-  const salt = randomUint32();
-  const op = {
-    args: {
-      expiry: expiresAt,
-      owner,
-      proxy,
-    },
-    type: 'createProxy' as const,
-  };
-  const signature = await signPerpsCreateProxy(client, {
-    expiresAt,
-    proxy,
-    salt,
-    timestamp,
-  });
-  const body: Record<string, unknown> = {
-    op,
-    salt,
-    sig: signature,
-    ts: timestamp,
-  };
-  if (request.label !== undefined) body.label = request.label;
-
-  const response = await client.perps.post('/v1/account/proxy', {
-    schema: PerpsCreateProxyResponseSchema,
-    json: body,
-  });
-  const credentials = {
-    expiresAt,
-    privateKey,
-    proxy,
-    secret: response.secret,
-  };
-
-  return validatePerpsCredentials(client, credentials);
-}
-
-async function resumePerpsCredentials(
-  client: BaseSecureClient,
-  credentials: PerpsCredentials,
-): Promise<PerpsCredentials> {
-  assertPerpsCredentialsKeyMatchesProxy(credentials);
-  return validatePerpsCredentials(client, credentials);
-}
-
-async function validatePerpsCredentials(
-  client: BaseSecureClient,
-  credentials: PerpsCredentials,
-): Promise<PerpsCredentials> {
-  const response = await client.perps.getWorkflow('/v1/account/credentials', {
-    schema: PerpsCredentialsResponseSchema,
-    headers: perpsCredentialHeaders(credentials),
-  });
-
-  if (!isSameEvmAddress(response.address, client.account.signer)) {
-    throw new UnexpectedResponseError(
-      'Perps credentials belong to a different signer account.',
-    );
-  }
-
-  const proxyKey = response.keys.find((key) =>
-    isSameEvmAddress(key.proxy, credentials.proxy),
-  );
-  if (proxyKey === undefined) {
-    throw new UnexpectedResponseError(
-      'Perps credentials were not returned by the API.',
-    );
-  }
-  if (proxyKey.expiresAt <= Date.now()) {
-    throw new UnexpectedResponseError('Perps credentials are expired.');
-  }
-
-  return {
-    ...credentials,
-    expiresAt: proxyKey.expiresAt,
-  };
-}
-
-type PerpsCreateProxySignatureRequest = {
-  expiresAt: number;
-  proxy: EvmAddress;
-  salt: number;
-  timestamp: number;
-};
-
-async function signPerpsCreateProxy(
-  client: BaseSecureClient,
-  request: PerpsCreateProxySignatureRequest,
-) {
-  try {
-    return await client.signer.signTypedData(
-      createPerpsCreateProxyTypedDataPayload({
-        chainId: client.environment.chainId,
-        ...request,
-      }),
-    );
-  } catch (error) {
-    throw SigningError.fromError(
-      error,
-      'Could not sign the Perps proxy credentials request',
-    );
-  }
-}
-
 type PerpsOpSignatureRequest = {
   salt: number;
   signedOp: PerpsSignedOp;
@@ -1776,80 +1612,12 @@ function createPerpsWithdrawTypedDataPayload(
   };
 }
 
-type CreatePerpsCreateProxyTypedDataPayloadRequest =
-  PerpsCreateProxySignatureRequest & {
-    chainId: number;
-  };
-
-function createPerpsCreateProxyTypedDataPayload(
-  request: CreatePerpsCreateProxyTypedDataPayloadRequest,
-): TypedDataPayload {
-  const domain = {
-    chainId: request.chainId,
-    name: 'Polymarket',
-    version: '1',
-  };
-
-  return {
-    domain,
-    message: {
-      addr: request.proxy,
-      exp: request.expiresAt,
-      salt: request.salt,
-      ts: request.timestamp,
-    },
-    primaryType: 'CreateProxy',
-    types: {
-      CreateProxy: [
-        { name: 'addr', type: 'address' },
-        { name: 'exp', type: 'uint64' },
-        { name: 'salt', type: 'uint64' },
-        { name: 'ts', type: 'uint64' },
-      ],
-      EIP712Domain: TypedData.extractEip712DomainTypes(domain),
-    },
-  };
-}
-
-function createPerpsProxyPrivateKey(): PrivateKey {
-  return expectPrivateKey(
-    Secp256k1.randomPrivateKey(),
-    'Generated invalid Perps proxy key.',
-  );
-}
-
-function addressFromPrivateKey(privateKey: PrivateKey) {
-  return expectEvmAddress(
-    Address.fromPublicKey(Secp256k1.getPublicKey({ privateKey })),
-  );
-}
-
-function assertPerpsCredentialsKeyMatchesProxy(
-  credentials: PerpsCredentials,
-): void {
-  const privateKeyAddress = addressFromPrivateKey(credentials.privateKey);
-  if (!isSameEvmAddress(privateKeyAddress, credentials.proxy)) {
-    throw new UserInputError(
-      'Perps credentials private key does not match the proxy address.',
-    );
-  }
-}
-
 function assertPerpsOwnerSigner(client: BaseSecureClient): void {
   if (client.account.signerType !== SignerType.OWNER) {
     throw new UserInputError(
       'Perps collateral transfers must be signed by the account owner.',
     );
   }
-}
-
-function perpsCredentialHeaders(
-  credentials: Pick<PerpsCredentials, 'proxy' | 'secret'>,
-): HeadersInit {
-  return {
-    'POLYMARKET-PROXY': credentials.proxy,
-    'POLYMARKET-SECRET': credentials.secret,
-  };
 }
 
 function sendPerpsDepositTransaction(
