@@ -32,6 +32,7 @@ export type WebSocketCloseInfo = {
 
 export type WebSocketConnectionOptions<TContext = undefined> = {
   headers?: Record<string, string>;
+  protocol?: string;
   onConnectionLost: (info: WebSocketCloseInfo) => void;
   onError: () => void;
   onMessage: (message: unknown) => void;
@@ -175,10 +176,14 @@ export class WebSocketConnection {
   async #open<TContext>(
     options: WebSocketConnectionOptions<TContext>,
   ): Promise<WebSocket> {
-    const context = await options.prepare?.();
+    const context = options.prepare ? await options.prepare() : undefined;
 
     return new Promise<WebSocket>((resolve, reject) => {
-      const socket = createWebSocket(options.url, options.headers);
+      const socket = createWebSocket(
+        options.url,
+        options.headers,
+        options.protocol,
+      );
       let timer: ReturnType<typeof setTimeout> | undefined;
       const cancel = () => {
         socket.removeEventListener('open', onOpen);
@@ -192,6 +197,18 @@ export class WebSocketConnection {
         clearTimeout(timer);
         this.#cancelOpen = undefined;
         socket.removeEventListener('error', onOpenError);
+        if (
+          options.protocol !== undefined &&
+          socket.protocol !== options.protocol
+        ) {
+          reject(
+            new TransportError(
+              'WebSocket did not negotiate the requested protocol.',
+            ),
+          );
+          socket.close();
+          return;
+        }
         this.#markOpen(socket);
         this.#startHeartbeat();
         options.onOpen(context as TContext);
@@ -291,11 +308,14 @@ export class WebSocketConnection {
 function createWebSocket(
   url: string,
   headers: Record<string, string> | undefined,
+  protocol?: string,
 ): WebSocket {
-  if (headers === undefined) return new WebSocket(url);
+  if (headers === undefined) return new WebSocket(url, protocol);
 
   try {
-    const socket: unknown = Reflect.construct(WebSocket, [url, { headers }]);
+    const options =
+      protocol === undefined ? { headers } : { headers, protocols: [protocol] };
+    const socket: unknown = Reflect.construct(WebSocket, [url, options]);
     if (socket instanceof WebSocket) return socket;
   } catch (cause) {
     throw new TransportError(

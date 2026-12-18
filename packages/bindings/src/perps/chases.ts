@@ -1,6 +1,8 @@
+import type { BigIntString, Tagged } from '@polymarket/types';
 import { z } from 'zod';
 import {
   DecimalStringSchema,
+  type EpochMilliseconds,
   EpochMillisecondsSchema,
   OrderSide,
 } from '../shared';
@@ -8,17 +10,15 @@ import {
   PerpsClientOrderIdSchema,
   PerpsInstrumentIdSchema,
   PerpsOrderIdSchema,
+  PerpsUint64Schema,
 } from './common';
 
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
-export type PerpsChaseId = number & { readonly __tag: 'PerpsChaseId' };
+export type PerpsChaseId = Tagged<BigIntString, 'PerpsChaseId'>;
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
-export const PerpsChaseIdSchema = z
-  .number()
-  .int()
-  .positive()
-  .max(Number.MAX_SAFE_INTEGER)
-  .transform((value) => value as PerpsChaseId);
+export const PerpsChaseIdSchema = PerpsUint64Schema.refine(
+  (value) => value !== '0',
+).transform((value) => value as PerpsChaseId);
 const DecimalSchema = z
   .string()
   .regex(/^\d+(?:\.\d+)?$/)
@@ -65,25 +65,12 @@ export const PerpsChaseSchema = z
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
 export type PerpsChase = z.infer<typeof PerpsChaseSchema>;
-/** @experimental This API may change in a breaking way in any release, including patch releases. */
-export const PerpsChaseAcceptedSchema = z
-  .object({
-    status: z.literal('ok'),
-    chid: PerpsChaseIdSchema,
-    ts: EpochMillisecondsSchema,
-  })
-  .transform((accepted) => ({
-    chaseId: accepted.chid,
-    timestamp: accepted.ts,
-  }));
 /** Acceptance does not guarantee a child has rested or any quantity will fill.
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export type PerpsChaseAccepted = z.infer<typeof PerpsChaseAcceptedSchema>;
+export type PerpsChaseAccepted = {
+  chaseId: PerpsChaseId;
+  timestamp?: EpochMilliseconds;
+};
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
 export const FetchPerpsChasesResponseSchema = z.array(PerpsChaseSchema);
-/** @experimental This API may change in a breaking way in any release, including patch releases. */
-export const CreatePerpsChaseResponseSchema = z.union([
-  PerpsChaseAcceptedSchema,
-  z.object({ status: z.literal('err'), error: z.string().min(1) }),
-]);

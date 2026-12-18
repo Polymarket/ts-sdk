@@ -1,30 +1,33 @@
-import type { PerpsCredentials } from '@polymarket/bindings/perps';
+import type { EvmAddress } from '@polymarket/types';
 import type { PerpsBuilderFeeApprover } from '../../actions/perps/builders';
-import { TransportError } from '../../errors';
+import { TransportError, UserInputError } from '../../errors';
 import type { Fetch } from '../../request-options';
 import type { PerpsBuilderTermsInput } from './actions/builder-terms';
+import type { RetailCredential } from './retail-credentials';
 import { PerpsSession } from './session';
 
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
 export type PerpsSessionManagerOptions = {
-  chainId: number;
   fetch?: Fetch;
   headers?: Record<string, string>;
   restUrl: string;
-  wsUrl: string;
+  accountWs: string;
+  orderWs?: string;
+  owner: EvmAddress;
 };
 
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
 export class PerpsSessionManager {
-  readonly #chainId: number;
   readonly #fetch: Fetch | undefined;
   readonly #headers: Record<string, string> | undefined;
   readonly #restUrl: string;
-  readonly #wsUrl: string;
+  readonly #accountWs: string;
+  readonly #orderWs: string | undefined;
+  readonly #owner: EvmAddress;
   readonly #sessions = new Set<PerpsSession>();
   readonly #connectingSessions = new Set<PerpsSession>();
   readonly #connecting = new Set<Promise<PerpsSession>>();
@@ -34,11 +37,12 @@ export class PerpsSessionManager {
    * @experimental This API may change in a breaking way in any release, including patch releases.
    */
   constructor(options: PerpsSessionManagerOptions) {
-    this.#chainId = options.chainId;
     this.#fetch = options.fetch;
     this.#headers = options.headers;
     this.#restUrl = options.restUrl;
-    this.#wsUrl = options.wsUrl;
+    this.#accountWs = options.accountWs;
+    this.#orderWs = options.orderWs;
+    this.#owner = options.owner;
   }
 
   /**
@@ -48,7 +52,7 @@ export class PerpsSessionManager {
    * @experimental This API may change in a breaking way in any release, including patch releases.
    */
   connect(
-    credentials: PerpsCredentials,
+    credential: RetailCredential,
     builderAttribution?: string | PerpsBuilderTermsInput,
     approveBuilderFee?: PerpsBuilderFeeApprover,
     includeBuilderFills?: boolean,
@@ -59,17 +63,24 @@ export class PerpsSessionManager {
       );
     }
 
+    if (!this.#orderWs) {
+      return Promise.reject(
+        new UserInputError('Configure perps.orderWs to open a retail session.'),
+      );
+    }
+
     const session = new PerpsSession({
       builderAttribution,
       approveBuilderFee,
       includeBuilderFills,
-      chainId: this.#chainId,
-      credentials,
+      credential,
       fetch: this.#fetch,
       headers: this.#headers,
       onClose: (closedSession) => this.#clearSession(closedSession),
       restUrl: this.#restUrl,
-      wsUrl: this.#wsUrl,
+      accountWs: this.#accountWs,
+      orderWs: this.#orderWs,
+      owner: this.#owner,
     });
     this.#connectingSessions.add(session);
 

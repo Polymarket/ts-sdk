@@ -1,10 +1,12 @@
 import { expectTypeOf, it } from 'vitest';
 import {
+  type BigIntString,
   createPublicClient,
   type PerpsPositionSnapshot,
   PerpsPositionSnapshotStatus,
   type PerpsPositionSnapshots,
   type PerpsSession,
+  type PerpsTradeId,
 } from '../../index';
 
 it('exposes precise public batch results and owner selections', () => {
@@ -41,7 +43,8 @@ it('exposes precise public batch results and owner selections', () => {
   }
   function inspect(snapshots: PerpsPositionSnapshots) {
     for (const item of snapshots.history) {
-      expectTypeOf(item.tradeId).toEqualTypeOf<string>();
+      expectTypeOf(item.tradeId).toEqualTypeOf<PerpsTradeId>();
+      expectTypeOf(item.tradeId).toExtend<BigIntString>();
       if (item.status === PerpsPositionSnapshotStatus.Ok) {
         expectTypeOf(item.snapshot).toEqualTypeOf<PerpsPositionSnapshot>();
       } else {

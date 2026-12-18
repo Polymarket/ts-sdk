@@ -1,8 +1,4 @@
-import {
-  PerpsInternalTransferIdSchema,
-  PerpsKlineInterval,
-} from '@polymarket/bindings/perps';
-import { expectEvmAddress, expectEvmSignature } from '@polymarket/types';
+import { PerpsKlineInterval } from '@polymarket/bindings/perps';
 import { HttpResponse, http } from 'msw';
 import { setupServer } from 'msw/node';
 import {
@@ -17,12 +13,7 @@ import {
 import { z } from 'zod';
 import { type BaseClient, createPublicClient } from '../clients';
 import { production } from '../environments';
-import {
-  RequestRejectedError,
-  SigningError,
-  TransportError,
-  UnexpectedResponseError,
-} from '../errors';
+import { UnexpectedResponseError } from '../errors';
 import type { RequestOptions } from '../request-options';
 import { ServiceClient } from '../ServiceClient';
 import {
@@ -30,33 +21,10 @@ import {
   listPerpsFundingHistory,
   listPerpsTrades,
 } from './perps';
-import {
-  executePerpsCollateralTransfer,
-  type PerpsCollateralTransfer,
-  type PerpsCollateralTransferOperation,
-  type SignedPerpsCollateralTransfer,
-} from './perps/internal-transfer';
 
 const root = 'http://localhost:4017';
 const server = setupServer();
 const txHash = `0x${'1'.repeat(64)}`;
-const signerAddress = expectEvmAddress(
-  '0x0000000000000000000000000000000000000001',
-);
-const recipientAddress = expectEvmAddress(
-  '0x0000000000000000000000000000000000000002',
-);
-const signature = expectEvmSignature(`0x${'1'.repeat(130)}`);
-const transferId = PerpsInternalTransferIdSchema.parse(42);
-const transfer: PerpsCollateralTransfer = {
-  account: signerAddress,
-  token: expectEvmAddress('0x0000000000000000000000000000000000000003'),
-  recipient: recipientAddress,
-  amount: '100.00',
-  label: 'treasury-rebalance-42',
-  salt: 123,
-  timestamp: 1_789_704_000_000,
-};
 
 describe('Perps actions', () => {
   beforeAll(() => {
@@ -282,13 +250,17 @@ describe('Perps actions', () => {
 
         if (params.get('end_timestamp') === '3000') {
           return HttpResponse.json({
-            data: [trade(1, 3000), trade(2, 2000)],
+            data: [trade('1', 3000), trade('18446744073709551614', 2000)],
             more: true,
           });
         }
 
         return HttpResponse.json({
-          data: [trade(2, 2000), trade(3, 2000), trade(4, 1000)],
+          data: [
+            trade('18446744073709551614', 2000),
+            trade('18446744073709551615', 2000),
+            trade('4', 1000),
+          ],
           more: false,
         });
       }),
@@ -302,8 +274,14 @@ describe('Perps actions', () => {
     const first = await pages.firstPage();
     const second = await pages.from(first.nextCursor).firstPage();
 
-    expect(first.items.map((item) => item.tradeId)).toEqual([1, 2]);
-    expect(second.items.map((item) => item.tradeId)).toEqual([3, 4]);
+    expect(first.items.map((item) => item.tradeId)).toEqual([
+      '1',
+      '18446744073709551614',
+    ]);
+    expect(second.items.map((item) => item.tradeId)).toEqual([
+      '18446744073709551615',
+      '4',
+    ]);
     expect(requests.map((params) => params.get('end_timestamp'))).toEqual([
       '3000',
       '2000',
@@ -319,20 +297,20 @@ describe('Perps actions', () => {
 
         if (params.get('end_timestamp') === '3000') {
           return HttpResponse.json({
-            data: [trade(1, 3000), trade(2, 2000)],
+            data: [trade('1', 3000), trade('2', 2000)],
             more: true,
           });
         }
 
         if (params.get('end_timestamp') === '2000') {
           return HttpResponse.json({
-            data: [trade(2, 2000)],
+            data: [trade('2', 2000)],
             more: true,
           });
         }
 
         return HttpResponse.json({
-          data: [trade(3, 1000)],
+          data: [trade('3', 1000)],
           more: false,
         });
       }),
@@ -347,84 +325,15 @@ describe('Perps actions', () => {
     const second = await pages.from(first.nextCursor).firstPage();
     const third = await pages.from(second.nextCursor).firstPage();
 
-    expect(first.items.map((item) => item.tradeId)).toEqual([1, 2]);
+    expect(first.items.map((item) => item.tradeId)).toEqual(['1', '2']);
     expect(second.items).toEqual([]);
     expect(second.hasMore).toBe(true);
-    expect(third.items.map((item) => item.tradeId)).toEqual([3]);
+    expect(third.items.map((item) => item.tradeId)).toEqual(['3']);
     expect(requests.map((params) => params.get('end_timestamp'))).toEqual([
       '3000',
       '2000',
       '1999',
     ]);
-  });
-
-  it('signs and submits the exact transfer once, keeping the label unsigned', async () => {
-    const { label, ...operation } = transfer;
-    const calls: string[] = [];
-    const signTransfer = vi.fn(
-      async (request: PerpsCollateralTransferOperation) => {
-        calls.push('sign');
-        expect(request).toEqual(operation);
-        return signature;
-      },
-    );
-    const submitTransfer = vi.fn(
-      async (request: SignedPerpsCollateralTransfer) => {
-        calls.push('submit');
-        expect(request).toEqual({ ...operation, label, signature });
-        return transferId;
-      },
-    );
-
-    await expect(
-      executePerpsCollateralTransfer(
-        { signTransfer, submitTransfer },
-        transfer,
-      ),
-    ).resolves.toBe(transferId);
-    expect(signTransfer).toHaveBeenCalledTimes(1);
-    expect(submitTransfer).toHaveBeenCalledTimes(1);
-    expect(calls).toEqual(['sign', 'submit']);
-  });
-
-  it('does not submit when transfer signing fails', async () => {
-    const error = new SigningError('Signing declined.');
-    const signTransfer = vi.fn(async () => {
-      throw error;
-    });
-    const submitTransfer = vi.fn(async () => transferId);
-
-    await expect(
-      executePerpsCollateralTransfer(
-        { signTransfer, submitTransfer },
-        transfer,
-      ),
-    ).rejects.toBe(error);
-    expect(signTransfer).toHaveBeenCalledTimes(1);
-    expect(submitTransfer).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    new RequestRejectedError('Owner signing rejected.', {
-      code: 'signer_does_not_match_account',
-      status: 422,
-    }),
-    new RequestRejectedError('Unknown transfer outcome.', { status: 500 }),
-    new TransportError('Connection lost after submission.'),
-  ])('does not retry a transfer after $name ($message)', async (error) => {
-    const signTransfer = vi.fn(async () => signature);
-    const submitTransfer = vi.fn(async () => {
-      throw error;
-    });
-
-    await expect(
-      executePerpsCollateralTransfer(
-        { signTransfer, submitTransfer },
-        transfer,
-      ),
-    ).rejects.toBe(error);
-    expect(signTransfer).toHaveBeenCalledTimes(1);
-    expect(submitTransfer).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -445,7 +354,7 @@ function funding(timestamp: number) {
   };
 }
 
-function trade(tradeId: number, timestamp: number) {
+function trade(tradeId: string, timestamp: number) {
   return {
     hash: txHash,
     instrument_id: 1,

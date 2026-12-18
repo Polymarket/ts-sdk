@@ -1,9 +1,6 @@
 import { encode } from '@msgpack/msgpack';
-import type { EvmSignature, PrivateKey } from '@polymarket/types';
-import { expectEvmSignature, invariant } from '@polymarket/types';
+import { invariant } from '@polymarket/types';
 import * as Hash from 'ox/Hash';
-import * as Secp256k1 from 'ox/Secp256k1';
-import * as Signature from 'ox/Signature';
 import * as TypedData from 'ox/TypedData';
 import type { TypedDataPayload } from '../../types';
 
@@ -27,35 +24,12 @@ export type PerpsSignableValue = MsgpackValue;
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export type SignPerpsOpRequest = {
+export type CreatePerpsOpTypedDataPayloadRequest = {
   chainId: number;
   op: PerpsSignableValue;
-  privateKey: PrivateKey;
   salt: number;
   timestamp: number;
 };
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export type CreatePerpsOpTypedDataPayloadRequest = Omit<
-  SignPerpsOpRequest,
-  'privateKey'
->;
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export function signPerpsOp(request: SignPerpsOpRequest): EvmSignature {
-  const payload = TypedData.getSignPayload(
-    createPerpsOpTypedDataPayload(request),
-  );
-  return expectEvmSignature(
-    Signature.toHex(
-      Secp256k1.sign({ payload, privateKey: request.privateKey }),
-    ),
-  );
-}
 
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.

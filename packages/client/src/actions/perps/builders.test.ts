@@ -28,8 +28,8 @@ describe('nextPerpsBuilderApprovalVersion', () => {
       trader,
       maxFeeRate: toDecimalString('0'),
       timestamp: toEpochMilliseconds(1_767_225_600_000),
-      sequence: 1,
-    };
+      sequence: '1',
+    } as const;
     expect(
       nextPerpsBuilderApprovalVersion(
         [

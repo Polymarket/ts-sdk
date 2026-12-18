@@ -1,4 +1,5 @@
 import {
+  type BigIntString,
   type EvmAddress,
   type HexString,
   isHexString,
@@ -614,7 +615,7 @@ export type ISODateString = IsoDateTimeString;
 export type ISOCalendarDateString = IsoCalendarDateString;
 export type TickSizeValue = z.output<typeof TickSizeValueSchema>;
 
-export type { EvmAddress, TxHash };
+export type { BigIntString, EvmAddress, TxHash };
 
 /**
  * Preprocess helper for upstream fields that serialize missing values as empty

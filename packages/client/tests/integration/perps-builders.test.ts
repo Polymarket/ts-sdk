@@ -80,8 +80,8 @@ describe('Perps builder integration', () => {
         if (first === undefined) throw new Error('Expected a first page');
         for (const page of left) {
           for (const earning of page.items) {
-            expect(earning.sequence).toBeLessThanOrEqual(
-              summary.snapshot.asOfSequence,
+            expect(BigInt(earning.sequence)).toBeLessThanOrEqual(
+              BigInt(summary.snapshot.asOfSequence),
             );
           }
         }

@@ -1,7 +1,12 @@
+// @ts-expect-error Retail credentials replaced the v1 proxy-key type.
+export type { PerpsProxyKey } from '../index';
+
+import type { IsoDateTimeString } from '@polymarket/bindings';
 import type { PerpsCredentials } from '@polymarket/bindings/perps';
 import { describe, expectTypeOf, it } from 'vitest';
 import type {
   ApprovePerpsBuilderFeeRequest,
+  BigIntString,
   CancelAllPerpsOrdersRequest,
   CancelPerpsOrderRequest,
   CancelPerpsOrdersRequest,
@@ -34,7 +39,6 @@ import type {
   PerpsInstrumentCategory,
   PerpsInstrumentSettlement,
   PerpsInternalTransfer,
-  PerpsInternalTransferId,
   PerpsLiquidationDetails,
   PerpsLiquidationMethod,
   PerpsPositionDeleveragedNotification,
@@ -56,7 +60,6 @@ import type {
   SecureClient,
   SecureClientOptions,
   SecurePerpsActions,
-  TransferPerpsCollateralRequest,
   UpdatePerpsLeverageRequest,
   UpdatePerpsMarginRequest,
   WithdrawFromPerpsRequest,
@@ -148,6 +151,7 @@ describe('session notification recovery', () => {
       for await (const event of session) {
         expectTypeOf(event).toEqualTypeOf<PerpsSessionEvent>();
         if (event.type !== 'resync') {
+          expectTypeOf(event.sequence).toEqualTypeOf<BigIntString>();
           expectTypeOf(
             event.eventTimestamp,
           ).toEqualTypeOf<EpochMilliseconds | null>();
@@ -160,9 +164,7 @@ describe('session notification recovery', () => {
           }
           continue;
         }
-        expectTypeOf(event.previousSequence).toEqualTypeOf<
-          number | undefined
-        >();
+        expectTypeOf(event).not.toHaveProperty('previousSequence');
         if (event.reason === 'server') {
           expectTypeOf(
             event.eventTimestamp,
@@ -175,18 +177,15 @@ describe('session notification recovery', () => {
             expectTypeOf(event.eventTimestamp).toEqualTypeOf<null>();
           }
           expectTypeOf(event.channel).toEqualTypeOf<'notifications'>();
-          expectTypeOf(event.sequence).toEqualTypeOf<number>();
+          expectTypeOf(event.sequence).toEqualTypeOf<BigIntString>();
           expectTypeOf(event.timestamp).toEqualTypeOf<EpochMilliseconds>();
-          expectTypeOf(event.previousSequence).toEqualTypeOf<undefined>();
           expectTypeOf(event).not.toHaveProperty('payload');
         } else {
           expectTypeOf(event.eventTimestamp).toEqualTypeOf<undefined>();
           expectTypeOf(event.reason).toEqualTypeOf<
             'reconnect' | 'sequence_gap'
           >();
-          expectTypeOf(event.previousSequence).toEqualTypeOf<
-            number | undefined
-          >();
+          expectTypeOf(event.sequence).toEqualTypeOf<undefined>();
         }
       }
     }
@@ -195,7 +194,7 @@ describe('session notification recovery', () => {
 });
 
 describe('session portfolio risk data', () => {
-  it('exposes exact collateral and ADL tiers through reads and the iterator', () => {
+  it('exposes exact collateral and nullable position risk fields through reads and the iterator', () => {
     async function read(session: PerpsSession) {
       const portfolio = await session.fetchPortfolio();
       expectTypeOf(
@@ -203,7 +202,10 @@ describe('session portfolio risk data', () => {
       ).toEqualTypeOf<DecimalString>();
       expectTypeOf(portfolio.feeTier).toEqualTypeOf<number>();
       for (const position of portfolio.positions) {
-        expectTypeOf(position.adlIndex).toEqualTypeOf<0 | 1 | 2 | 3>();
+        expectTypeOf(position.adlIndex).toEqualTypeOf<0 | 1 | 2 | 3 | null>();
+        expectTypeOf(
+          position.liquidationPrice,
+        ).toEqualTypeOf<DecimalString | null>();
       }
       for await (const event of session) {
         if (event.type === 'portfolio') {
@@ -282,8 +284,10 @@ describe('session builder consent', () => {
       includeBuilderFills: true,
     };
     function resume(credentials: PerpsCredentials): ResumePerpsSessionRequest {
+      expectTypeOf(credentials.expiresAt).toEqualTypeOf<IsoDateTimeString>();
       return { ...create, credentials };
     }
+    expectTypeOf(create.expiresIn).toEqualTypeOf<number | undefined>();
     expectTypeOf(create).toExtend<OpenPerpsSessionRequest>();
     expectTypeOf(resume).returns.toExtend<OpenPerpsSessionRequest>();
     expectTypeOf<SecureClientOptions>().not.toHaveProperty(
@@ -381,7 +385,6 @@ describe('public Perps exports', () => {
       PerpsCancelRetryOptions,
       UpdatePerpsLeverageRequest,
       UpdatePerpsMarginRequest,
-      TransferPerpsCollateralRequest,
     ];
 
     expectTypeOf<RootPerpsRequests>().toEqualTypeOf<RootPerpsRequests>();
@@ -399,15 +402,10 @@ describe('public Perps exports', () => {
     void UpdatePerpsMarginError;
   });
 
-  it('exposes owner transfers only on secure Perps actions', () => {
-    const secureActions = {} as SecurePerpsActions;
-    const publicActions = {} as PublicPerpsActions;
-
-    expectTypeOf(secureActions.transferPerpsCollateral).returns.toEqualTypeOf<
-      Promise<PerpsInternalTransferId>
-    >();
-    // @ts-expect-error Collateral movement requires an owner-capable secure client.
-    void publicActions.transferPerpsCollateral;
+  it('omits the legacy collateral write from secure clients', () => {
+    expectTypeOf<SecurePerpsActions>().not.toHaveProperty(
+      'transferPerpsCollateral',
+    );
   });
 
   it('exposes normalized internal-transfer history on Perps sessions', () => {
@@ -509,7 +507,9 @@ describe('instrument retirement metadata', () => {
           PerpsInstrumentSettlement | undefined
         >();
         if (instrument.settlement) {
-          expectTypeOf(instrument.settlement.sequence).toEqualTypeOf<number>();
+          expectTypeOf(
+            instrument.settlement.sequence,
+          ).toEqualTypeOf<BigIntString>();
           expectTypeOf(
             instrument.settlement.timestamp,
           ).toEqualTypeOf<EpochMilliseconds>();
