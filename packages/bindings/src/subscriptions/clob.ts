@@ -1,10 +1,15 @@
 import { z } from 'zod';
 import {
+  OptionalOrderBookHashSchema,
+  type OrderBookHash,
+} from '../clob/order-book';
+import {
   ClobAssetIdSchema,
   type ConditionId,
   ConditionIdSchema,
   type DecimalString,
   DecimalStringSchema,
+  EpochLikeToIsoDateTimeStringSchema,
   type EpochMilliseconds,
   EpochMillisecondsStringSchema,
   EpochMillisecondsToIsoDateTimeStringSchema,
@@ -57,6 +62,26 @@ const OrderBookLevelSchema = z.object({
   size: DecimalStringSchema,
 });
 
+// Pads a fallback match time to six fractional digits so it sorts with
+// microsecond match times, such as `.000000Z` before `.000042Z`.
+function toMicrosecondIsoDateTimeString(
+  value: IsoDateTimeString,
+): IsoDateTimeString {
+  return toIsoDateTimeString(
+    value.replace(
+      /(?:\.(\d{1,6}))?Z$/,
+      (_, fraction: string | undefined) =>
+        `.${(fraction ?? '').padEnd(6, '0')}Z`,
+    ),
+  );
+}
+
+function toOptionalMicrosecondIsoDateTimeString(
+  value: IsoDateTimeString | null | undefined,
+): IsoDateTimeString | null | undefined {
+  return value == null ? value : toMicrosecondIsoDateTimeString(value);
+}
+
 const EpochSecondsStringToIsoDateTimeStringSchema = z
   .string()
   .regex(/^\d+$/)
@@ -75,6 +100,50 @@ const ExpirationToIsoDateTimeStringSchema = z
 
 export type OrderBookLevel = z.infer<typeof OrderBookLevelSchema>;
 
+/**
+ * Position of an order book update in its update stream.
+ *
+ * Each level update advances `value` by one within the same `epoch`. A book
+ * snapshot reports the latest `value` it reflects, or `0` before the first
+ * level update. A different `epoch` or a skipped `value` means updates were
+ * missed; resubscribe to get a fresh snapshot.
+ *
+ * Both outcome tokens of a market share one counter, so a level update carries
+ * the same `value` on each token's book. Track the sequence per asset. The
+ * first snapshot after subscribing may not carry a sequence; start checking
+ * from the first one that does.
+ */
+export type OrderBookSequence = {
+  /** Identifier of the update stream. A new epoch restarts the counter. */
+  epoch: string;
+  /** Number of level updates in the stream up to and including this one. */
+  value: number;
+};
+
+// The sequence is optional metadata: a malformed or missing field parses as
+// `undefined` instead of failing the book or price change that carries it.
+const OrderBookSequenceFieldsSchema = z.object({
+  epoch: z.string().nullish().catch(undefined),
+  seq: z
+    .union([z.number(), z.string().regex(/^\d+$/).transform(Number)])
+    .pipe(z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER))
+    .nullish()
+    .catch(undefined),
+});
+
+function toOrderBookSequence({
+  epoch,
+  seq,
+}: z.infer<typeof OrderBookSequenceFieldsSchema>):
+  | OrderBookSequence
+  | undefined {
+  if (!epoch || seq == null) {
+    return undefined;
+  }
+
+  return { epoch, value: seq };
+}
+
 export const MarketBookEventSchema = z
   .object({
     event_type: z.literal('book'),
@@ -82,13 +151,14 @@ export const MarketBookEventSchema = z
     asset_id: ClobAssetIdSchema,
     bids: z.array(OrderBookLevelSchema),
     asks: z.array(OrderBookLevelSchema),
-    hash: z.string().nullish(),
+    hash: OptionalOrderBookHashSchema,
     timestamp: EpochMillisecondsStringSchema.nullish(),
     min_order_size: OptionalDecimalStringSchema,
     tick_size: OptionalDecimalStringSchema,
     neg_risk: z.boolean().nullish(),
     last_trade_price: OptionalDecimalStringSchema,
   })
+  .extend(OrderBookSequenceFieldsSchema.shape)
   .transform(
     ({
       event_type,
@@ -97,6 +167,8 @@ export const MarketBookEventSchema = z
       tick_size,
       neg_risk,
       last_trade_price,
+      epoch,
+      seq,
       ...rest
     }) => {
       return {
@@ -113,6 +185,10 @@ export const MarketBookEventSchema = z
           tickSize: tick_size,
           negRisk: neg_risk,
           lastTradePrice: last_trade_price,
+          sequence: toOrderBookSequence({
+            epoch,
+            seq,
+          }),
         },
       };
     },
@@ -130,7 +206,10 @@ export type MarketBookEvent = {
     market: ConditionId;
     bids: OrderBookLevel[];
     asks: OrderBookLevel[];
-    hash?: string | null;
+    /** Legacy book hash, `undefined` when not provided; use `sequence` to detect missed updates. */
+    hash?: OrderBookHash;
+    /** Position of this snapshot in the book's update stream, when provided. */
+    sequence?: OrderBookSequence;
     timestamp?: EpochMilliseconds | null;
     minOrderSize: DecimalString | null | undefined;
     tickSize: DecimalString | null | undefined;
@@ -145,16 +224,18 @@ const PriceChangeSchema = z
     price: DecimalStringSchema,
     size: DecimalStringSchema,
     side: NormalizedOrderSideSchema,
-    hash: z.string().nullish(),
+    hash: OptionalOrderBookHashSchema,
     best_bid: OptionalDecimalStringSchema,
     best_ask: OptionalDecimalStringSchema,
   })
-  .transform(({ asset_id, best_bid, best_ask, ...rest }) => ({
+  .extend(OrderBookSequenceFieldsSchema.shape)
+  .transform(({ asset_id, best_bid, best_ask, epoch, seq, ...rest }) => ({
     ...rest,
     assetId: asset_id,
     tokenId: asset_id,
     bestBid: best_bid,
     bestAsk: best_ask,
+    sequence: toOrderBookSequence({ epoch, seq }),
   })) satisfies z.ZodType<PriceChange>;
 
 export type PriceChange = {
@@ -164,9 +245,12 @@ export type PriceChange = {
   price: DecimalString;
   size: DecimalString;
   side: OrderSide;
-  hash?: string | null;
+  /** Legacy book hash, `undefined` when not provided; use `sequence` to detect missed updates. */
+  hash?: OrderBookHash;
   bestBid: DecimalString | null | undefined;
   bestAsk: DecimalString | null | undefined;
+  /** Position of this level update in the book's update stream, when provided. */
+  sequence?: OrderBookSequence;
 };
 
 export const MarketPriceChangeEventSchema = z
@@ -670,6 +754,7 @@ export const UserTradeEventSchema = z
     status: TradeStatusSchema,
     match_time: EpochSecondsStringToIsoDateTimeStringSchema.nullish(),
     matchtime: EpochSecondsStringToIsoDateTimeStringSchema.nullish(),
+    match_time_micro: EpochLikeToIsoDateTimeStringSchema.nullish(),
     last_update: EpochSecondsStringToIsoDateTimeStringSchema.nullish(),
     outcome: z.string().nullish(),
     owner: z.string(),
@@ -690,6 +775,7 @@ export const UserTradeEventSchema = z
       fee_rate_bps,
       match_time,
       matchtime,
+      match_time_micro,
       last_update,
       trade_owner,
       maker_address,
@@ -711,7 +797,9 @@ export const UserTradeEventSchema = z
           assetId: asset_id,
           tokenId: asset_id,
           feeRateBps: fee_rate_bps,
-          matchedAt: match_time ?? matchtime,
+          matchedAt:
+            match_time_micro ??
+            toOptionalMicrosecondIsoDateTimeString(match_time ?? matchtime),
           updatedAt: last_update,
           tradeOwner: trade_owner,
           makerAddress: maker_address,
@@ -741,6 +829,10 @@ export type UserTradeEvent = {
     feeRateBps: DecimalString | null | undefined;
     price: DecimalString;
     status: TradeStatus;
+    /**
+     * Match time with six fractional digits. Microsecond precise when
+     * available, otherwise second precise and zero-padded, such as `.000000Z`.
+     */
     matchedAt: IsoDateTimeString | null | undefined;
     updatedAt: IsoDateTimeString | null | undefined;
     outcome?: string | null;

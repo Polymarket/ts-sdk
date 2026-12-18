@@ -280,10 +280,18 @@ async function ensureOrderApproval(
 
   await handle.wait();
 
-  await updateBalanceAllowance(client, {
-    assetType: resolveBalanceAllowanceAssetType(order.side, assetId),
-    tokenId: order.side === OrderSide.SELL ? assetId : undefined,
-  });
+  // The refresh is best-effort: a host that does not offer it answers 404, and
+  // the order retry checks the balance and allowance again either way.
+  try {
+    await updateBalanceAllowance(client, {
+      assetType: resolveBalanceAllowanceAssetType(order.side, assetId),
+      tokenId: order.side === OrderSide.SELL ? assetId : undefined,
+    });
+  } catch (error) {
+    if (!(error instanceof RequestRejectedError && error.status === 404)) {
+      throw error;
+    }
+  }
 
   return true;
 }
