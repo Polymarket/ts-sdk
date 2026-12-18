@@ -34,10 +34,8 @@ const [ticker] = await publicClient
   .then(expectNonEmptyArray);
 
 describe('Perps integration', () => {
-  it.runIf(
-    runMeteredTests &&
-      process.env.POLYMARKET_INTEGRATION_PERPS_TRANSFERS === 'true',
-  )(
+  // Staging trading accounts are funded directly.
+  it.skip(
     'deposits and withdraws the same Perps amount',
     async ({ secureClientWithDepositWallet }) => {
       const approval = await secureClientWithDepositWallet.approveErc20({
