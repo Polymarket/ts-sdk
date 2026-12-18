@@ -55,6 +55,24 @@ const baseInstrument = {
 };
 
 describe('PerpsInstrumentSchema', () => {
+  it('preserves null order caps for an uncapped instrument', () => {
+    const instrument = PerpsInstrumentSchema.parse({
+      ...baseInstrument,
+      max_limit_notional: null,
+      max_market_notional: null,
+    });
+    expect(instrument.maxLimitNotional).toBeNull();
+    expect(instrument.maxMarketNotional).toBeNull();
+  });
+
+  it.each([
+    'max_limit_notional',
+    'max_market_notional',
+  ] as const)('requires the %s field', (field) => {
+    const { [field]: _cap, ...missing } = baseInstrument;
+    expect(PerpsInstrumentSchema.safeParse(missing).success).toBe(false);
+  });
+
   it.each([
     'equity',
     'commodity',

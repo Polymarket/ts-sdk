@@ -15,3 +15,4 @@ Migrate experimental Perps trading and public market data to retail v2.
 - Import the shared `BigIntString` and `Ed25519PrivateKey` types from `@polymarket/types`.
 - `listFundingPayments` accepts inclusive `startPeriod` and `endPeriod` IDs and returns `periodId` and `periodRate`. Equity and realized PnL keep their existing point types. Resume account history with a cursor issued by the v2 SDK.
 - `listInternalTransfers` returns an exact string `transferId`, `assetId` and `amountAtoms`. The display amount, type and counterparty can be null. The `transferPerpsCollateral` write method has been removed.
+- `fetchPerpsInstruments()` returns `null` for `maxLimitNotional` or `maxMarketNotional` when the instrument has no cap for that order type. Both fields are required.
