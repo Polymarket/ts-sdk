@@ -96,8 +96,8 @@ export type ClobTradeActivity = TradeActivityBase & {
   outcomeIndex?: number;
   /** URL slug of the market traded by the wallet. */
   slug: string;
-  /** URL slug of the event containing the traded market. */
-  eventSlug: string;
+  /** URL slug of the event containing the traded market, when available. */
+  eventSlug?: string;
 };
 
 export type ComboTradeActivity = TradeActivityBase & {
@@ -882,7 +882,7 @@ function normalizeTradeActivity(
     outcome: expectPresent(activity.outcome, 'outcome'),
     outcomeIndex: activity.outcome_index,
     slug: expectPresent(activity.slug, 'slug'),
-    eventSlug: expectPresent(activity.event_slug, 'event_slug'),
+    eventSlug: activity.event_slug,
   };
 }
 

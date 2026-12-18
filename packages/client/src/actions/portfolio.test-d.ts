@@ -81,6 +81,9 @@ describe('public activity result types', () => {
           expectTypeOf(activity.eventSlug).toEqualTypeOf<string>();
         }
       }
+      if (activity.type === ActivityType.TRADE && !activity.isCombo) {
+        expectTypeOf(activity.eventSlug).toEqualTypeOf<string | undefined>();
+      }
       if (
         (activity.type === ActivityType.TRADE && activity.isCombo) ||
         activity.type === ActivityType.REDEEM
