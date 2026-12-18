@@ -262,7 +262,7 @@ function requestDirectionalPlan(
   body: DirectionalCollateralReturnPlanRequest,
   options?: RequestOptions,
 ): Promise<DirectionalCollateralReturnPlanResponse> {
-  return client.predictions.post('/v1/wallets/positions/plan', {
+  return client.predictions.post('/v1/positions/plan', {
     ...options,
     timeout: options?.timeout ?? COLLATERAL_RETURN_REQUEST_TIMEOUT_MS,
     json: toDirectionalCollateralReturnPlanRequestBody(body),
@@ -595,7 +595,7 @@ async function submitCollateralReturnPlan(
   const path =
     scope === undefined
       ? '/v1/wallets/collateral-return/submit'
-      : '/v1/wallets/positions/plan/submit';
+      : '/v1/positions/plan/submit';
   const response = await client.predictions.post(path, {
     json: {
       envelope,

@@ -135,12 +135,8 @@ const SIGNING_ROUTES: readonly SigningRoute[] = [
     '/v1/wallets/collateral-return/submit',
     '/v1/collateral-return/submit',
   ),
-  route('POST', '/v1/wallets/positions/plan', '/v1/positions/plan'),
-  route(
-    'POST',
-    '/v1/wallets/positions/plan/submit',
-    '/v1/positions/plan/submit',
-  ),
+  route('POST', '/v1/positions/plan', '/v1/positions/plan'),
+  route('POST', '/v1/positions/plan/submit', '/v1/positions/plan/submit'),
   route('GET', '/v1/wallets/execute-params', '/v1/account/transactions/params'),
   route('GET', '/v1/wallets/deployed', '/deployed'),
   route(

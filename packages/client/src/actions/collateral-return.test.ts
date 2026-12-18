@@ -138,7 +138,7 @@ const directionalReturnPlanWire = {
 
 const SUBMIT_PATHS = [
   '/v1/wallets/collateral-return/submit',
-  '/v1/wallets/positions/plan/submit',
+  '/v1/positions/plan/submit',
 ];
 
 const executeParamsWire = { address: RELAY, nonce: '7' };
@@ -364,7 +364,7 @@ describe('planCollateralReturn with the directional scope', () => {
 
     expect(planRequests).toEqual([
       {
-        path: '/v1/wallets/positions/plan',
+        path: '/v1/positions/plan',
         body: {
           wallet: WALLET,
           operation: 'collateral_return',
@@ -404,7 +404,7 @@ describe('planDirectionalSplit', () => {
 
     expect(planRequests).toEqual([
       {
-        path: '/v1/wallets/positions/plan',
+        path: '/v1/positions/plan',
         body: {
           wallet: WALLET,
           operation: 'split',
@@ -437,7 +437,7 @@ describe('planDirectionalSplit', () => {
 
     expect(signTypedData).toHaveBeenCalledTimes(1);
     expect(submitPaths(collateralReturnPost)).toEqual([
-      '/v1/wallets/positions/plan/submit',
+      '/v1/positions/plan/submit',
     ]);
     expect(findSubmitPayload(collateralReturnPost)).toMatchObject({
       plan_hash: PLAN_HASH,
@@ -473,7 +473,7 @@ function createClient(options: CreateClientOptions = {}) {
         case '/v1/wallets/collateral-return/plan':
           planRequests.push({ path, body: await request.json() });
           return jsonResponse(plan);
-        case '/v1/wallets/positions/plan': {
+        case '/v1/positions/plan': {
           const body = (await request.json()) as { operation: string };
           planRequests.push({ path, body });
           return jsonResponse(
@@ -483,7 +483,7 @@ function createClient(options: CreateClientOptions = {}) {
           );
         }
         case '/v1/wallets/collateral-return/submit':
-        case '/v1/wallets/positions/plan/submit': {
+        case '/v1/positions/plan/submit': {
           const result =
             submitQueue.shift() ?? jsonResponse(submitResponseWire);
           if (result instanceof Error) throw result;
