@@ -40,7 +40,12 @@ export type OrderBook = {
   tickSize: TickSizeValue;
   negRisk: boolean;
   lastTradePrice?: DecimalString | null;
-  hash: OrderBookHash;
+  /**
+   * Legacy book hash, `undefined` when the venue does not provide one. To detect
+   * missed updates on the market stream, use the `sequence` of `book` events
+   * and price changes.
+   */
+  hash?: OrderBookHash;
 };
 
 export const OrderBookLevelSchema = z.object({
@@ -52,6 +57,16 @@ export const OrderBookHashSchema = z
   .string()
   .regex(/^[a-f0-9]{40}$/)
   .transform((value) => value as OrderBookHash);
+
+/**
+ * Optional legacy book hash. A missing, empty, `null` or unrecognized hash
+ * parses as `undefined`: the hash is legacy, so it must never fail the book
+ * or event that carries it.
+ *
+ * @internal
+ */
+export const OptionalOrderBookHashSchema =
+  OrderBookHashSchema.optional().catch(undefined);
 
 const OrderBookTickSizeSchema =
   DecimalStringSchema.transform(Number).pipe(TickSizeValueSchema);
@@ -67,7 +82,7 @@ export const OrderBookSchema = z
     tick_size: OrderBookTickSizeSchema,
     neg_risk: z.boolean(),
     last_trade_price: DecimalStringSchema.nullish(),
-    hash: OrderBookHashSchema,
+    hash: OptionalOrderBookHashSchema,
   })
   .transform(
     ({

@@ -4,6 +4,7 @@ import type {
   PositionId,
   TokenId,
 } from '@polymarket/bindings';
+import type { DirectionalEventId } from '@polymarket/bindings/protocol';
 import { type EvmAddress, type HexString, invariant } from '@polymarket/types';
 import * as AbiFunction from 'ox/AbiFunction';
 import * as AbiParameters from 'ox/AbiParameters';
@@ -26,6 +27,9 @@ const ERC20_APPROVE_FUNCTION = AbiFunction.from(
 );
 const ERC20_ALLOWANCE_FUNCTION = AbiFunction.from(
   'function allowance(address owner, address spender) view returns (uint256)',
+);
+const ERC20_BALANCE_OF_FUNCTION = AbiFunction.from(
+  'function balanceOf(address owner) view returns (uint256)',
 );
 const ERC20_TRANSFER_FUNCTION = AbiFunction.from(
   'function transfer(address recipient, uint256 amount)',
@@ -77,6 +81,12 @@ const ROUTER_MERGE_FUNCTION = AbiFunction.from(
 );
 const ROUTER_REDEEM_FUNCTION = AbiFunction.from(
   'function redeem(bytes31 conditionId, uint256 outcomeIndex, uint256 amount)',
+);
+const ROUTER_MERGE_DIRECTIONAL_FUNCTION = AbiFunction.from(
+  'function mergeDirectional(bytes29 eventId, uint256 lowLine, uint256 highLine, uint256 amount)',
+);
+const ROUTER_SPLIT_DIRECTIONAL_FUNCTION = AbiFunction.from(
+  'function splitDirectional(bytes29 eventId, uint256 lowLine, uint256 highLine, uint256 amount)',
 );
 const COMBINATORIAL_MODULE_PREPARE_CONDITION_FUNCTION = AbiFunction.from(
   'function prepareCondition(uint256[] legs) returns (bytes31)',
@@ -134,6 +144,22 @@ export function erc20AllowanceCall(
 /** @internal */
 export function decodeErc20AllowanceResult(data: HexString): bigint {
   return AbiFunction.decodeResult(ERC20_ALLOWANCE_FUNCTION, data);
+}
+
+/** @internal */
+export function erc20BalanceOfCall(
+  tokenAddress: EvmAddress,
+  owner: EvmAddress,
+): TransactionCall {
+  return {
+    to: tokenAddress,
+    data: AbiFunction.encodeData(ERC20_BALANCE_OF_FUNCTION, [owner]),
+  };
+}
+
+/** @internal */
+export function decodeErc20BalanceOfResult(data: HexString): bigint {
+  return AbiFunction.decodeResult(ERC20_BALANCE_OF_FUNCTION, data);
 }
 
 /**
@@ -530,6 +556,50 @@ export function routerRedeemCall(
       normalizeProtocolV2ConditionId(conditionId),
       BigInt(expectProtocolV2OutcomeIndex(outcomeIndex)),
       expectUint256(amount, 'Redeem amount'),
+    ]),
+    to: routerAddress,
+  };
+}
+
+/**
+ * Creates a transaction call for Router `mergeDirectional(bytes29,uint256,uint256,uint256)`.
+ * @internal
+ */
+export function routerMergeDirectionalCall(
+  routerAddress: EvmAddress,
+  eventId: DirectionalEventId,
+  lowLine: number,
+  highLine: number,
+  amount: bigint,
+): TransactionCall {
+  return {
+    data: AbiFunction.encodeData(ROUTER_MERGE_DIRECTIONAL_FUNCTION, [
+      eventId,
+      BigInt(lowLine),
+      BigInt(highLine),
+      amount,
+    ]),
+    to: routerAddress,
+  };
+}
+
+/**
+ * Creates a transaction call for Router `splitDirectional(bytes29,uint256,uint256,uint256)`.
+ * @internal
+ */
+export function routerSplitDirectionalCall(
+  routerAddress: EvmAddress,
+  eventId: DirectionalEventId,
+  lowLine: number,
+  highLine: number,
+  amount: bigint,
+): TransactionCall {
+  return {
+    data: AbiFunction.encodeData(ROUTER_SPLIT_DIRECTIONAL_FUNCTION, [
+      eventId,
+      BigInt(lowLine),
+      BigInt(highLine),
+      amount,
     ]),
     to: routerAddress,
   };

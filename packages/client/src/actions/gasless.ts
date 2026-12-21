@@ -706,6 +706,7 @@ export async function* buildSafeWalletExecuteRequest(
   client: BaseSecureClient,
   calls: NonEmptyArray<TransactionCall>,
   metadata?: string,
+  safeMultisend = client.environment.contracts.safeMultisend,
 ): AsyncGenerator<
   GaslessWorkflowRequest,
   RelayerLegacyExecuteRequest,
@@ -715,10 +716,7 @@ export async function* buildSafeWalletExecuteRequest(
     address: client.account.signer,
     type: RelayerTransactionType.SAFE,
   });
-  const transaction = aggregateSafeTransactionCalls(
-    calls,
-    client.environment.contracts.safeMultisend,
-  );
+  const transaction = aggregateSafeTransactionCalls(calls, safeMultisend);
 
   const safePayload = createSafeTypedDataPayload({
     chainId: client.environment.chainId,

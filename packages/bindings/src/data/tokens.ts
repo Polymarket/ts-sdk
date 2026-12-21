@@ -17,6 +17,7 @@ export enum TokenModule {
   Binary = 'binary',
   NegRisk = 'neg_risk',
   Combo = 'combo',
+  Directional = 'directional',
 }
 
 export const TokenModuleSchema = z.enum(TokenModule);

@@ -21,6 +21,19 @@ describe('OrderBookSchema', () => {
     expect(parsed.tickSize).toBe(0.01);
   });
 
+  it('keeps a 40-character lowercase hex hash', () => {
+    expect(OrderBookSchema.parse(orderBook).hash).toBe('a'.repeat(40));
+  });
+
+  it.each([
+    ['omitted', undefined],
+    ['empty', ''],
+    ['null', null],
+    ['unrecognized', 'hash-1'],
+  ])('parses the book without a hash when the venue sends it %s', (_label, hash) => {
+    expect(OrderBookSchema.parse({ ...orderBook, hash }).hash).toBeUndefined();
+  });
+
   it('rejects unsupported tick sizes', () => {
     expect(() =>
       OrderBookSchema.parse({ ...orderBook, tick_size: '0.02' }),

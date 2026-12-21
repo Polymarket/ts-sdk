@@ -1,10 +1,39 @@
 # @polymarket/client
 
+## 0.24.0
+
+### Minor Changes
+
+- 51b9f32: Expose optional typed `metadata` on `listPositions()` results. It identifies the token module and includes the instrument kind, index, and bucket count when available for directional positions.
+
+### Patch Changes
+
+- Updated dependencies [51b9f32]
+  - @polymarket/bindings@0.22.0
+
 ## 1.0.0-next.3
 
 ### Patch Changes
 
 - c9b9344: When an authenticated request returns 401 and refresh rejects the refresh token, report the original access-token error. Other refresh failures retain their own error.
+
+## 0.23.0
+
+### Minor Changes
+
+- b13d690: Support directional events. `planCollateralReturn()` takes an optional request: `planCollateralReturn({ scope: 'directional' })` plans a collateral return from directional positions, and `{ scope: 'combo' }` is the explicit form of the default. `planDirectionalSplit({ maxSpend, conditionId? })` plans threshold splits; pass the `conditionId` of any market in a directional event to limit the plan to that event. `maxSpend` accepts at most six decimal places. A split operation that restores an earlier merge reports it as `sourceMerge`, with the merge's `transactionHash`, `logIndex`, `originalAmount` and `outstandingAmount`. `splitPosition()` and `mergePositions()` accept a directional threshold pair as `{ abovePositionId, belowPositionId }`; the split requires an explicit `amount`, and the merge defaults to the smaller of the two balances. `splitPosition`, `mergePositions` and `redeemPositions` also accept directional condition IDs, and directional split and merge activity rows parse with their `eventId`. `Event.moduleType` is `"directional"` for a directional event, and `Market.instrument` gives each market's `kind` and `index`, where index `1` is the lowest threshold. Adds the `ATOMIC_DIRECTIONAL` and `INCREMENTAL_DIRECTIONAL` resolution types. `planCollateralReturn()` accepts request options as its second argument.
+
+  `executePlan()` executes collateral return, directional collateral return and directional split plans as one wallet transaction. It replaces `executeCollateralReturnPlan()`, which is deprecated and takes the same request: change `client.executeCollateralReturnPlan({ plan })` to `client.executePlan({ plan })`. `ExecuteCollateralReturnPlanRequest` and `ExecuteCollateralReturnPlanError` are deprecated in favor of `ExecutePlanRequest` and `ExecutePlanError`.
+
+  `wait()` on a transaction sent directly through the viem or Privy signer now throws `TransactionFailedError` when the transaction reverts, instead of `TransportError`. Code that catches `TransportError` to detect a revert must catch `TransactionFailedError`.
+
+- 79edc22: - Account trades and user `trade` events now return `matchedAt` with six fractional digits. It has microsecond precision when the trade has a microsecond match time, such as `2026-05-05T16:00:29.000042Z`. Otherwise it keeps second precision zero-padded to `.000000Z`, so `matchedAt` strings sort chronologically.
+
+### Patch Changes
+
+- Updated dependencies [b13d690]
+- Updated dependencies [79edc22]
+  - @polymarket/bindings@0.21.0
 
 ## 1.0.0-next.2
 
@@ -40,6 +69,40 @@
 - Updated dependencies [d9d105e]
 - Updated dependencies [581a627]
   - @polymarket/bindings@1.0.0-next.1
+
+## 0.22.0
+
+### Minor Changes
+
+- 48ed825: - Make the order book `hash` optional. It is a 40-character lowercase hex `OrderBookHash` when present; a missing, empty, `null` or unrecognized hash parses as `undefined` on the order book, `book` events and price changes.
+  - Add `OrderResponseErrorCode.CANCELED`: an order the venue canceled at placement without filling, for example by self-trade prevention, is now rejected with the `canceled` code instead of an unknown failure.
+  - Add `sequence` to market `book` events and price changes. Compare it across updates for each asset to detect missed book updates. The order book `hash` is legacy; use `sequence` instead.
+  - Ignore a 404 from the balance and allowance refresh during order auto-approval.
+
+### Patch Changes
+
+- Updated dependencies [48ed825]
+  - @polymarket/bindings@0.20.0
+
+## 0.21.0
+
+### Minor Changes
+
+- d9d105e: **Breaking:** Remove the legacy `comments`, `prices.crypto.binance`, `prices.crypto.chainlink`, `prices.crypto.chainlink.twap`, and `prices.equity.pyth` subscription topics, along with their subscription, event, and event-type exports such as `CommentsSubscription`, `CommentsEvent`, `CryptoPricesSubscription`, `CryptoPricesEvent`, `CryptoPricesChainlinkTwapSubscription`, `CryptoPricesChainlinkTwapEvent`, `EquityPricesSubscription`, and `EquityPricesEvent`. The deprecated `rtds` environment endpoint and fork option are also removed. Use `prices.crypto`, `prices.crypto.twap`, and `prices.equity` with a secure client; 30-second TWAP has no replacement. Use `listComments()` to read comments; live comment and reaction events are no longer available. See the [migration guide](https://docs.polymarket.com/api-reference/live-data/migrating-from-rtds#migrate-sdks-to-polybolt).
+
+### Patch Changes
+
+- 8595073: Keep upper-case error identifiers such as `NOT_ALLOWED` as the error `code` on rejected requests.
+- Updated dependencies [d9d105e]
+  - @polymarket/bindings@0.19.0
+
+## 0.20.1
+
+### Patch Changes
+
+- d53c77b: `fetchOrder` now throws `RequestRejectedError` with status `404` when the order is not found, instead of `UnexpectedResponseError`.
+- Updated dependencies [d53c77b]
+  - @polymarket/bindings@0.18.2
 
 ## 1.0.0-next.1
 
@@ -92,14 +155,6 @@
 - Updated dependencies [ab72845]
 - Updated dependencies [e6172b5]
   - @polymarket/bindings@1.0.0-next.0
-
-## 0.20.1
-
-### Patch Changes
-
-- d53c77b: `fetchOrder` now throws `RequestRejectedError` with status `404` when the order is not found, instead of `UnexpectedResponseError`.
-- Updated dependencies [d53c77b]
-  - @polymarket/bindings@0.18.2
 
 ## 0.20.0
 
