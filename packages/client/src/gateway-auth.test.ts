@@ -773,6 +773,9 @@ describe('gateway public authentication boundary', () => {
           ? createSecureClient({ ...options, authMode: 'cookie' })
           : createSecureClient({ ...options, credentials: saved(tokens()) });
       await expect(creation).rejects.toBeInstanceOf(SignerMismatchError);
+      await expect(creation).rejects.toMatchObject({
+        sessionSigner: other.identity.signer,
+      });
       await expect(creation).rejects.toSatisfy(CreateSecureClientError.isError);
       expect(paths).toEqual(
         expired

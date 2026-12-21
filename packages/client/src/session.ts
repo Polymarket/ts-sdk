@@ -170,9 +170,7 @@ async function restoreSession<C extends SessionCredentials>(
   }
 
   if (!isSameEvmAddress(metadata.identity.signer, signer))
-    throw new SignerMismatchError(
-      'The saved session belongs to a different signer.',
-    );
+    throw new SignerMismatchError(metadata.identity.signer);
 
   if (renewed?.credentials)
     notifyCredentialsChanged(onCredentialsChanged, renewed.credentials);
