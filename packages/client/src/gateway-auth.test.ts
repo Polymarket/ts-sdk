@@ -772,11 +772,13 @@ describe('gateway public authentication boundary', () => {
         mode === 'cookie'
           ? createSecureClient({ ...options, authMode: 'cookie' })
           : createSecureClient({ ...options, credentials: saved(tokens()) });
-      await expect(creation).rejects.toBeInstanceOf(SignerMismatchError);
-      await expect(creation).rejects.toMatchObject({
+      const error = await creation.catch((error: unknown) => error);
+      expect(error).toBeInstanceOf(SignerMismatchError);
+      expect(CreateSecureClientError.isError(error)).toBe(true);
+      expect(error).toMatchObject({
+        name: 'SignerMismatchError',
         sessionSigner: other.identity.signer,
       });
-      await expect(creation).rejects.toSatisfy(CreateSecureClientError.isError);
       expect(paths).toEqual(
         expired
           ? ['/v1/auth/session', '/v1/auth/refresh', '/v1/auth/session']
