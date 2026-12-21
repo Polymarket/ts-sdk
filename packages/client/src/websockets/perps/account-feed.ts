@@ -14,7 +14,7 @@ import type { PerpsBuilderFillUpdateEvent } from '@polymarket/bindings/subscript
 import type { z } from 'zod';
 import { RequestRejectedError, UnexpectedResponseError } from '../../errors';
 import { RetailConnection } from './retail-connection';
-import type { RetailCredential } from './retail-credentials';
+import type { RetailAccountProof } from './retail-credentials';
 
 export class PerpsAccountFeed {
   readonly #connection: RetailConnection;
@@ -30,13 +30,14 @@ export class PerpsAccountFeed {
     url: string;
     headers?: Record<string, string>;
     accountId: PerpsAccountId;
-    accountProof: RetailCredential['accountProof'];
+    accountProof: RetailAccountProof;
     includeBuilderFills?: boolean;
     onBuilderFills(event: PerpsBuilderFillUpdateEvent): void;
     onPublication(frame: PerpsAccountPublication): void;
     onNotification(frame: unknown): void;
     onResync(): void;
     onDisconnect(error: Error): void;
+    onTerminal(error: Error): void;
   }) {
     const subscribe = () => {
       if (!this.#challenge)
@@ -65,6 +66,7 @@ export class PerpsAccountFeed {
         this.#challenge = undefined;
       },
       onDisconnect: options.onDisconnect,
+      onTerminal: options.onTerminal,
       onMessage: (frame) => {
         const head = PerpsPushEnvelopeSchema.safeParse(frame);
         if (!head.success)
@@ -228,8 +230,14 @@ export class PerpsAccountFeed {
             throw new UnexpectedResponseError(
               'Perps account feed requires resubscription.',
             );
-          case 'error':
           case 'account_closed':
+            options.onTerminal(
+              new RequestRejectedError('Perps account subscription closed.', {
+                status: 403,
+              }),
+            );
+            break;
+          case 'error':
             throw new RequestRejectedError(
               'Perps account subscription was refused or closed.',
               { status: 403 },
@@ -237,6 +245,9 @@ export class PerpsAccountFeed {
         }
       },
     });
+  }
+  get ready(): boolean {
+    return this.#connection.ready;
   }
   connect(): Promise<void> {
     return this.#connection.connect();

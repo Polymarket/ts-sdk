@@ -362,3 +362,10 @@ export type PerpsCandleEvent = z.infer<typeof PerpsCandleEventSchema>;
 
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
 export type PerpsMarketDataEvent = z.infer<typeof PerpsMarketDataEventSchema>;
+
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export const PerpsDisplayEventSchema = z.union([
+  PerpsBboEventSchema,
+  PerpsTickerEventSchema,
+  PerpsStatisticEventSchema,
+]);

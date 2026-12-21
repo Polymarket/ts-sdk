@@ -20,6 +20,7 @@ import {
   formatResponseZodError,
   type ResponseValidationContext,
 } from './validation';
+import type { PerpsPlacedTpSlOrders } from './websockets/perps/actions/trading';
 
 /**
  * Error thrown when an action input fails SDK validation before a request is
@@ -445,4 +446,23 @@ export function makeErrorGuard<
       return classes.some((c) => error instanceof c);
     },
   };
+}
+
+/**
+ * One position protection leg was placed and the other was rejected.
+ * Reconcile the accepted order before retrying protection.
+ * @experimental This API may change in a breaking way in any release, including patch releases.
+ */
+export class PerpsPartialProtectionError extends PolymarketError {
+  override name = 'PerpsPartialProtectionError' as const;
+
+  constructor(
+    readonly accepted: PerpsPlacedTpSlOrders,
+    readonly rejectedLeg: 'takeProfit' | 'stopLoss',
+    readonly reason: string,
+  ) {
+    super(
+      `Perps position protection partially placed. ${rejectedLeg} was rejected (${reason}).`,
+    );
+  }
 }

@@ -50,12 +50,13 @@ import {
 } from '../../actions/perps/position-snapshots';
 import {
   makeErrorGuard,
-  type OperationAbortedError,
-  type PerpsCancelRetryError,
+  OperationAbortedError,
+  PerpsCancelRetryError,
+  PerpsPartialProtectionError,
   RateLimitError,
   RequestRejectedError,
   SigningError,
-  type TimeoutError,
+  TimeoutError,
   TransportError,
   UnexpectedResponseError,
   UserInputError,
@@ -309,6 +310,7 @@ export type PerpsSessionAccountError =
 export type PerpsSessionTradingError =
   | OperationAbortedError
   | PerpsCancelRetryError
+  | PerpsPartialProtectionError
   | RateLimitError
   | RequestRejectedError
   | SigningError
@@ -317,9 +319,21 @@ export type PerpsSessionTradingError =
   | UnexpectedResponseError
   | UserInputError;
 
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export const PerpsSessionTradingError = makeErrorGuard(
+  OperationAbortedError,
+  PerpsCancelRetryError,
+  PerpsPartialProtectionError,
+  RateLimitError,
+  RequestRejectedError,
+  SigningError,
+  TimeoutError,
+  TransportError,
+  UnexpectedResponseError,
+  UserInputError,
+);
+
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
 export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
   /** @experimental This API may change in a breaking way in any release, including patch releases. */
   readonly credentials: PerpsCredentials;
@@ -397,6 +411,9 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
       },
       onResync: () => publish({ type: 'resync', reason: 'sequence_gap' }),
       onDisconnect: () => publish({ type: 'resync', reason: 'reconnect' }),
+      onTerminal: (error) => {
+        this.#closing ??= this.#shutdown(error);
+      },
     });
   }
 
@@ -479,7 +496,8 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
   /**
    * Iterates authenticated Perps account events emitted by this session.
    * With `includeBuilderFills`, also emits receipts earned by this authenticated
-   * account as a builder. After resync, reconcile receipts with
+   * account as a builder. A terminal account disconnect closes the session
+   * and ends iteration with the connection error. After resync, reconcile receipts with
    * `listBuilderEarnings` and deduplicate by `earningId`.
    *
    * @example
@@ -922,6 +940,8 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
 
   /**
    * Places one Perps order and resolves with the first matching orders update.
+   * If the account feed is disconnected, placement fails before submission.
+   * If confirmation times out after submission, reconcile the order before retrying.
    * GTD orders require a limit price and gtdExpiry in Unix milliseconds.
    * The order expiry is separate from the expiresAt command deadline.
    *
@@ -968,6 +988,10 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
   async placeOrder(
     request: PlacePerpsOrderRequestWithOptions,
   ): Promise<PlacePerpsOrderResult | PlacePerpsOrderWithTpSlResult> {
+    if (!this.#account.ready || this.closed)
+      throw new TransportError(
+        'Perps account feed is unavailable. Order was not sent.',
+      );
     return await this.#entry.placeOrder(request);
   }
 
@@ -996,6 +1020,8 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
    * instrument. Each trigger may specify a positive `quantity` for a partial
    * close; omission closes the full position at trigger time. A partial fill
    * leaves the other trigger armed while a same-side position remains.
+   * If only one leg is placed, {@link PerpsPartialProtectionError} identifies
+   * the accepted order and rejected leg. Reconcile before retrying.
    *
    * @example
    * ```ts
@@ -1304,8 +1330,8 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
       throw new UnexpectedResponseError('Unknown Perps instrument.');
     return instrument;
   }
-  async #shutdown(): Promise<void> {
-    this.#queue.end();
+  async #shutdown(error?: Error): Promise<void> {
+    this.#queue.end(error);
     try {
       await Promise.all([this.#entry.close(), this.#account.close()]);
     } finally {

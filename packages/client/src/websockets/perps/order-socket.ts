@@ -1,22 +1,18 @@
-import { PerpsCommandAckSchema } from '@polymarket/bindings/perps';
+import {
+  PerpsCommandAckSchema,
+  PerpsOrderEnvelopeSchema,
+  PerpsOrderRefusalSchema,
+} from '@polymarket/bindings/perps';
 import { setNonBlockingTimeout } from '@polymarket/types';
-import { z } from 'zod';
+import type { z } from 'zod';
 import {
   RequestRejectedError,
   TransportError,
   UnexpectedResponseError,
 } from '../../errors';
 import { RetailConnection } from './retail-connection';
-import type { RetailCredential } from './retail-credentials';
+import type { RetailWriteProof } from './retail-credentials';
 
-const envelope = z.object({ id: z.number().int(), data: z.unknown() });
-const refusal = z.object({
-  status: z.literal('err'),
-  error: z.string(),
-  oid: z.unknown().optional(),
-  coid: z.unknown().optional(),
-  instrument_id: z.unknown().optional(),
-});
 type Pending = { resolve(value: unknown): void; reject(error: Error): void };
 type Operation = { type: string; args?: unknown; grp?: unknown };
 
@@ -24,11 +20,11 @@ export class RetailOrderSocket {
   readonly #connection: RetailConnection;
   readonly #pending = new Map<number, Pending>();
   #nextId = 0;
-  readonly #proof: RetailCredential['writeProof'];
+  readonly #proof: RetailWriteProof;
   constructor(options: {
     url: string;
     headers?: Record<string, string>;
-    writeProof: RetailCredential['writeProof'];
+    writeProof: RetailWriteProof;
   }) {
     this.#proof = options.writeProof;
     this.#connection = new RetailConnection({
@@ -38,7 +34,7 @@ export class RetailOrderSocket {
         await this.#post({ type: 'auth' }, PerpsCommandAckSchema);
       },
       onMessage: (raw) => {
-        const frame = envelope.safeParse(raw);
+        const frame = PerpsOrderEnvelopeSchema.safeParse(raw);
         if (frame.success)
           this.#pending.get(frame.data.id)?.resolve(frame.data.data);
       },
@@ -90,7 +86,7 @@ export class RetailOrderSocket {
         authorization,
       });
       const raw = await result.promise;
-      const failure = refusal.safeParse(
+      const failure = PerpsOrderRefusalSchema.safeParse(
         Array.isArray(raw) ? (raw.length === 1 ? raw[0] : undefined) : raw,
       );
       if (

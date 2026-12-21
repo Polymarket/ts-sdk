@@ -527,3 +527,33 @@ export type PerpsAccountFill = z.infer<typeof PerpsAccountFillSchema>;
 export const ListPerpsFillsResponseSchema = PerpsKeysetResponseSchema(
   PerpsAccountFillSchema,
 );
+
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export const SuccessfulPerpsPostOrderAcksSchema = z
+  .array(PerpsPostOrderAckSchema)
+  .min(1)
+  .refine(
+    (acknowledgements) =>
+      acknowledgements.every(
+        (acknowledgement) => acknowledgement.status === 'ok',
+      ),
+    'Expected successful Perps order acknowledgements.',
+  );
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export const PerpsBracketOrderAcksSchema = z
+  .array(
+    PerpsPostOrderAckSchema.and(
+      z.object({ leg_ids: z.array(PerpsOrderIdSchema) }),
+    ),
+  )
+  .length(1);
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export const PerpsPostOrderAcksSchema = z.array(PerpsPostOrderAckSchema);
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export const PerpsCancelOrderResultsSchema = z.array(
+  PerpsCancelOrderResultSchema,
+);
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export const PerpsUpdateLeverageBatchResultsSchema = z.array(
+  PerpsUpdateLeverageBatchResultSchema,
+);

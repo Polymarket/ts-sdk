@@ -68,6 +68,79 @@ describe('PerpsSession', () => {
     server.close();
   });
 
+  it.each([
+    1008, 1011,
+  ])('does not submit placements after account close %i', async (code) => {
+    const frames = mockOrderPlacementSession({ status: 'open' });
+    const session = createSession();
+    await session.connect();
+    try {
+      const events = session[Symbol.asyncIterator]();
+      account.close(code);
+      if (code === 1008) {
+        await expect(events.next()).rejects.toThrow(TransportError);
+        expect(session.closed).toBe(true);
+      } else {
+        expect((await events.next()).value).toMatchObject({
+          type: 'resync',
+          reason: 'reconnect',
+        });
+        expect(session.closed).toBe(false);
+      }
+      const order = {
+        instrumentId: 1,
+        side: OrderSide.BUY,
+        timeInForce: PerpsTimeInForce.GTC,
+        price: '100',
+        quantity: '1',
+      } as const;
+      await expect(session.placeOrder(order)).rejects.toThrow(TransportError);
+      await expect(
+        session.placeOrder({ ...order, stopLoss: { triggerPrice: '90' } }),
+      ).rejects.toThrow(TransportError);
+      expect(frames).toHaveLength(1);
+      if (code !== 1008) {
+        await vi.waitFor(() => expect(account.subscriptions).toHaveLength(2));
+        await session.connect();
+        await expect(session.placeOrder(order)).resolves.toMatchObject({
+          order: { id: '123' },
+        });
+      }
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('retains a fixed stop when the take-profit is refused', async () => {
+    server.use(mockPortfolioPosition({ size: '1' }));
+    mockCommandSession((frame) =>
+      frame.op?.type === 'createOrders'
+        ? [
+            { status: 'err', error: 'invalid_price' },
+            { status: 'ok', oid: '125' },
+          ]
+        : responseForFrame(frame),
+    );
+    const session = createSession();
+    await session.connect();
+    try {
+      await expect(
+        session.placePositionTpSl({
+          instrumentId: 1,
+          takeProfit: { triggerPrice: '120' },
+          stopLoss: { triggerPrice: '90' },
+        }),
+      ).rejects.toMatchObject({
+        name: 'PerpsPartialProtectionError',
+        accepted: { stopLoss: { orderId: '125' } },
+        rejectedLeg: 'takeProfit',
+        reason: 'invalid_price',
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
   describe('builder consent', () => {
     const builderAddress = '0xabababababababababababababababababababab';
     const terms = { builderAddress, feeRate: '0.0003' };

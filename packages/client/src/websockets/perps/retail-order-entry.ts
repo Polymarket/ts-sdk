@@ -35,7 +35,7 @@ import {
   toPerpsCommandBodyOp,
 } from './actions/trading';
 import { RetailOrderSocket } from './order-socket';
-import type { RetailCredential } from './retail-credentials';
+import type { RetailWriteProof } from './retail-credentials';
 import { placeRetailTrailingStop } from './retail-strategies';
 
 export interface PerpsOrderEntry {
@@ -60,7 +60,7 @@ type Listener = {
 type Options = {
   url: string;
   headers?: Record<string, string>;
-  writeProof: RetailCredential['writeProof'];
+  writeProof: RetailWriteProof;
   api: ServiceClient;
   resolveInstrument(
     id: number,

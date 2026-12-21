@@ -62,6 +62,7 @@ function setup(includeBuilderFills = false) {
     onPublication: vi.fn(),
     onNotification: vi.fn(),
     onDisconnect: vi.fn(),
+    onTerminal: vi.fn(),
   };
   const feed = new PerpsAccountFeed(options);
   return { feed, options };

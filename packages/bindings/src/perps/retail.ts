@@ -49,6 +49,40 @@ export const PerpsRetailTriggerBatchSchema = z.object({
 });
 
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
+export const PerpsRetailTriggerOutcomesSchema =
+  PerpsRetailTriggerBatchSchema.transform(({ results }, ctx) =>
+    results
+      .sort((a, b) => a.index - b.index)
+      .map((item, index) => {
+        if (item.index !== index) {
+          ctx.addIssue({
+            code: 'custom',
+            message: 'Unexpected position protection receipt index.',
+          });
+          return z.NEVER;
+        }
+        const outcome = item.terminal ?? item;
+        if (item.error || outcome.status !== 'accepted')
+          return {
+            status: 'err' as const,
+            error:
+              item.error ??
+              item.terminal?.reject_label ??
+              outcome.status ??
+              'Position protection was refused.',
+          };
+        if (!outcome.order_id) {
+          ctx.addIssue({
+            code: 'custom',
+            message: 'Missing committed position protection ID.',
+          });
+          return z.NEVER;
+        }
+        return { status: 'ok' as const, orderId: outcome.order_id };
+      }),
+  );
+
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
 export const PerpsRetailParentSchema = z.object({
   market: z.uint32(),
   parent_id: PerpsUint64Schema,
@@ -85,3 +119,25 @@ export const PerpsRetailTwapParentSchema = PerpsRetailParentSchema.extend({
     })
     .nullish(),
 });
+
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export const PerpsOrderEnvelopeSchema = z.object({
+  id: z.number().int(),
+  data: z.unknown(),
+});
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export const PerpsOrderRefusalSchema = z.object({
+  status: z.literal('err'),
+  error: z.string(),
+  oid: z.unknown().optional(),
+  coid: z.unknown().optional(),
+  instrument_id: z.unknown().optional(),
+});
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export const PerpsRetailParentsSchema = z.array(PerpsRetailParentSchema);
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export const PerpsRetailTwapParentsSchema = z.array(
+  PerpsRetailTwapParentSchema,
+);
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export const PerpsRetailRevocationReceiptSchema = committed;

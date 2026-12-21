@@ -9,7 +9,11 @@ import {
   PerpsTwapIdSchema,
 } from '@polymarket/bindings/perps';
 import { expect, it, vi } from 'vitest';
-import { UserInputError } from '../../errors';
+import {
+  PerpsPartialProtectionError,
+  RequestRejectedError,
+  UserInputError,
+} from '../../errors';
 import { createRetailApi } from './retail-api';
 import {
   cancelRetailChase,
@@ -19,6 +23,7 @@ import {
   startRetailChase,
   startRetailTwap,
 } from './retail-strategies';
+import { PerpsSessionTradingError } from './session';
 
 it('converts duration, quantity and limit prices exactly and signs the native strategy payloads', async () => {
   const paths: string[] = [];
@@ -98,7 +103,16 @@ it('converts duration, quantity and limit prices exactly and signs the native st
   ]);
 });
 
-it('preserves a standalone trailing stop with its activation and partial close quantity', async () => {
+it.each([
+  'neither',
+  'takeProfit',
+  'stopLoss',
+  'both',
+])('retains trailing protection receipts when %s rejected', async (rejected) => {
+  const refusal = {
+    status: 'business_rejected',
+    reject_label: 'invalid_price',
+  };
   const zero = toDecimalString('0');
   const id = PerpsInstrumentIdSchema.parse(2);
   const api = createRetailApi({
@@ -131,21 +145,28 @@ it('preserves a standalone trailing stop with its activation and partial close q
           act: '10101',
         },
       ]);
+      const results = [
+        {
+          index: 0,
+          terminal:
+            rejected === 'takeProfit' || rejected === 'both'
+              ? refusal
+              : { status: 'accepted', order_id: '9007199254740993' },
+        },
+        {
+          index: 1,
+          terminal:
+            rejected === 'stopLoss' || rejected === 'both'
+              ? refusal
+              : { status: 'accepted', order_id: '9007199254740994' },
+        },
+      ];
       return Response.json({
-        results: [
-          {
-            index: 0,
-            terminal: { status: 'accepted', order_id: '9007199254740993' },
-          },
-          {
-            index: 1,
-            terminal: { status: 'accepted', order_id: '9007199254740994' },
-          },
-        ],
+        results: rejected === 'takeProfit' ? results.reverse() : results,
       });
     },
   });
-  const result = await placeRetailTrailingStop(
+  const placement = placeRetailTrailingStop(
     api,
     {
       instrumentId: id,
@@ -189,6 +210,25 @@ it('preserves a standalone trailing stop with its activation and partial close q
     }),
     async () => ({ quantityDecimals: 6, priceDecimals: 2 }),
   );
+  if (rejected === 'both') {
+    await expect(placement).rejects.toBeInstanceOf(RequestRejectedError);
+    return;
+  }
+  if (rejected !== 'neither') {
+    const error = await placement.catch((cause: unknown) => cause);
+    expect(error).toBeInstanceOf(PerpsPartialProtectionError);
+    expect(PerpsSessionTradingError.isError(error)).toBe(true);
+    expect(error).toMatchObject({
+      accepted:
+        rejected === 'takeProfit'
+          ? { stopLoss: { orderId: '9007199254740994' } }
+          : { takeProfit: { orderId: '9007199254740993' } },
+      rejectedLeg: rejected,
+      reason: 'invalid_price',
+    });
+    return;
+  }
+  const result = await placement;
   expect(result.tpSl).toEqual({
     takeProfit: { orderId: '9007199254740993' },
     stopLoss: { orderId: '9007199254740994' },

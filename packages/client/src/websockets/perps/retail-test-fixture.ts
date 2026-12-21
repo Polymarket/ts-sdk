@@ -29,7 +29,9 @@ export function mockAccountSocket(
 ) {
   const account = ws.link(url);
   let generation = 0;
-  let current: { send(frame: string): void; close(): void } | undefined;
+  let current:
+    | { send(frame: string): void; close(code?: number): void }
+    | undefined;
   const subscriptions: unknown[] = [];
   server.use(
     account.addEventListener('connection', ({ client }) => {
@@ -65,8 +67,8 @@ export function mockAccountSocket(
   );
   return {
     subscriptions,
-    close() {
-      current?.close();
+    close(code?: number) {
+      current?.close(code);
     },
     publish(changes: unknown[], seq = '2') {
       if (!current) throw new Error('Account subscription must be open.');

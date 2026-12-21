@@ -6,6 +6,8 @@ import {
   PerpsAccountResolutionSchema,
   type PerpsAuthDomain,
   PerpsAuthDomainSchema,
+  type PerpsPushChallengeSchema,
+  PerpsRetailRevocationReceiptSchema,
   type PerpsSessionDelegation,
   PerpsUint64Schema,
 } from '@polymarket/bindings/perps';
@@ -132,6 +134,14 @@ export function isRetailCredentialCandidate(value: unknown): boolean {
   );
 }
 
+export type RetailWriteProof = (
+  method: string,
+  path: string,
+  body: string,
+) => string;
+type RetailAccountChallenge = z.input<typeof PerpsPushChallengeSchema>;
+export type RetailAccountProof = (challenge: RetailAccountChallenge) => string;
+
 export class RetailCredential {
   readonly credentials: Readonly<PerpsSessionDelegation>;
   readonly domain: PerpsAuthDomain;
@@ -221,11 +231,7 @@ export class RetailCredential {
       blake3(concatBytes(utf8ToBytes('MBX-READ-V1'), utf8ToBytes(queryOrBody))),
     );
   }
-  accountProof(challenge: {
-    plane: string;
-    wal_identity: string;
-    nonce: string;
-  }): string {
+  accountProof(challenge: RetailAccountChallenge): string {
     if (BigInt(challenge.wal_identity) !== BigInt(this.domain.salt))
       throw new UnexpectedResponseError(
         'Account feed belongs to a different Perps deployment.',
@@ -307,6 +313,6 @@ export async function revokeRetailCredential(
       Authorization: key.writeProof('POST', path, JSON.stringify(json)),
     },
     retry: false,
-    schema: z.object({ ok: z.literal(true), wal_sequence: PerpsUint64Schema }),
+    schema: PerpsRetailRevocationReceiptSchema,
   });
 }

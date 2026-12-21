@@ -1,5 +1,5 @@
 import { setNonBlockingTimeout } from '@polymarket/types';
-import { TransportError } from '../../errors';
+import { TransportError, WebSocketKnownCloseCode } from '../../errors';
 import { ReconnectScheduler, WebSocketConnection } from '../lifecycle';
 
 type Options = {
@@ -9,6 +9,7 @@ type Options = {
   onOpen(): void | Promise<void>;
   onMessage(frame: unknown): void;
   onDisconnect(error: Error): void;
+  onTerminal?(error: Error): void;
 };
 
 // A retail connection is ready only after its application-level handshake succeeds.
@@ -101,11 +102,21 @@ export class RetailConnection {
             const error = new TransportError(
               `Perps socket closed (code ${info.code}).`,
             );
+            if (
+              info.code === WebSocketKnownCloseCode.PolicyViolation &&
+              this.options.onTerminal
+            ) {
+              this.#handshake?.reject(error);
+              this.#ready = false;
+              this.options.onTerminal(error);
+              return;
+            }
             if (this.#handshake) this.#handshake.reject(error);
             else if (this.#ready) {
               this.#ready = false;
               this.options.onDisconnect(error);
-              if (info.code !== 1008) this.#schedule();
+              if (info.code !== WebSocketKnownCloseCode.PolicyViolation)
+                this.#schedule();
             }
           },
         }),

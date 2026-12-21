@@ -3,14 +3,13 @@ import {
   type PerpsInstrument,
   type PerpsPortfolio,
   PerpsRetailChaseReceiptSchema,
-  PerpsRetailParentSchema,
+  PerpsRetailParentsSchema,
   PerpsRetailReceiptSchema,
-  PerpsRetailTriggerBatchSchema,
-  PerpsRetailTwapParentSchema,
+  PerpsRetailTriggerOutcomesSchema,
+  PerpsRetailTwapParentsSchema,
   PerpsRetailTwapReceiptSchema,
   PerpsTwapSchema,
 } from '@polymarket/bindings/perps';
-import { z } from 'zod';
 import {
   RequestRejectedError,
   UnexpectedResponseError,
@@ -28,6 +27,7 @@ import {
   type PlacePerpsPositionTpSlRequest,
   PlacePerpsPositionTpSlRequestSchema,
   type PlacePerpsPositionTpSlResult,
+  positionProtectionResult,
   positionTpSlExitBuy,
   randomClientOrderId,
 } from './actions/trading';
@@ -187,7 +187,7 @@ export async function placeRetailTrailingStop(
   ).getUint32(0);
   const reply = await api.post('/v1/orders/batch', {
     retry: false,
-    schema: PerpsRetailTriggerBatchSchema,
+    schema: PerpsRetailTriggerOutcomesSchema,
     json: {
       request_id: requestId,
       items,
@@ -197,34 +197,7 @@ export async function placeRetailTrailingStop(
           : (BigInt(input.expiresAt) * 1000000n).toString(),
     },
   });
-  if (reply.results.length !== items.length)
-    throw new UnexpectedResponseError(
-      'Incomplete position protection receipt.',
-    );
-  const tpSl: PlacePerpsPositionTpSlResult['tpSl'] = {};
-  for (const [index, item] of reply.results.entries()) {
-    if (item.index !== index)
-      throw new UnexpectedResponseError(
-        'Unexpected position protection receipt index.',
-      );
-    const outcome = item.terminal ?? item;
-    if (item.error || outcome.status !== 'accepted')
-      throw new RequestRejectedError(
-        item.error ??
-          item.terminal?.reject_label ??
-          outcome.status ??
-          'Position protection was refused.',
-        { status: 200 },
-      );
-    if (!outcome.order_id)
-      throw new UnexpectedResponseError(
-        'Missing committed position protection ID.',
-      );
-    if (input.takeProfit && index === 0)
-      tpSl.takeProfit = { orderId: outcome.order_id };
-    else tpSl.stopLoss = { orderId: outcome.order_id };
-  }
-  return { tpSl };
+  return positionProtectionResult(input, reply);
 }
 
 async function fetchParent(
@@ -234,7 +207,7 @@ async function fetchParent(
 ) {
   const parents = await api.get('/v1/account/parents', {
     params: new URLSearchParams({ kind, parent_id: id }),
-    schema: z.array(PerpsRetailParentSchema),
+    schema: PerpsRetailParentsSchema,
   });
   const [parent, duplicate] = parents.filter((row) => row.parent_id === id);
   if (duplicate)
@@ -311,7 +284,7 @@ export async function fetchRetailTwaps(
 ) {
   const parents = await api.get('/v1/account/parents', {
     params: new URLSearchParams({ kind: 'twap' }),
-    schema: z.array(PerpsRetailTwapParentSchema),
+    schema: PerpsRetailTwapParentsSchema,
   });
   const active = parents.filter((parent) => parent.status === 'open');
   const instruments = new Map(

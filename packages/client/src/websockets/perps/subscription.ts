@@ -1,17 +1,14 @@
 import {
-  PerpsBboEventSchema,
   PerpsBookEventSchema,
   PerpsCandleEventSchema,
+  PerpsDisplayEventSchema,
   PerpsInstrumentScalesSchema,
   PerpsMarketControlFrameSchema,
   type PerpsMarketDataEvent,
   type PerpsMarketScale,
-  PerpsStatisticEventSchema,
-  PerpsTickerEventSchema,
   PerpsTradeEventSchema,
 } from '@polymarket/bindings/subscriptions';
 import { invariant, setNonBlockingTimeout } from '@polymarket/types';
-import { z } from 'zod';
 import type {
   PerpsMarketDataSubscription,
   SubscriptionHandle,
@@ -250,7 +247,7 @@ export class PerpsSubscriptionManager
         return;
       }
     }
-    const parsed = DisplayEventSchema.safeParse(message);
+    const parsed = PerpsDisplayEventSchema.safeParse(message);
     if (parsed.success) this.#subscriptions.dispatch(parsed.data);
   }
 
@@ -480,10 +477,4 @@ const pendingCodes = new Set([
   'funding_unavailable',
   'last_unavailable',
   'statistics_pending',
-]);
-
-const DisplayEventSchema = z.union([
-  PerpsBboEventSchema,
-  PerpsTickerEventSchema,
-  PerpsStatisticEventSchema,
 ]);

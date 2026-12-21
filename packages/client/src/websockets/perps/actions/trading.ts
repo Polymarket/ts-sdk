@@ -4,9 +4,10 @@ import {
   toDecimalString,
 } from '@polymarket/bindings';
 import {
+  PerpsBracketOrderAcksSchema,
   PerpsCancelAllOrdersResponseSchema,
   type PerpsCancelOrderResult,
-  PerpsCancelOrderResultSchema,
+  PerpsCancelOrderResultsSchema,
   type PerpsClientOrderId,
   PerpsClientOrderIdSchema,
   PerpsCommandAckSchema,
@@ -20,14 +21,15 @@ import {
   PerpsOrderIdSchema,
   type PerpsPortfolio,
   type PerpsPostOrderAck,
-  PerpsPostOrderAckSchema,
+  PerpsPostOrderAcksSchema,
   PerpsTimeInForce,
   PerpsTpSlKind,
   PerpsTpSlScope,
   type PerpsUpdateLeverageBatchResult,
-  PerpsUpdateLeverageBatchResultSchema,
+  PerpsUpdateLeverageBatchResultsSchema,
   type PerpsUpdateLeverageResult,
   PerpsUpdateLeverageResultSchema,
+  SuccessfulPerpsPostOrderAcksSchema,
 } from '@polymarket/bindings/perps';
 import type {
   PerpsOrderUpdateEvent,
@@ -44,6 +46,7 @@ import {
   makeErrorGuard,
   OperationAbortedError,
   PerpsCancelRetryError,
+  PerpsPartialProtectionError,
   RateLimitError,
   RequestRejectedError,
   SigningError,
@@ -391,7 +394,7 @@ export async function postPerpsOrders(
       ],
       expiresAt: params.expiresAt,
     },
-    z.array(PerpsPostOrderAckSchema),
+    PerpsPostOrderAcksSchema,
   );
   if (results.length !== params.orders.length)
     throw new UnexpectedResponseError(
@@ -727,17 +730,6 @@ const PlacePerpsOrderRequestSchema = z.intersection(
   }),
 ) satisfies z.ZodType<PlacePerpsOrderRequest>;
 
-const SuccessfulPerpsPostOrderAcksSchema = z
-  .array(PerpsPostOrderAckSchema)
-  .min(1)
-  .refine(
-    (acknowledgements) =>
-      acknowledgements.every(
-        (acknowledgement) => acknowledgement.status === 'ok',
-      ),
-    'Expected successful Perps order acknowledgements.',
-  );
-
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
@@ -860,13 +852,7 @@ async function placePerpsOrderWithTpSl(
       op: ['createOrders', orders, PerpsTpSlScope.Order],
       expiresAt: params.expiresAt,
     },
-    z
-      .array(
-        PerpsPostOrderAckSchema.and(
-          z.object({ leg_ids: z.array(PerpsOrderIdSchema) }),
-        ),
-      )
-      .length(1),
+    PerpsBracketOrderAcksSchema,
     isOrderUpdateFor(params.instrumentId, params.clientOrderId),
     matchesPlacementReceipt,
   );
@@ -989,34 +975,46 @@ export async function placePerpsPositionTpSl(
       op: ['createOrders', orders, PerpsTpSlScope.Position],
       expiresAt: params.expiresAt,
     },
-    z.array(PerpsPostOrderAckSchema),
+    PerpsPostOrderAcksSchema,
   );
 
-  for (const acknowledgement of acknowledgements) {
-    if (acknowledgement.status === 'err') {
-      throw new RequestRejectedError(acknowledgement.error, { status: 200 });
-    }
-  }
+  return positionProtectionResult(params, acknowledgements);
+}
 
-  let triggerIndex = 0;
+type ProtectionOutcome =
+  | { status: 'ok'; orderId: PerpsOrderId }
+  | { status: 'err'; error: string };
+
+/** @internal */
+export function positionProtectionResult(
+  request: PlacePerpsPositionTpSlRequest,
+  outcomes: ProtectionOutcome[],
+): PlacePerpsPositionTpSlResult {
+  const legs: ('takeProfit' | 'stopLoss')[] = [];
+  if (request.takeProfit) legs.push('takeProfit');
+  if (request.stopLoss) legs.push('stopLoss');
+  if (outcomes.length !== legs.length)
+    throw new UnexpectedResponseError(
+      'Incomplete position protection receipt.',
+    );
+
   const tpSl: PerpsPlacedTpSlOrders = {};
-  if (params.takeProfit !== undefined) {
-    tpSl.takeProfit = placedOrderFrom(
-      expectPresent(
-        acknowledgements[triggerIndex++],
-        'Expected Perps take-profit acknowledgement.',
-      ),
-    );
-  }
-  if (params.stopLoss !== undefined) {
-    tpSl.stopLoss = placedOrderFrom(
-      expectPresent(
-        acknowledgements[triggerIndex],
-        'Expected Perps stop-loss acknowledgement.',
-      ),
-    );
+  let rejection: { leg: 'takeProfit' | 'stopLoss'; reason: string } | undefined;
+  for (const [index, outcome] of outcomes.entries()) {
+    const leg = expectPresent(legs[index]);
+    if (outcome.status === 'ok') tpSl[leg] = { orderId: outcome.orderId };
+    else rejection ??= { leg, reason: outcome.error };
   }
 
+  if (rejection) {
+    if (tpSl.takeProfit || tpSl.stopLoss)
+      throw new PerpsPartialProtectionError(
+        tpSl,
+        rejection.leg,
+        rejection.reason,
+      );
+    throw new RequestRejectedError(rejection.reason, { status: 200 });
+  }
   return { tpSl };
 }
 
@@ -1182,7 +1180,7 @@ export async function cancelPerpsOrders(
   return retryPerpsOrderCancellations(targets, params, (items) =>
     client.executeCommand(
       { op: [operation, items], expiresAt: params.expiresAt },
-      z.array(PerpsCancelOrderResultSchema),
+      PerpsCancelOrderResultsSchema,
     ),
   );
 }
@@ -1561,7 +1559,7 @@ export async function updatePerpsLeverages(
         ]),
       ],
     },
-    z.array(PerpsUpdateLeverageBatchResultSchema),
+    PerpsUpdateLeverageBatchResultsSchema,
   );
   if (
     results.length !== params.updates.length ||
@@ -1659,16 +1657,6 @@ function matchesPlacementReceipt(
 ): boolean {
   const parent = acks[0];
   return parent?.status === 'ok' && parent.orderId === event.payload.id;
-}
-
-function placedOrderFrom(
-  acknowledgement: PerpsPostOrderAck,
-): PerpsPlacedTpSlOrder {
-  if (acknowledgement.status === 'err') {
-    throw new RequestRejectedError(acknowledgement.error, { status: 200 });
-  }
-
-  return { orderId: acknowledgement.orderId };
 }
 
 /** @internal */
