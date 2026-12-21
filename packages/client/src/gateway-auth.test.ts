@@ -18,12 +18,17 @@ import { login, migrateCredentials } from './actions/identity';
 import {
   BasePublicClient,
   BaseSecureClient,
+  CreateSecureClientError,
   createPublicClient,
   createSecureClient,
 } from './clients';
 import type { ClientCredentials } from './credentials';
 import { forkEnvironmentConfig } from './environments';
-import { RequestRejectedError, TransportError } from './errors';
+import {
+  RequestRejectedError,
+  SignerMismatchError,
+  TransportError,
+} from './errors';
 // biome-ignore lint/style/noRestrictedImports: This test sends requests through the server-only platform key adapter.
 import { builderApiKey, platformApiKey } from './node';
 import { protectRequestErrors } from './request-errors';
@@ -763,11 +768,12 @@ describe('gateway public authentication boundary', () => {
         onRefreshFailed,
         onCredentialsChanged,
       };
-      await expect(
+      const creation =
         mode === 'cookie'
           ? createSecureClient({ ...options, authMode: 'cookie' })
-          : createSecureClient({ ...options, credentials: saved(tokens()) }),
-      ).rejects.toMatchObject({ name: 'UserInputError' });
+          : createSecureClient({ ...options, credentials: saved(tokens()) });
+      await expect(creation).rejects.toBeInstanceOf(SignerMismatchError);
+      await expect(creation).rejects.toSatisfy(CreateSecureClientError.isError);
       expect(paths).toEqual(
         expired
           ? ['/v1/auth/session', '/v1/auth/refresh', '/v1/auth/session']

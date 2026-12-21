@@ -17,9 +17,9 @@ import type { RequestAuthentication } from './AuthenticatedServiceClient';
 import type { CredentialsChanged } from './credentials';
 import {
   RequestRejectedError,
+  SignerMismatchError,
   TransportError,
   UnexpectedResponseError,
-  UserInputError,
 } from './errors';
 import { DEFAULT_REQUEST_TIMEOUT_MS, withAbort } from './request-options';
 import type { ServiceClient } from './ServiceClient';
@@ -170,7 +170,7 @@ async function restoreSession<C extends SessionCredentials>(
   }
 
   if (!isSameEvmAddress(metadata.identity.signer, signer))
-    throw new UserInputError(
+    throw new SignerMismatchError(
       'The saved session belongs to a different signer.',
     );
 

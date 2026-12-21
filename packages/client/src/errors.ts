@@ -39,6 +39,11 @@ export class UserInputError extends PolymarketError {
   }
 }
 
+/** The saved session belongs to a different signer than the one supplied to createSecureClient. */
+export class SignerMismatchError extends PolymarketError {
+  override name = 'SignerMismatchError' as const;
+}
+
 /**
  * Error thrown when pagination would pass the deepest page the service serves
  * for a list.
