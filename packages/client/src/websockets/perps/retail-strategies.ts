@@ -38,7 +38,11 @@ import {
   TwapIdentityRequestSchema,
 } from './actions/twaps';
 
-function units(value: string, decimals: number, maximum: bigint): string {
+export function units(
+  value: string,
+  decimals: number,
+  maximum: bigint,
+): string {
   if (!Number.isInteger(decimals) || decimals < 0 || decimals > 255)
     throw new UnexpectedResponseError('Invalid Perps instrument precision.');
   const [whole, fraction = ''] = value.split('.');
@@ -58,8 +62,7 @@ function units(value: string, decimals: number, maximum: bigint): string {
   return scaled.toString();
 }
 
-export async function startRetailTwap(
-  api: ServiceClient,
+export async function buildTwap(
   request: CreatePerpsTwapRequest,
   resolveInstrument: (
     id: number,
@@ -71,30 +74,40 @@ export async function startRetailTwap(
     value === undefined
       ? undefined
       : units(value, market.priceDecimals, 0x7fffffffffffffffn);
+  return {
+    market_id: params.instrumentId,
+    client_order_id: params.clientOrderId ?? randomClientOrderId(),
+    side: params.side === OrderSide.BUY ? 'buy' : 'sell',
+    total_lots: units(
+      params.quantity,
+      market.quantityDecimals,
+      0xffffffffffffffffn,
+    ),
+    duration_ns: (BigInt(params.durationMs) * 1000000n).toString(),
+    interval_ns:
+      params.intervalMs === undefined
+        ? undefined
+        : (BigInt(params.intervalMs) * 1000000n).toString(),
+    min_price_ticks: ticks(params.minPrice),
+    max_price_ticks: ticks(params.maxPrice),
+    slip_bps: params.slippageBps,
+    reduce_only: params.reduceOnly,
+    randomize: params.randomize,
+    exp: params.expiresAt?.toString(),
+  };
+}
+
+export async function startRetailTwap(
+  api: ServiceClient,
+  request: CreatePerpsTwapRequest,
+  resolveInstrument: (
+    id: number,
+  ) => Promise<Pick<PerpsInstrument, 'priceDecimals' | 'quantityDecimals'>>,
+) {
   const receipt = await api.post('/v1/orders/twap', {
     retry: false,
     schema: PerpsRetailTwapReceiptSchema,
-    json: {
-      market_id: params.instrumentId,
-      client_order_id: params.clientOrderId ?? randomClientOrderId(),
-      side: params.side === OrderSide.BUY ? 'buy' : 'sell',
-      total_lots: units(
-        params.quantity,
-        market.quantityDecimals,
-        0xffffffffffffffffn,
-      ),
-      duration_ns: (BigInt(params.durationMs) * 1000000n).toString(),
-      interval_ns:
-        params.intervalMs === undefined
-          ? undefined
-          : (BigInt(params.intervalMs) * 1000000n).toString(),
-      min_price_ticks: ticks(params.minPrice),
-      max_price_ticks: ticks(params.maxPrice),
-      slip_bps: params.slippageBps,
-      reduce_only: params.reduceOnly,
-      randomize: params.randomize,
-      exp: params.expiresAt?.toString(),
-    },
+    json: await buildTwap(request, resolveInstrument),
   });
   if (!receipt.ok)
     throw new RequestRejectedError(receipt.code, { status: 200 });
@@ -104,26 +117,30 @@ export async function startRetailTwap(
   };
 }
 
+export function buildChase(request: CreatePerpsChaseRequest) {
+  const params = parseUserInput(request, CreatePerpsChaseRequestSchema);
+  return {
+    iid: params.instrumentId,
+    buy: params.side === OrderSide.BUY,
+    qty: params.quantity,
+    lim: params.limitPrice,
+    max_dist: params.maxDistance,
+    max_dist_bps: params.maxDistanceBps,
+    po: params.postOnly,
+    ro: params.reduceOnly,
+    coid: params.clientOrderId ?? randomClientOrderId(),
+    exp: params.expiresAt?.toString(),
+  };
+}
+
 export async function startRetailChase(
   api: ServiceClient,
   request: CreatePerpsChaseRequest,
 ) {
-  const params = parseUserInput(request, CreatePerpsChaseRequestSchema);
   const receipt = await api.post('/v1/trade/chases', {
     retry: false,
     schema: PerpsRetailChaseReceiptSchema,
-    json: {
-      iid: params.instrumentId,
-      buy: params.side === OrderSide.BUY,
-      qty: params.quantity,
-      lim: params.limitPrice,
-      max_dist: params.maxDistance,
-      max_dist_bps: params.maxDistanceBps,
-      po: params.postOnly,
-      ro: params.reduceOnly,
-      coid: params.clientOrderId ?? randomClientOrderId(),
-      exp: params.expiresAt?.toString(),
-    },
+    json: buildChase(request),
   });
   if (!receipt.ok)
     throw new RequestRejectedError(receipt.code, { status: 200 });
@@ -200,7 +217,7 @@ export async function placeRetailTrailingStop(
   return positionProtectionResult(input, reply);
 }
 
-async function fetchParent(
+export async function fetchParent(
   api: ServiceClient,
   kind: 'twap' | 'chase',
   id: string,
@@ -239,7 +256,7 @@ export async function cancelRetailChase(
     throw new RequestRejectedError(receipt.code, { status: 200 });
 }
 
-export async function controlRetailTwap(
+export async function buildTwapControl(
   api: ServiceClient,
   request: PausePerpsTwapRequest,
   action: 'pause' | 'resume' | 'cancel',
@@ -256,6 +273,14 @@ export async function controlRetailTwap(
         client_order_id: randomClientOrderId(),
         action: action === 'pause' ? 2 : 3,
       };
+  return { body, cancel, input };
+}
+export async function controlRetailTwap(
+  api: ServiceClient,
+  request: PausePerpsTwapRequest,
+  action: 'pause' | 'resume' | 'cancel',
+) {
+  const { body, cancel, input } = await buildTwapControl(api, request, action);
   const receipt = await api.post(
     cancel ? '/v1/orders/cancel-parent' : '/v1/orders/twap',
     {

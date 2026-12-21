@@ -333,7 +333,23 @@ const PerpsTpSlPairSchema = z.union([
 
 /** @internal */
 export type PerpsCommandRequest = {
-  op: PerpsSignedOp;
+  batch?: boolean;
+  op:
+    | readonly ['createOrders', readonly RawPerpsOrderInput[], PerpsTpSlScope?]
+    | readonly [
+        'cancelOrders' | 'cancelOrdersCOID',
+        ReadonlyArray<
+          | { iid: PerpsInstrumentId; oid: PerpsOrderId }
+          | { iid: PerpsInstrumentId; coid: PerpsClientOrderId }
+        >,
+      ]
+    | readonly ['cancelAll', readonly PerpsInstrumentId[]]
+    | readonly ['updateLeverage', readonly [PerpsInstrumentId, number, boolean]]
+    | readonly [
+        'updateLeverages',
+        ReadonlyArray<readonly [number, number, boolean]>,
+      ]
+    | readonly ['updateMargin', readonly [PerpsInstrumentId, string]];
   expiresAt?: number;
 };
 
@@ -386,6 +402,7 @@ export async function postPerpsOrders(
   const builderAttribution = client.builderAttribution;
   const results = await client.executeCommand(
     {
+      batch: true,
       op: [
         'createOrders',
         params.orders.map((order) =>
@@ -1369,15 +1386,23 @@ export async function cancelAllOrders(
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export type ArmPerpsAutoCancelRequest = {
-  /**
-   * Unix timestamp in milliseconds at which all open orders are cancelled.
-   * Must be at least five seconds in the future.
-   */
-  cancelAt: number;
-  /** Optional command expiration timestamp in milliseconds. */
-  expiresAt?: number;
-};
+export type ArmPerpsAutoCancelRequest =
+  | {
+      /**
+       * Unix timestamp in milliseconds at which all open orders are cancelled.
+       * Must be at least five seconds in the future.
+       */
+      cancelAt: number;
+      ttlMs?: never;
+      expiresAt?: number;
+    }
+  | {
+      /** Refresh a provisioned account's relative lease for 1,000 to 60,000 milliseconds. */
+      ttlMs: number;
+      cancelAt?: never;
+      /** Optional command expiration timestamp in milliseconds. */
+      expiresAt?: number;
+    };
 
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
@@ -1685,7 +1710,7 @@ function decimalSign(value: string): -1 | 0 | 1 {
   return trimmed.startsWith('-') ? -1 : 1;
 }
 
-type RawPerpsOrderInput = readonly [
+export type RawPerpsOrderInput = readonly [
   PerpsInstrumentId,
   boolean,
   string | undefined,

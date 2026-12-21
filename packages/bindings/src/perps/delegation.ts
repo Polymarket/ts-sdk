@@ -1,6 +1,7 @@
 import type {
   BigIntString,
   Ed25519PrivateKey,
+  Ed25519PublicKey,
   EvmSignature,
   HexString,
   Tagged,
@@ -21,6 +22,12 @@ export type PerpsSessionDelegation = {
   nonce: BigIntString;
   scope: number;
   walletSignature: EvmSignature;
+  /** Owner authorization for the provisioned gateway, saved with the session. */
+  marketMakerGrant?: Readonly<{
+    gatewayPublicKey: Ed25519PublicKey;
+    nonce: BigIntString;
+    walletSignature: EvmSignature;
+  }>;
 };
 
 /** @experimental This API may change in a breaking way in any release, including patch releases. */

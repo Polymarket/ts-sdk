@@ -20,7 +20,7 @@ import type { RetailCredential } from './retail-credentials';
 const leasePath = '/v2/account/lease';
 
 const commandDeadline = z.number().int().positive().optional();
-const arm = z.object({
+const arm = z.strictObject({
   cancelAt: z.number().int().positive().max(18446744073709),
   expiresAt: commandDeadline,
 });
@@ -68,12 +68,14 @@ export function readRetailLease(api: ServiceClient) {
 }
 async function writeLease(
   api: ServiceClient,
-  time: number,
+  terms:
+    | { mode: 'absolute'; time: number }
+    | { mode: 'relative'; ttl_ns: string },
   expiresAt: number | undefined,
 ): Promise<void> {
   const result = await api.patch(leasePath, {
     retry: false,
-    json: { mode: 'absolute', time, exp: expiresAt?.toString() },
+    json: { ...terms, exp: expiresAt?.toString() },
     schema: PerpsRetailReceiptSchema,
   });
   if (!result.ok) throw new RequestRejectedError(result.code, { status: 200 });
@@ -81,14 +83,33 @@ async function writeLease(
 export async function armRetailLease(
   api: ServiceClient,
   request: ArmPerpsAutoCancelRequest,
+  provisioned = false,
 ): Promise<void> {
+  if (provisioned && request?.ttlMs !== undefined) {
+    const input = parseUserInput(
+      request,
+      z.strictObject({
+        ttlMs: z.number().int().min(1000).max(60000),
+        expiresAt: commandDeadline,
+      }),
+    );
+    return writeLease(
+      api,
+      { mode: 'relative', ttl_ns: String(input.ttlMs * 1_000_000) },
+      input.expiresAt,
+    );
+  }
   const input = parseUserInput(request, arm);
   if (input.cancelAt < Date.now() + 5000)
     throw new UserInputError(
       'cancelAt must be at least 5 seconds in the future.',
     );
   try {
-    await writeLease(api, input.cancelAt, input.expiresAt);
+    await writeLease(
+      api,
+      { mode: 'absolute', time: input.cancelAt },
+      input.expiresAt,
+    );
   } catch (error) {
     if (
       error instanceof RequestRejectedError &&
@@ -107,5 +128,5 @@ export function disarmRetailLease(
   request: DisarmPerpsAutoCancelRequest = {},
 ): Promise<void> {
   const input = parseUserInput(request, disarm);
-  return writeLease(api, 0, input.expiresAt);
+  return writeLease(api, { mode: 'absolute', time: 0 }, input.expiresAt);
 }

@@ -979,6 +979,7 @@ const DEFAULT_PERPS_CREDENTIAL_EXPIRES_IN = 7 * 24 * 60 * 60 * 1000;
 const CreatePerpsSessionRequestSchema = z.strictObject({
   builderAttribution: EvmAddressSchema.optional(),
   includeBuilderFills: z.boolean().optional(),
+  cancelOnDisconnect: z.boolean().optional(),
   expiresIn: z
     .number()
     .int()
@@ -989,6 +990,7 @@ const CreatePerpsSessionRequestSchema = z.strictObject({
 const ResumePerpsSessionRequestSchema = z.strictObject({
   builderAttribution: EvmAddressSchema.optional(),
   includeBuilderFills: z.boolean().optional(),
+  cancelOnDisconnect: z.boolean().optional(),
   credentials: z.unknown(),
 }) satisfies z.ZodType<ResumePerpsSessionRequest>;
 
@@ -1005,6 +1007,8 @@ export type CreatePerpsSessionRequest = {
   builderAttribution?: string;
   /** Include builder receipts for this authenticated account in the session iterator. */
   includeBuilderFills?: boolean;
+  /** Request cancellation of orders attributed to this connection on disconnect, including intentional close. Provisioned gateways only. Defaults to false. */
+  cancelOnDisconnect?: boolean;
   /** Delegated credential lifetime in milliseconds. */
   expiresIn?: number;
 };
@@ -1016,6 +1020,8 @@ export type ResumePerpsSessionRequest = {
   builderAttribution?: string;
   /** Include builder receipts for this authenticated account in the session iterator. */
   includeBuilderFills?: boolean;
+  /** Request cancellation of orders attributed to this connection on disconnect, including intentional close. Provisioned gateways only. Defaults to false. */
+  cancelOnDisconnect?: boolean;
   /** Existing delegated Perps credentials to validate and resume. */
   credentials: unknown;
 };
@@ -1188,13 +1194,16 @@ export const WithdrawFromPerpsError = makeErrorGuard(
  * longer credential lifetime, or pass existing credentials to validate and
  * resume a previous session.
  *
+ * A provisioned gateway requires an additional wallet signature on first open.
+ * Save `session.credentials` to reuse the grant for that gateway.
+ *
  * Pass `builderAttribution` to select a builder for new orders and TP/SL exits.
  * Opening or resuming checks builder availability and uses the lower of the
  * builder cap and the trader's saved approved maximum. Missing approval counts
  * as zero. A zero effective fee disables attribution without failing setup.
  * Approve a maximum explicitly with `session.approveBuilderFee({ maxFeeRate })`.
  * The builder address defaults to the session's selected builder.
- * Opening a session never grants consent. Approval remains valid until revoked
+ * Opening a session never grants builder approval. Approval remains valid until revoked
  * or replaced and does not need to be repeated for each session.
  * Set `includeBuilderFills` to receive builder receipts through the session iterator.
  *
@@ -1210,9 +1219,18 @@ export async function openPerpsSession(
   const params = parseUserInput(request, OpenPerpsSessionRequestSchema);
   if (!client.environment.perps.orderWs) {
     throw new UserInputError(
-      'Configure perps.orderWs to open a retail session.',
+      'Configure perps.orderWs to open a Perps session.',
     );
   }
+  const { provisioned, orderWs } = client.environment.perps;
+  if (params.cancelOnDisconnect && !provisioned)
+    throw new UserInputError(
+      'Cancel on disconnect requires a provisioned gateway.',
+    );
+  if (provisioned && !/^wss:\/\//i.test(orderWs))
+    throw new UserInputError(
+      'A provisioned gateway requires a secure WebSocket URL.',
+    );
   const credential = await openRetailCredential(
     client.perps,
     client.signer,
@@ -1225,6 +1243,12 @@ export async function openPerpsSession(
     params.builderAttribution,
     approvePerpsBuilderFee.bind(null, client),
     params.includeBuilderFills,
+    provisioned
+      ? {
+          signer: client.signer,
+          cancelOnDisconnect: params.cancelOnDisconnect ?? false,
+        }
+      : undefined,
   );
 }
 

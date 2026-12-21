@@ -37,8 +37,10 @@ export type CombosEndpoints = RestEndpoint &
  */
 export type PerpsEndpoints = RestEndpoint & {
   accountWs: string;
-  /** Supply the retail order endpoint for the deployment. */
+  /** Supply the order endpoint for the deployment. */
   orderWs?: string;
+  /** Use the provisioned market-maker gateway for order entry. */
+  provisioned?: boolean;
 };
 
 export type EnvironmentContracts = {
