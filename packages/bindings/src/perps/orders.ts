@@ -199,13 +199,15 @@ export type PerpsCommandAck = z.infer<typeof PerpsCommandAckSchema>;
  */
 export const PerpsPostOrderAckSchema = z
   .object({
-    status: PerpsCommandStatusSchema,
+    status: PerpsCommandStatusSchema.or(z.literal('unknown')),
     oid: PerpsOrderIdSchema.optional(),
     coid: PerpsClientOrderIdSchema.optional(),
     error: z.string().optional(),
     builder: PerpsBuilderTermsSchema.optional(),
   })
   .transform((ack, ctx) => {
+    if (ack.status === 'unknown')
+      return { status: ack.status, clientOrderId: ack.coid };
     if (ack.status === 'err') {
       return {
         status: 'err' as const,
@@ -251,8 +253,15 @@ export const PerpsCancelOrderResultSchema = z
       oid: PerpsOrderIdSchema.optional(),
       coid: PerpsClientOrderIdSchema.optional(),
     }),
+    z.object({
+      status: z.literal('unknown'),
+      oid: PerpsOrderIdSchema.optional(),
+      coid: PerpsClientOrderIdSchema.optional(),
+    }),
   ])
   .transform((ack) => {
+    if (ack.status === 'unknown')
+      return { status: ack.status, orderId: ack.oid, clientOrderId: ack.coid };
     if (ack.status === 'err') {
       return {
         status: 'err' as const,
@@ -348,6 +357,15 @@ export type PerpsUpdateLeverageRejection = z.infer<
 export const PerpsUpdateLeverageBatchResultSchema = z.union([
   PerpsUpdateLeverageResultSchema,
   PerpsUpdateLeverageRejectionSchema,
+  z
+    .object({
+      status: z.literal('unknown'),
+      instrument_id: PerpsInstrumentIdSchema,
+    })
+    .transform((result) => ({
+      status: result.status,
+      instrumentId: result.instrument_id,
+    })),
 ]);
 
 /**

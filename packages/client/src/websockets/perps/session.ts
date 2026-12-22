@@ -1019,6 +1019,7 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
 
   /**
    * Posts one or more Perps orders and returns queue-entry acknowledgements.
+   * Reconcile orders with status `unknown` before resubmitting them.
    *
    * @remarks
    * This is a low-level method. Most SDK consumers should prefer `placeOrder`.
@@ -1069,6 +1070,7 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
 
   /**
    * Cancels one Perps order and returns the cancel result.
+   * An `unknown` outcome requires reconciliation before retrying.
    *
    * @remarks
    * The SDK retries only `order_in_flight` rejections with bounded exponential
@@ -1095,6 +1097,7 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
 
   /**
    * Cancels one or more Perps orders and returns one result per requested order.
+   * The SDK never retries `unknown` results. Check those orders before retrying.
    *
    * @remarks
    * The SDK retries only orders rejected with `order_in_flight`; terminal
@@ -1225,7 +1228,8 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
    * @remarks
    * The batch must contain one to 100 unique instruments. Updates are
    * processed sequentially and are not atomic. Results preserve request
-   * order. Per-instrument rejections, including `internal_error`, are returned
+   * order. Check instruments with status `unknown` before retrying.
+   * Per-instrument rejections, including `internal_error`, are returned
    * as data; `internal_error` may represent an unknown application outcome for
    * that instrument. A whole-request `internal_error` also has an unknown
    * application outcome; reconcile account state before retrying the batch.

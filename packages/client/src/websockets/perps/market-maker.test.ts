@@ -8,7 +8,7 @@ import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { createSecureClient } from '../../clients';
 import { forkEnvironmentConfig } from '../../environments';
-import { UserInputError } from '../../errors';
+import { TransportError, UserInputError } from '../../errors';
 import { privateKey } from '../../viem';
 import { RetailCredential } from './retail-credentials';
 import { vector } from './retail-proof-vector.fixture';
@@ -89,17 +89,12 @@ it('reproduces the gateway hello and refuses a different gateway on resume', asy
   ).rejects.toThrow(UserInputError);
 });
 
-it('opens a provisioned session, trades over the gateway, refreshes a lease and reuses both grants', async () => {
+async function setupProvisionedClient() {
   const signer = privateKey(`0x${'41'.repeat(32)}`);
   const wallet = await signer.getAddress();
   const sign = vi.spyOn(signer, 'signTypedData');
   const feed = mockAccountSocket(server, accountWs);
 
-  const orderId = '18446744073709551615';
-  const hellos: string[] = [];
-  const leases: unknown[] = [];
-  let disconnect = () => {};
-  let requireResync = () => {};
   server.use(
     http.get(`${clob}/auth/api-keys`, () =>
       HttpResponse.json({ apiKeys: ['key'] }),
@@ -114,6 +109,33 @@ it('opens a provisioned session, trades over the gateway, refreshes a lease and 
         { instrument_id: 7, price_decimals: 2, quantity_decimals: 4 },
       ]),
     ),
+  );
+  const client = await createSecureClient({
+    environment: forkEnvironmentConfig({
+      name: 'offline',
+      perps: { rest, accountWs, orderWs, provisioned: true },
+      clob: { rest: clob },
+    }),
+    signer,
+    wallet,
+    credentials: {
+      key: ApiKeySchema.parse('key'),
+      passphrase: 'passphrase',
+      secret: 'c2VjcmV0',
+    },
+  });
+
+  return { client, feed, sign };
+}
+
+it('opens a provisioned session, trades over the gateway, refreshes a lease and reuses both grants', async () => {
+  const { client, feed, sign } = await setupProvisionedClient();
+  const orderId = '18446744073709551615';
+  const hellos: string[] = [];
+  const leases: unknown[] = [];
+  let disconnect = () => {};
+  let requireResync = () => {};
+  server.use(
     http.patch(`${rest}/v2/account/lease`, async ({ request }) => {
       leases.push(await request.json());
       return HttpResponse.json({ ok: true, wal_sequence: '2' });
@@ -293,21 +315,6 @@ it('opens a provisioned session, trades over the gateway, refreshes a lease and 
       });
     }),
   );
-  const client = await createSecureClient({
-    environment: forkEnvironmentConfig({
-      name: 'offline',
-      perps: { rest, accountWs, orderWs, provisioned: true },
-      clob: { rest: clob },
-    }),
-    signer,
-    wallet,
-    credentials: {
-      key: ApiKeySchema.parse('key'),
-      passphrase: 'passphrase',
-      secret: 'c2VjcmV0',
-    },
-  });
-
   const first = await client.openPerpsSession({ cancelOnDisconnect: true });
   const saved = JSON.parse(JSON.stringify(first.credentials));
   const signed = sign.mock.calls.length;
@@ -418,3 +425,124 @@ it('opens a provisioned session, trades over the gateway, refreshes a lease and 
     await second.close();
   }
 }, 15000);
+
+it('preserves accepted, uncertain and refused items in request order across gateway batches', async () => {
+  const { client } = await setupProvisionedClient();
+  const orderId = '18446744073709551615';
+  const clientOrderId = 'ab'.repeat(16);
+  const uncertain = { index: 1, error: 'outcome_unknown', retryable: false };
+  const unsent = { index: 2, error: 'not_sent', retryable: false };
+  const accepted = {
+    index: 0,
+    terminal: { status: 'accepted', order_id: orderId },
+  };
+  const cancellations: unknown[] = [];
+  server.use(
+    ws.link(orderWs).addEventListener('connection', ({ client }) => {
+      const send = (message: object) => client.send(JSON.stringify(message));
+      send({
+        type: 'hello_challenge',
+        version: 1,
+        challenge: '01'.repeat(32),
+        gateway_public_keys: [gatewayKey],
+      });
+      client.addEventListener('message', (event) => {
+        const { type, request_id, items, args, features } = JSON.parse(
+          String(event.data),
+        );
+        const reply = (results: object[]) =>
+          send({ type: 'batch_result', request_id, results });
+        switch (type) {
+          case 'hello':
+            send({ type: 'hello_ack', version: 1, account_id: 7, features });
+            break;
+          case 'batch_place':
+            reply([unsent, accepted, uncertain]);
+            break;
+          case 'batch_cancel':
+            cancellations.push(items);
+            if (items.length === 1)
+              reply([
+                { index: 0, terminal: { status: 'accepted', order_id: '3' } },
+              ]);
+            else
+              reply([
+                uncertain,
+                {
+                  index: 2,
+                  terminal: {
+                    status: 'session_rejected',
+                    reject_label: 'order_in_flight',
+                  },
+                },
+                accepted,
+                { index: 3, error: 'not_sent' },
+              ]);
+            break;
+          case 'updateLeverages':
+            reply(
+              args.length === 1
+                ? [{ ...uncertain, index: 0 }]
+                : [unsent, uncertain, { index: 0, status: 'accepted' }],
+            );
+            break;
+          default:
+            throw new Error(type);
+        }
+      });
+    }),
+  );
+  const session = await client.openPerpsSession();
+  try {
+    const input = {
+      instrumentId: 7,
+      side: OrderSide.BUY,
+      price: '123.45',
+      quantity: '1',
+      timeInForce: PerpsTimeInForce.GTC,
+    } as const;
+    expect(
+      await session.postOrders({
+        orders: [input, { ...input, clientOrderId }, input],
+      }),
+    ).toEqual([
+      { status: 'ok', orderId },
+      { status: 'unknown', clientOrderId },
+      { status: 'err', error: 'not_sent' },
+    ]);
+    expect(
+      await session.cancelOrders({
+        orders: [orderId, '2', '3', '4'].map((orderId) => ({
+          instrumentId: 7,
+          orderId,
+        })),
+      }),
+    ).toEqual([
+      { status: 'ok', orderId },
+      { status: 'unknown', orderId: '2' },
+      { status: 'ok', orderId: '3' },
+      { status: 'err', orderId: '4', error: 'not_sent' },
+    ]);
+    expect(cancellations).toHaveLength(2);
+    expect(cancellations[1]).toEqual([{ market_id: 7, order_id: '3' }]);
+    const update = { instrumentId: 7, leverage: 2, crossMargin: false };
+    expect(
+      await session.updateLeverages({
+        updates: [
+          update,
+          { ...update, instrumentId: 8 },
+          { ...update, instrumentId: 9 },
+        ],
+      }),
+    ).toEqual([
+      { status: 'ok', ...update },
+      { status: 'unknown', instrumentId: 8 },
+      { status: 'err', instrumentId: 9, error: 'not_sent' },
+    ]);
+    await expect(session.updateLeverage(update)).rejects.toThrow(
+      TransportError,
+    );
+  } finally {
+    await session.close();
+  }
+});

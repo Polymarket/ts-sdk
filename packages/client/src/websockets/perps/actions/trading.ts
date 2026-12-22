@@ -999,6 +999,7 @@ export async function placePerpsPositionTpSl(
 }
 
 type ProtectionOutcome =
+  | { status: 'unknown' }
   | { status: 'ok'; orderId: PerpsOrderId }
   | { status: 'err'; error: string };
 
@@ -1019,6 +1020,11 @@ export function positionProtectionResult(
   let rejection: { leg: 'takeProfit' | 'stopLoss'; reason: string } | undefined;
   for (const [index, outcome] of outcomes.entries()) {
     const leg = expectPresent(legs[index]);
+    if (outcome.status === 'unknown')
+      throw new TransportError(
+        'Position protection outcome unknown. Reconcile open orders before retrying.',
+        { cause: outcomes },
+      );
     if (outcome.status === 'ok') tpSl[leg] = { orderId: outcome.orderId };
     else rejection ??= { leg, reason: outcome.error };
   }
@@ -1557,7 +1563,8 @@ export const UpdatePerpsLeveragesError = makeErrorGuard(
  *
  * @remarks
  * Updates are processed sequentially and are not atomic. Results preserve
- * request order. Per-instrument rejections, including `internal_error`, are
+ * request order. Reconcile any `unknown` items before retrying.
+ * Per-instrument rejections, including `internal_error`, are
  * returned as data; `internal_error` may represent an unknown application
  * outcome for that instrument. A whole-request `internal_error` also has an
  * unknown application outcome; reconcile account state before retrying the

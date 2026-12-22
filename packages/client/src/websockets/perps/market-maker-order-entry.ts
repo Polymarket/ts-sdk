@@ -4,7 +4,11 @@ import {
   PerpsTwapIdSchema,
 } from '@polymarket/bindings/perps';
 import type { z } from 'zod';
-import { RequestRejectedError, UnexpectedResponseError } from '../../errors';
+import {
+  RequestRejectedError,
+  TransportError,
+  UnexpectedResponseError,
+} from '../../errors';
 import { parseUserInput } from '../../input';
 import {
   type CancelPerpsChaseRequest,
@@ -167,6 +171,8 @@ export class MarketMakerOrderEntry extends PerpsOrderEntry {
       )
         return invalid();
       const coid = item.client_order_id ?? client_order_id;
+      if (error === 'outcome_unknown')
+        return { status: 'unknown', oid: item.order_id, coid };
       if (error !== undefined || terminal?.status !== 'accepted') {
         if (!error && !terminal) return invalid();
         return {
@@ -278,6 +284,13 @@ export class MarketMakerOrderEntry extends PerpsOrderEntry {
           ({ index, status, error, outcome_code }) => {
             const [instrument_id, leverage, cross] =
               updates[index] ?? invalid();
+            if (error === 'outcome_unknown') {
+              if (type === 'updateLeverage')
+                throw new TransportError(
+                  'Leverage update outcome unknown. Check the instrument before retrying.',
+                );
+              return { status: 'unknown', instrument_id };
+            }
             if (status === 'accepted')
               return { status: 'ok', instrument_id, leverage, cross };
             if (!status && !error) return invalid();
