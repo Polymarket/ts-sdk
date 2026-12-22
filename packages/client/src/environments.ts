@@ -35,7 +35,11 @@ export type CombosEndpoints = RestEndpoint &
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export type PerpsEndpoints = RestEndpoint & WebSocketEndpoint;
+export type PerpsEndpoints = RestEndpoint & {
+  accountWs: string;
+  /** Supply the retail order endpoint for the deployment. */
+  orderWs?: string;
+};
 
 export type EnvironmentContracts = {
   collateralToken: EvmAddress;
@@ -116,7 +120,8 @@ export type EnvironmentConfigFork = {
     builderGateway?: Partial<RestEndpoint>;
     collateralReturn?: Partial<RestEndpoint>;
   };
-  perps?: EnvironmentConfigForkEndpoint;
+  /** @experimental This API may change in a breaking way in any release, including patch releases. */
+  perps?: Partial<PerpsEndpoints>;
   realtime?: Partial<WebSocketEndpoint>;
   sports?: Partial<WebSocketEndpoint>;
   relayerMaxPolls?: number;
@@ -223,7 +228,7 @@ export const production: EnvironmentConfig = {
   },
   perps: {
     rest: 'https://api.perpetuals.polymarket.com',
-    ws: 'wss://ws.perpetuals.polymarket.com/v1/ws',
+    accountWs: 'wss://ws.perpetuals.polymarket.com/v1/ws',
   },
   realtime: { ws: 'wss://ws-live-v2.polymarket.com/ws' },
   sports: { ws: 'wss://sports-api.polymarket.com/ws' },
@@ -272,7 +277,11 @@ export function forkEnvironmentConfig(
         fork.combos?.collateralReturn,
       ),
     },
-    perps: forkRestWebSocketEndpoint(base.perps, fork.perps),
+    perps: {
+      ...base.perps,
+      ...fork.perps,
+      headers: forkHeaders(base.perps.headers, fork.perps?.headers),
+    },
     realtime: forkWebSocketEndpoint(base.realtime, fork.realtime),
     sports: forkWebSocketEndpoint(base.sports, fork.sports),
   };

@@ -4,6 +4,8 @@ import {
   type PerpsInstrumentId,
   PerpsInstrumentIdSchema,
   PerpsSide,
+  type PerpsTradeId,
+  PerpsTradeIdSchema,
 } from './common';
 
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
@@ -88,16 +90,9 @@ export const PerpsPositionSnapshotSchema = z
  * @experimental This API may change in a breaking way in any release, including patch releases. */
 export type PerpsPositionSnapshot = z.infer<typeof PerpsPositionSnapshotSchema>;
 
-const TradeIdSchema = z
-  .string()
-  .regex(/^(0|[1-9][0-9]{0,19})$/)
-  .refine(
-    (value) =>
-      /^[0-9]{1,20}$/.test(value) && BigInt(value) <= 18446744073709551615n,
-  );
 const IdentitySchema = z.object({
   instrument_id: PerpsInstrumentIdSchema,
-  trade_id: TradeIdSchema.optional(),
+  trade_id: PerpsTradeIdSchema.optional(),
 });
 const ResultSchema = z
   .discriminatedUnion('status', [
@@ -124,13 +119,13 @@ const ResultSchema = z
 export type PerpsPositionSnapshotResult =
   | {
       instrumentId: PerpsInstrumentId;
-      tradeId?: string;
+      tradeId?: PerpsTradeId;
       status: PerpsPositionSnapshotStatus.Ok;
       snapshot: PerpsPositionSnapshot;
     }
   | {
       instrumentId: PerpsInstrumentId;
-      tradeId?: string;
+      tradeId?: PerpsTradeId;
       status: Exclude<
         PerpsPositionSnapshotStatus,
         PerpsPositionSnapshotStatus.Ok

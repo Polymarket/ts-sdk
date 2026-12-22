@@ -1,5 +1,3 @@
-import type { PerpsCredentials } from '@polymarket/bindings/perps';
-import { expectEvmAddress, expectPrivateKey } from '@polymarket/types';
 import { ws } from 'msw';
 import { setupServer } from 'msw/node';
 import {
@@ -13,18 +11,11 @@ import {
 } from 'vitest';
 import { production } from '../../environments';
 import { PerpsSessionManager } from './manager';
+import { credential, mockAccountSocket, owner } from './retail-test-fixture';
 
-const perps = ws.link(production.perps.ws);
+const orderWs = 'wss://orders.example/v1/orders/ws';
+const perps = ws.link(orderWs);
 const server = setupServer();
-
-const credentials = {
-  expiresAt: Date.now() + 30 * 60_000,
-  privateKey: expectPrivateKey(
-    '0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
-  ),
-  proxy: expectEvmAddress('0x0000000000000000000000000000000000000001'),
-  secret: 'secret',
-} satisfies PerpsCredentials;
 
 describe('PerpsSessionManager', () => {
   beforeAll(() => {
@@ -32,6 +23,7 @@ describe('PerpsSessionManager', () => {
   });
 
   beforeEach(() => {
+    mockAccountSocket(server);
     mockSuccessfulSession();
   });
 
@@ -45,13 +37,14 @@ describe('PerpsSessionManager', () => {
 
   it('connects sessions through the manager lifecycle', async () => {
     const manager = new PerpsSessionManager({
-      chainId: production.chainId,
       restUrl: production.perps.rest,
-      wsUrl: production.perps.ws,
+      accountWs: production.perps.accountWs,
+      orderWs,
+      owner,
     });
-    const session = await manager.connect(credentials);
+    const session = await manager.connect(credential);
 
-    expect(session.credentials).toBe(credentials);
+    expect(session.credentials).toBe(credential.credentials);
 
     await manager.shutdown();
     expect(session.closed).toBe(true);
@@ -59,18 +52,20 @@ describe('PerpsSessionManager', () => {
 
   it('closes sessions that finish connecting after manager close starts', async () => {
     server.resetHandlers();
+    mockAccountSocket(server);
     const connection = mockDelayedAuthSession();
     const manager = new PerpsSessionManager({
-      chainId: production.chainId,
       restUrl: production.perps.rest,
-      wsUrl: production.perps.ws,
+      accountWs: production.perps.accountWs,
+      orderWs,
+      owner,
     });
 
-    const connect = manager.connect(credentials);
+    const connect = manager.connect(credential);
     await connection.waitForAuthFrame;
     const shutdown = manager.shutdown();
 
-    await expect(manager.connect(credentials)).rejects.toThrow(
+    await expect(manager.connect(credential)).rejects.toThrow(
       'Perps session manager has been shut down.',
     );
     connection.resolveAuth();
@@ -82,14 +77,15 @@ describe('PerpsSessionManager', () => {
 
   it('rejects new sessions after manager close finishes', async () => {
     const manager = new PerpsSessionManager({
-      chainId: production.chainId,
       restUrl: production.perps.rest,
-      wsUrl: production.perps.ws,
+      accountWs: production.perps.accountWs,
+      orderWs,
+      owner,
     });
 
     await manager.shutdown();
 
-    await expect(manager.connect(credentials)).rejects.toThrow(
+    await expect(manager.connect(credential)).rejects.toThrow(
       'Perps session manager has been shut down.',
     );
   });

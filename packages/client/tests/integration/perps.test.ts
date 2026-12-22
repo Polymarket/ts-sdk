@@ -10,7 +10,6 @@ import {
   OrderSide,
   PerpsTimeInForce,
   RequestRejectedError,
-  TransferPerpsCollateralError,
   UserInputError,
 } from '@polymarket/client';
 import { expectNonEmptyArray } from '@polymarket/types';
@@ -35,31 +34,8 @@ const [ticker] = await publicClient
   .then(expectNonEmptyArray);
 
 describe('Perps integration', () => {
-  it('rejects malformed and self-transfer recipients before signing or sending', async ({
-    secureClientWithDepositWallet: client,
-  }) => {
-    const signing = vi.spyOn(client.signer, 'signTypedData');
-    const sending = vi.spyOn(globalThis, 'fetch');
-
-    try {
-      for (const recipient of ['not-an-address', client.account.signer]) {
-        await expect(
-          client.transferPerpsCollateral({ amount: '1', recipient }),
-        ).rejects.toSatisfy(
-          (error: unknown) =>
-            error instanceof UserInputError &&
-            TransferPerpsCollateralError.isError(error),
-        );
-      }
-      expect(signing).not.toHaveBeenCalled();
-      expect(sending).not.toHaveBeenCalled();
-    } finally {
-      signing.mockRestore();
-      sending.mockRestore();
-    }
-  });
-
-  it.runIf(runMeteredTests)(
+  // Staging trading accounts are funded directly.
+  it.skip(
     'deposits and withdraws the same Perps amount',
     async ({ secureClientWithDepositWallet }) => {
       const approval = await secureClientWithDepositWallet.approveErc20({
@@ -109,13 +85,14 @@ describe('Perps integration', () => {
       const startedAt = Date.now();
       const session = await secureClientWithDepositWallet.openPerpsSession();
 
-      expect(session.credentials.proxy).toMatch(/^0x[0-9a-f]{40}$/i);
+      expect(session.credentials.accountId).toBeGreaterThan(0);
       expect(session.credentials.privateKey).toMatch(/^0x[0-9a-f]{64}$/i);
-      expect(session.credentials.secret).toEqual(expect.any(String));
-      expect(session.credentials.expiresAt).toBeGreaterThanOrEqual(
+      expect(session.credentials.walletSignature).toMatch(/^0x[0-9a-f]{130}$/i);
+      const expiresAtUnixMs = Date.parse(session.credentials.expiresAt);
+      expect(expiresAtUnixMs).toBeGreaterThanOrEqual(
         startedAt + DEFAULT_PERPS_CREDENTIAL_EXPIRES_IN,
       );
-      expect(session.credentials.expiresAt).toBeLessThanOrEqual(
+      expect(expiresAtUnixMs).toBeLessThanOrEqual(
         Date.now() + DEFAULT_PERPS_CREDENTIAL_EXPIRES_IN,
       );
 
@@ -141,7 +118,10 @@ describe('Perps integration', () => {
           timeInForce: PerpsTimeInForce.GTC,
         });
 
-        const cancelResult = await session.cancelOrder({ orderId: order.id });
+        const cancelResult = await session.cancelOrder({
+          instrumentId: order.instrumentId,
+          orderId: order.id,
+        });
         expect(cancelResult.status).toBe('ok');
       } finally {
         await session.close();
@@ -191,7 +171,14 @@ describe('Perps integration', () => {
         );
       } finally {
         if (orderIds.length > 0) {
-          await session.cancelOrders({ orderIds }).catch(() => undefined);
+          await session
+            .cancelOrders({
+              orders: orderIds.map((orderId) => ({
+                instrumentId: instrument.id,
+                orderId,
+              })),
+            })
+            .catch(() => undefined);
         }
         await session.close();
       }
@@ -230,10 +217,11 @@ describe('Perps integration', () => {
           },
         });
 
-        expect(result.tpSl.takeProfit?.orderId).toEqual(expect.any(Number));
-        expect(result.tpSl.stopLoss?.orderId).toEqual(expect.any(Number));
+        expect(result.tpSl.takeProfit?.orderId).toEqual(expect.any(String));
+        expect(result.tpSl.stopLoss?.orderId).toEqual(expect.any(String));
 
         const cancelResult = await session.cancelOrder({
+          instrumentId: result.order.instrumentId,
           orderId: result.order.id,
         });
         expect(cancelResult.status).toBe('ok');
@@ -331,7 +319,7 @@ describe('Perps integration', () => {
             await session.close();
           } finally {
             await secureClientWithDepositWallet.revokePerpsCredentials({
-              proxy: session.credentials.proxy,
+              credentials: session.credentials,
             });
           }
         }
@@ -374,7 +362,7 @@ describe('Perps integration', () => {
       await session.close();
 
       await secureClientWithDepositWallet.revokePerpsCredentials({
-        proxy: credentials.proxy,
+        credentials,
       });
 
       await expect(
@@ -384,7 +372,7 @@ describe('Perps integration', () => {
   );
 
   it.runIf(runMeteredTests)(
-    'rejects delegated Perps credentials with an invalid secret',
+    'rejects a malformed saved delegation',
     async ({ secureClientWithDepositWallet }) => {
       const session = await secureClientWithDepositWallet.openPerpsSession({
         expiresIn: 30 * 60_000,
@@ -395,10 +383,10 @@ describe('Perps integration', () => {
           secureClientWithDepositWallet.openPerpsSession({
             credentials: {
               ...session.credentials,
-              secret: 'invalid-secret',
+              walletSignature: 'invalid',
             },
           }),
-        ).rejects.toBeInstanceOf(RequestRejectedError);
+        ).rejects.toBeInstanceOf(UserInputError);
       } finally {
         await session.close();
       }

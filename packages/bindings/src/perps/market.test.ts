@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { PerpsMarketDataEventSchema } from '../subscriptions/perps';
 import {
   FetchPerpsFeesResponseSchema,
   FetchPerpsInstrumentsResponseSchema,
@@ -8,7 +7,6 @@ import {
   PerpsInstrumentSchema,
   PerpsInstrumentSettlementSchema,
   PerpsPublicTradeSchema,
-  PerpsPublicTradeUpdateSchema,
 } from './market';
 
 const txHash = `0x${'1'.repeat(64)}`;
@@ -36,7 +34,7 @@ const baseInstrument = {
   close_only: true,
   display_symbol: 'BTC-USD',
   settlement: {
-    sequence: Number.MAX_SAFE_INTEGER,
+    sequence: '18446744073709551615',
     timestamp: 1751500000001,
     price: '9007199254740993.00000001',
     insurance_debit: '0.000000000000000001',
@@ -57,6 +55,24 @@ const baseInstrument = {
 };
 
 describe('PerpsInstrumentSchema', () => {
+  it('preserves null order caps for an uncapped instrument', () => {
+    const instrument = PerpsInstrumentSchema.parse({
+      ...baseInstrument,
+      max_limit_notional: null,
+      max_market_notional: null,
+    });
+    expect(instrument.maxLimitNotional).toBeNull();
+    expect(instrument.maxMarketNotional).toBeNull();
+  });
+
+  it.each([
+    'max_limit_notional',
+    'max_market_notional',
+  ] as const)('requires the %s field', (field) => {
+    const { [field]: _cap, ...missing } = baseInstrument;
+    expect(PerpsInstrumentSchema.safeParse(missing).success).toBe(false);
+  });
+
   it.each([
     'equity',
     'commodity',
@@ -185,7 +201,7 @@ describe('PerpsInstrumentSchema', () => {
       closeOnly: true,
       displaySymbol: 'BTC-USD',
       settlement: {
-        sequence: Number.MAX_SAFE_INTEGER,
+        sequence: '18446744073709551615',
         timestamp: 1751500000001,
         price: '9007199254740993.00000001',
         insuranceDebit: '0.000000000000000001',
@@ -265,7 +281,7 @@ describe('PerpsFeeScheduleEntrySchema', () => {
 describe('PerpsPublicTradeSchema', () => {
   it('normalizes placeholder hashes to undefined', () => {
     const trade = PerpsPublicTradeSchema.parse({
-      trade_id: 1,
+      trade_id: '1',
       instrument_id: 6,
       side: 'long',
       price: '1',
@@ -279,7 +295,7 @@ describe('PerpsPublicTradeSchema', () => {
 
   it('preserves valid transaction hashes', () => {
     const trade = PerpsPublicTradeSchema.parse({
-      trade_id: 1,
+      trade_id: '1',
       instrument_id: 6,
       side: 'long',
       price: '1',
@@ -292,30 +308,14 @@ describe('PerpsPublicTradeSchema', () => {
   });
 });
 
-describe('PerpsPublicTradeUpdateSchema', () => {
-  it('normalizes compact placeholder hashes to undefined', () => {
-    const trade = PerpsPublicTradeUpdateSchema.parse({
-      tid: 1,
-      iid: 6,
-      side: 'long',
-      p: '1',
-      qty: '2',
-      ts: 1_700_000_000_000,
-      hash: '0x',
-    });
-
-    expect(trade.hash).toBeUndefined();
-  });
-});
-
 describe('public settlement trades', () => {
   it.each([
     {},
     { settlement: false },
     { settlement: true },
-  ])('preserves REST and WS flags: %j', (metadata) => {
+  ])('preserves settlement flags: %j', (metadata) => {
     const expanded = PerpsPublicTradeSchema.parse({
-      trade_id: 3,
+      trade_id: '3',
       instrument_id: 1,
       side: 'long',
       price: '123.000000000000000001',
@@ -324,17 +324,6 @@ describe('public settlement trades', () => {
       hash: '0x',
       ...metadata,
     });
-    const compact = PerpsPublicTradeUpdateSchema.parse({
-      tid: 3,
-      iid: 1,
-      side: 'long',
-      p: '123.000000000000000001',
-      qty: '2',
-      ts: 1751500000001,
-      hash: '0x',
-      ...metadata,
-    });
-    expect(expanded).toEqual(compact);
     expect(expanded.settlement).toBe(metadata.settlement ?? false);
     expect(expanded.price).toBe('123.000000000000000001');
   });
@@ -362,62 +351,5 @@ describe('legacy instrument metadata and sequence precision', () => {
         sequence: Number.MAX_SAFE_INTEGER + 1,
       }),
     ).toThrow();
-  });
-});
-
-describe('Perps market event horizons', () => {
-  it.each([
-    { ch: 'trades::1', data: [] },
-    { ch: 'book::1', data: { b: [], a: [] } },
-    { ch: 'bbo::1', data: { iid: 1, bp: '1', bq: '2', ap: '3', aq: '4' } },
-    {
-      ch: 'tickers::all',
-      data: {
-        iid: 1,
-        idx: '1',
-        mark: '1',
-        last: '1',
-        mid: '1',
-        oi: '0',
-        fr: '0',
-        nxf: 1_767_225_600_000,
-      },
-    },
-    {
-      ch: 'statistics::all',
-      data: { iid: 1, vol: '0', open: '1', klines: [] },
-    },
-    { ch: 'klines::1::1m', data: [] },
-  ])('preserves the event horizon independently of send time on $ch', (frame) => {
-    const wire = {
-      ...frame,
-      ts: 1_767_225_600_100,
-      sq: 42,
-      ets: 1_767_225_600_000,
-    };
-    expect(PerpsMarketDataEventSchema.parse(wire)).toMatchObject({
-      timestamp: wire.ts,
-      eventTimestamp: wire.ets,
-      sequence: wire.sq,
-    });
-    expect(
-      PerpsMarketDataEventSchema.parse({ ...wire, ets: 0 }).eventTimestamp,
-    ).toBeNull();
-    const { ets: _horizon, ...missing } = wire;
-    expect(PerpsMarketDataEventSchema.safeParse(missing).success).toBe(false);
-    for (const ets of [
-      null,
-      '0',
-      true,
-      -1,
-      0.5,
-      Number.NaN,
-      Number.POSITIVE_INFINITY,
-      Number.MAX_SAFE_INTEGER + 1,
-    ]) {
-      expect(
-        PerpsMarketDataEventSchema.safeParse({ ...wire, ets }).success,
-      ).toBe(false);
-    }
   });
 });

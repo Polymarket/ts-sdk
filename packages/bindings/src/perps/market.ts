@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  type BigIntString,
   type DecimalString,
   DecimalStringSchema,
   type EpochMilliseconds,
@@ -15,6 +16,7 @@ import {
   PerpsSideSchema,
   PerpsTradeIdSchema,
   PerpsTxHashSchema,
+  PerpsUint64Schema,
 } from './common';
 
 export {
@@ -46,12 +48,12 @@ const RawPerpsRiskTierSchema = z
 export type PerpsRiskTier = z.infer<typeof PerpsRiskTierSchema>;
 
 /**
- * Permanent retirement record. Sequence is an exact nonnegative safe integer;
- * larger values are rejected. Timestamp is the cutoff for unapplied funding.
+ * Permanent retirement record. Sequence is an unsigned 64-bit integer string.
+ * Timestamp is the cutoff for unapplied funding.
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
 export type PerpsInstrumentSettlement = {
-  sequence: number;
+  sequence: BigIntString;
   timestamp: EpochMilliseconds;
   price: DecimalString;
   insuranceDebit: DecimalString;
@@ -62,7 +64,7 @@ export type PerpsInstrumentSettlement = {
  */
 export const PerpsInstrumentSettlementSchema = z
   .object({
-    sequence: z.number().int().nonnegative(),
+    sequence: PerpsUint64Schema,
     timestamp: EpochMillisecondsSchema,
     price: DecimalStringSchema,
     insurance_debit: DecimalStringSchema,
@@ -155,8 +157,8 @@ export const PerpsInstrumentSchema = z
     liquidation_fee: DecimalStringSchema,
     max_order_count: z.number().int().positive(),
     min_notional: DecimalStringSchema,
-    max_market_notional: DecimalStringSchema,
-    max_limit_notional: DecimalStringSchema,
+    max_market_notional: DecimalStringSchema.nullable(),
+    max_limit_notional: DecimalStringSchema.nullable(),
     max_leverage: z.number().int().positive(),
     isolated_only: z.boolean(),
     risk_tiers: z.array(RawPerpsRiskTierSchema),
@@ -258,31 +260,6 @@ export const FetchPerpsTickersResponseSchema = z.array(PerpsTickerSchema);
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export const PerpsTickerEntrySchema = z
-  .object({
-    iid: PerpsInstrumentIdSchema,
-    idx: DecimalStringSchema,
-    mark: DecimalStringSchema,
-    last: DecimalStringSchema,
-    mid: DecimalStringSchema,
-    oi: DecimalStringSchema,
-    fr: DecimalStringSchema,
-    nxf: EpochMillisecondsSchema,
-  })
-  .transform((ticker) => ({
-    instrumentId: ticker.iid,
-    indexPrice: ticker.idx,
-    markPrice: ticker.mark,
-    lastPrice: ticker.last,
-    midPrice: ticker.mid,
-    openInterest: ticker.oi,
-    fundingRate: ticker.fr,
-    nextFunding: ticker.nxf,
-  }));
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
 export const PerpsCandleSchema = z
   .tuple([
     EpochMillisecondsSchema,
@@ -340,23 +317,6 @@ export const FetchPerpsStatisticsResponseSchema = z.array(PerpsStatisticSchema);
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export const PerpsStatisticUpdateSchema = z
-  .object({
-    iid: PerpsInstrumentIdSchema,
-    vol: DecimalStringSchema,
-    open: DecimalStringSchema,
-    klines: z.array(PerpsCandleSchema),
-  })
-  .transform((statistic) => ({
-    instrumentId: statistic.iid,
-    volume: statistic.vol,
-    openPrice: statistic.open,
-    klines: statistic.klines,
-  }));
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
 export const PerpsBookLevelSchema = z
   .tuple([DecimalStringSchema, DecimalStringSchema])
   .transform(([price, quantity]) => ({ price, quantity }));
@@ -375,7 +335,7 @@ export const PerpsBookSchema = z
     bids: z.array(PerpsBookLevelSchema),
     asks: z.array(PerpsBookLevelSchema),
     timestamp: EpochMillisecondsSchema,
-    sequence: z.number().int().nonnegative(),
+    sequence: PerpsUint64Schema,
   })
   .transform((book) => ({
     instrumentId: book.instrument_id,
@@ -389,19 +349,6 @@ export const PerpsBookSchema = z
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
 export type PerpsBook = z.infer<typeof PerpsBookSchema>;
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export const PerpsBookUpdateSchema = z
-  .object({
-    b: z.array(PerpsBookLevelSchema),
-    a: z.array(PerpsBookLevelSchema),
-  })
-  .transform((book) => ({
-    bids: book.b,
-    asks: book.a,
-  }));
 
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
@@ -473,32 +420,6 @@ export type PerpsPublicTrade = z.infer<typeof PerpsPublicTradeSchema>;
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export const PerpsPublicTradeUpdateSchema = z
-  .object({
-    tid: PerpsTradeIdSchema,
-    iid: PerpsInstrumentIdSchema,
-    side: PerpsSideSchema,
-    settlement: z.boolean().default(false),
-    p: DecimalStringSchema,
-    qty: DecimalStringSchema,
-    ts: EpochMillisecondsSchema,
-    hash: PerpsTxHashSchema,
-  })
-  .transform((trade) => ({
-    tradeId: trade.tid,
-    instrumentId: trade.iid,
-    side: trade.side,
-    /** True for a position close at instrument settlement; false on older responses. */
-    settlement: trade.settlement,
-    price: trade.p,
-    quantity: trade.qty,
-    timestamp: trade.ts,
-    hash: trade.hash,
-  }));
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
 export const FetchPerpsTradesResponseSchema = PerpsDataResponseSchema(
   PerpsPublicTradeSchema,
 );
@@ -528,6 +449,7 @@ export const FetchPerpsFundingHistoryResponseSchema = PerpsDataResponseSchema(
   PerpsFundingRateSchema,
 );
 
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
 export const PerpsFeeTierSchema = z
   .object({
     min_volume_30d: DecimalStringSchema,
@@ -540,6 +462,7 @@ export const PerpsFeeTierSchema = z
     makerFeeRate: tier.maker_fee_rate,
   }));
 
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
 export type PerpsFeeTier = z.infer<typeof PerpsFeeTierSchema>;
 
 /**

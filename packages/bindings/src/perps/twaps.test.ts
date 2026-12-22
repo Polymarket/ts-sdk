@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { PerpsTwapAcceptedSchema, PerpsTwapSchema } from './twaps';
+import { PerpsRetailTwapReceiptSchema } from './retail';
+import { PerpsTwapSchema } from './twaps';
 
 const run = {
-  twid: Number.MAX_SAFE_INTEGER,
+  twid: '9007199254740993',
   iid: 1,
   buy: true,
   qty: '1.000000000000000001',
@@ -25,7 +26,7 @@ const run = {
 describe('TWAP responses', () => {
   it('preserves identities, decimal precision and active-run state', () => {
     expect(PerpsTwapSchema.parse(run)).toMatchObject({
-      twapId: Number.MAX_SAFE_INTEGER,
+      twapId: run.twid,
       side: 'BUY',
       quantity: run.qty,
       averagePrice: run.avg_px,
@@ -33,12 +34,13 @@ describe('TWAP responses', () => {
       slippageBps: 0,
     });
     expect(
-      PerpsTwapAcceptedSchema.parse({
-        status: 'ok',
-        twid: run.twid,
+      PerpsRetailTwapReceiptSchema.parse({
+        ok: true,
+        wal_sequence: '1',
+        order_id: run.twid,
         ts: run.cts,
       }),
-    ).toEqual({ twapId: run.twid, timestamp: run.cts });
+    ).toMatchObject({ order_id: run.twid, ts: run.cts });
   });
   it('rejects unsafe identities and incomplete or invalid active-run responses', () => {
     expect(
@@ -52,7 +54,11 @@ describe('TWAP responses', () => {
       false,
     );
     expect(
-      PerpsTwapAcceptedSchema.safeParse({ status: 'ok', twid: 1 }).success,
+      PerpsRetailTwapReceiptSchema.safeParse({
+        ok: true,
+        wal_sequence: '1',
+        order_id: 1,
+      }).success,
     ).toBe(false);
   });
 });

@@ -1,17 +1,21 @@
-import type { PrivateKey } from '@polymarket/types';
+import type { BigIntString, Tagged } from '@polymarket/types';
 import { z } from 'zod';
 import {
   type BaseUnits,
   BaseUnitsSchema,
   DecimalishSchema,
   type DecimalString,
-  type EvmAddress,
   type TxHash,
   TxHashSchema,
   toDecimalString,
 } from '../shared';
 
-type Tagged<T, Tag extends string> = T & { readonly __tag: Tag };
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export const PerpsUint64Schema = z
+  .string()
+  .regex(/^(0|[1-9][0-9]{0,19})$/, { abort: true })
+  .refine((value) => value.length < 20 || value <= '18446744073709551615')
+  .transform((value) => value as BigIntString);
 
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
@@ -20,7 +24,7 @@ export type PerpsInstrumentId = Tagged<number, 'PerpsInstrumentId'>;
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export type PerpsOrderId = Tagged<number, 'PerpsOrderId'>;
+export type PerpsOrderId = Tagged<BigIntString, 'PerpsOrderId'>;
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
@@ -37,19 +41,22 @@ export type PerpsBuilderEarningId = Tagged<string, 'PerpsBuilderEarningId'>;
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export type PerpsTradeId = Tagged<number, 'PerpsTradeId'>;
+export type PerpsTradeId = Tagged<BigIntString, 'PerpsTradeId'>;
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export type PerpsFundingPaymentId = Tagged<number, 'PerpsFundingPaymentId'>;
+export type PerpsFundingPaymentId = Tagged<string, 'PerpsFundingPaymentId'>;
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export type PerpsWithdrawalId = Tagged<number, 'PerpsWithdrawalId'>;
+export type PerpsWithdrawalId = Tagged<BigIntString, 'PerpsWithdrawalId'>;
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export type PerpsInternalTransferId = Tagged<number, 'PerpsInternalTransferId'>;
+export type PerpsInternalTransferId = Tagged<
+  BigIntString,
+  'PerpsInternalTransferId'
+>;
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
@@ -75,11 +82,9 @@ export const PerpsInstrumentIdSchema = z
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export const PerpsOrderIdSchema = z
-  .number()
-  .int()
-  .nonnegative()
-  .transform(taggedInteger<PerpsOrderId>);
+export const PerpsOrderIdSchema = PerpsUint64Schema.transform(
+  (value) => value as PerpsOrderId,
+);
 
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
@@ -107,38 +112,31 @@ export const PerpsBuilderEarningIdSchema = z
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export const PerpsTradeIdSchema = z
-  .number()
-  .int()
-  .nonnegative()
-  .transform(taggedInteger<PerpsTradeId>);
+export const PerpsTradeIdSchema = PerpsUint64Schema.transform(
+  (value) => value as PerpsTradeId,
+);
 
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
 export const PerpsFundingPaymentIdSchema = z
-  .number()
-  .int()
-  .nonnegative()
-  .transform(taggedInteger<PerpsFundingPaymentId>);
+  .string()
+  .min(1)
+  .transform((id) => id as PerpsFundingPaymentId);
 
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export const PerpsWithdrawalIdSchema = z
-  .number()
-  .int()
-  .nonnegative()
-  .transform(taggedInteger<PerpsWithdrawalId>);
+export const PerpsWithdrawalIdSchema = PerpsUint64Schema.transform(
+  (id) => id as PerpsWithdrawalId,
+);
 
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export const PerpsInternalTransferIdSchema = z
-  .number()
-  .int()
-  .nonnegative()
-  .transform(taggedInteger<PerpsInternalTransferId>);
+export const PerpsInternalTransferIdSchema = PerpsUint64Schema.transform(
+  (id) => id as PerpsInternalTransferId,
+);
 
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
@@ -414,15 +412,21 @@ export const PerpsDataResponseSchema = <T extends z.ZodType>(itemSchema: T) =>
     more: z.boolean(),
   });
 
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export const PerpsKeysetResponseSchema = <T extends z.ZodType>(item: T) =>
+  z.discriminatedUnion('more', [
+    z.object({ data: z.array(item), more: z.literal(false) }),
+    z.object({
+      data: z.array(item),
+      more: z.literal(true),
+      cursor: z.string().min(1),
+    }),
+  ]);
+
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export type PerpsCredentials = {
-  proxy: EvmAddress;
-  privateKey: PrivateKey;
-  secret: string;
-  expiresAt: number;
-};
+export type PerpsCredentials = import('./delegation').PerpsSessionDelegation;
 
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.

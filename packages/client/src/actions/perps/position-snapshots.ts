@@ -1,6 +1,5 @@
 import { EvmAddressSchema } from '@polymarket/bindings';
 import {
-  PerpsCredentialsResponseSchema,
   type PerpsPositionSnapshots,
   PerpsPositionSnapshotsSchema,
 } from '@polymarket/bindings/perps';
@@ -123,13 +122,11 @@ export async function fetchPerpsPositionSnapshots(
 /** @internal */
 export async function fetchOwnPerpsPositionSnapshots(
   api: ServiceClient,
+  address: string,
   request: PerpsPositionSnapshotSelection,
 ): Promise<PerpsPositionSnapshots> {
   const selection = parseUserInput(request, SelectionSchema);
-  const owner = await api.get('/v1/account/credentials', {
-    schema: PerpsCredentialsResponseSchema,
-  });
-  return fetchSnapshots(api, { ...selection, address: owner.address });
+  return fetchSnapshots(api, { ...selection, address });
 }
 
 async function fetchSnapshots(

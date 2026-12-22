@@ -11,8 +11,8 @@ import { PerpsChaseIdSchema } from './chases';
 import {
   PerpsAssetSchema,
   PerpsClientOrderIdSchema,
-  PerpsDataResponseSchema,
   PerpsInstrumentIdSchema,
+  PerpsKeysetResponseSchema,
   PerpsOrderIdSchema,
   PerpsSideSchema,
   PerpsTimeInForceSchema,
@@ -424,49 +424,6 @@ export const FetchPerpsOpenOrdersResponseSchema = z.array(PerpsOrderSchema);
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export const PerpsOrderUpdateSchema = z
-  .object({
-    oid: PerpsOrderIdSchema,
-    iid: PerpsInstrumentIdSchema,
-    buy: z.boolean(),
-    p: DecimalStringSchema,
-    qty: DecimalStringSchema,
-    tif: PerpsTimeInForceSchema,
-    po: z.boolean(),
-    ro: z.boolean(),
-    status: PerpsOrderStatusSchema,
-    rest: DecimalStringSchema,
-    fill: DecimalStringSchema,
-    cts: EpochMillisecondsSchema,
-    uts: EpochMillisecondsSchema,
-    coid: z.string().optional(),
-    chid: PerpsChaseIdSchema.optional(),
-    tpsl: PerpsTpSlOrderFieldsSchema.nullish(),
-    builder: PerpsBuilderTermsSchema.optional(),
-  })
-  .transform((order) => ({
-    id: order.oid,
-    instrumentId: order.iid,
-    side: order.buy ? OrderSide.BUY : OrderSide.SELL,
-    price: order.p,
-    quantity: order.qty,
-    timeInForce: order.tif,
-    postOnly: order.po,
-    reduceOnly: order.ro,
-    status: order.status,
-    restingQuantity: order.rest,
-    filledQuantity: order.fill,
-    createdTimestamp: order.cts,
-    updatedTimestamp: order.uts,
-    clientOrderId: order.coid,
-    ...(order.chid === undefined ? {} : { chaseId: order.chid }),
-    tpSl: order.tpsl ?? undefined,
-    ...(order.builder === undefined ? {} : { builder: order.builder }),
-  }));
-
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
 export enum PerpsLiquidationMethod {
   Market = 'market',
   Backstop = 'backstop',
@@ -516,14 +473,14 @@ export const PerpsAccountFillSchema = z
     fee: FeeDecimalSchema,
     builder_fee: FeeDecimalSchema.optional(),
     total_fee: FeeDecimalSchema.optional(),
-    builder: PerpsBuilderTermsSchema.optional(),
+    builder: PerpsBuilderTermsSchema.nullish(),
     fee_asset: PerpsAssetSchema,
     previous_size: DecimalStringSchema,
     previous_entry_price: DecimalStringSchema,
     pnl: DecimalStringSchema,
     liquidation: z.boolean(),
     adl: z.boolean(),
-    liquidation_details: PerpsLiquidationDetailsSchema.optional(),
+    liquidation_details: PerpsLiquidationDetailsSchema.nullish(),
     timestamp: EpochMillisecondsSchema,
     hash: PerpsTxHashSchema,
   })
@@ -545,7 +502,7 @@ export const PerpsAccountFillSchema = z
     totalFee:
       fill.total_fee ??
       totalFee(fill.fee, fill.builder_fee ?? toDecimalString('0')),
-    ...(fill.builder === undefined ? {} : { builder: fill.builder }),
+    ...(fill.builder == null ? {} : { builder: fill.builder }),
     feeAsset: fill.fee_asset,
     previousSize: fill.previous_size,
     previousEntryPrice: fill.previous_entry_price,
@@ -554,7 +511,7 @@ export const PerpsAccountFillSchema = z
     /** Whether this fill came from auto-deleveraging. */
     adl: fill.adl,
     /** Present for backstop liquidations; ordinary order-book liquidations omit it. */
-    liquidationDetails: fill.liquidation_details,
+    liquidationDetails: fill.liquidation_details ?? undefined,
     timestamp: fill.timestamp,
     hash: fill.hash,
   }));
@@ -567,65 +524,36 @@ export type PerpsAccountFill = z.infer<typeof PerpsAccountFillSchema>;
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export const ListPerpsFillsResponseSchema = PerpsDataResponseSchema(
+export const ListPerpsFillsResponseSchema = PerpsKeysetResponseSchema(
   PerpsAccountFillSchema,
 );
 
-/**
- * @experimental This API may change in a breaking way in any release, including patch releases.
- */
-export const PerpsAccountFillUpdateSchema = z
-  .object({
-    tid: PerpsTradeIdSchema,
-    oid: PerpsOrderIdSchema,
-    iid: PerpsInstrumentIdSchema,
-    side: PerpsSideSchema,
-    settlement: z.boolean().default(false),
-    p: DecimalStringSchema,
-    qty: DecimalStringSchema,
-    taker: z.boolean(),
-    fee: FeeDecimalSchema,
-    builder_fee: FeeDecimalSchema.optional(),
-    total_fee: FeeDecimalSchema.optional(),
-    builder: PerpsBuilderTermsSchema.optional(),
-    fea: PerpsAssetSchema,
-    psz: DecimalStringSchema,
-    pep: DecimalStringSchema,
-    pnl: DecimalStringSchema,
-    liq: z.boolean(),
-    adl: z.boolean(),
-    liquidation_details: PerpsLiquidationDetailsSchema.optional(),
-    ts: EpochMillisecondsSchema,
-    coid: z.string().optional(),
-  })
-  .transform((fill) => ({
-    tradeId: fill.tid,
-    orderId: fill.oid,
-    instrumentId: fill.iid,
-    side: fill.side,
-    /** True for a position close at instrument settlement; false on older responses. */
-    settlement: fill.settlement,
-    price: fill.p,
-    quantity: fill.qty,
-    taker: fill.taker,
-    /** Exchange fee for this fill, excluding any builder fee. */
-    fee: fill.fee,
-    /** Builder fee charged in addition to `fee`; zero without one. */
-    builderFee: fill.builder_fee ?? toDecimalString('0'),
-    /** Sum of `fee` and `builderFee`. */
-    totalFee:
-      fill.total_fee ??
-      totalFee(fill.fee, fill.builder_fee ?? toDecimalString('0')),
-    ...(fill.builder === undefined ? {} : { builder: fill.builder }),
-    feeAsset: fill.fea,
-    previousSize: fill.psz,
-    previousEntryPrice: fill.pep,
-    pnl: fill.pnl,
-    liquidation: fill.liq,
-    /** Whether this fill came from auto-deleveraging. */
-    adl: fill.adl,
-    /** Present for backstop liquidations; ordinary order-book liquidations omit it. */
-    liquidationDetails: fill.liquidation_details,
-    timestamp: fill.ts,
-    clientOrderId: fill.coid,
-  }));
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export const SuccessfulPerpsPostOrderAcksSchema = z
+  .array(PerpsPostOrderAckSchema)
+  .min(1)
+  .refine(
+    (acknowledgements) =>
+      acknowledgements.every(
+        (acknowledgement) => acknowledgement.status === 'ok',
+      ),
+    'Expected successful Perps order acknowledgements.',
+  );
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export const PerpsBracketOrderAcksSchema = z
+  .array(
+    PerpsPostOrderAckSchema.and(
+      z.object({ leg_ids: z.array(PerpsOrderIdSchema) }),
+    ),
+  )
+  .length(1);
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export const PerpsPostOrderAcksSchema = z.array(PerpsPostOrderAckSchema);
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export const PerpsCancelOrderResultsSchema = z.array(
+  PerpsCancelOrderResultSchema,
+);
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
+export const PerpsUpdateLeverageBatchResultsSchema = z.array(
+  PerpsUpdateLeverageBatchResultSchema,
+);
