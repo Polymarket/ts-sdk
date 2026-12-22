@@ -1,28 +1,111 @@
-import type { BearerCredentials, IssuedIdentity } from '@polymarket/bindings';
+import type { BearerCredentials } from '@polymarket/bindings';
 import { setNonBlockingTimeout } from '@polymarket/types';
 import { RequestRejectedError, TransportError } from '../errors';
-/** @internal Session capabilities used by bearer-authenticated subscriptions. */
-export interface BearerSocketSession {
-  readonly credentials: BearerCredentials;
-  readonly identity: IssuedIdentity;
-  readonly failure: Error | undefined;
-  readonly expiresAt: number;
-  prepare(): Promise<unknown>;
-  onChange(listener: (credentials: BearerCredentials) => void): () => void;
-  onFailure(listener: (error: Error) => void): () => void;
-}
 
-type SocketAuthenticationOptions = {
-  session: BearerSocketSession;
+type SessionLifecycle = {
+  readonly failure: Error | undefined;
+  ready(): Promise<void>;
+  onFailure(listener: (error: Error) => void): () => void;
+};
+
+export type BearerSocketSession = SessionLifecycle & {
+  readonly credentials: BearerCredentials;
+  readonly expiresAt: number;
+  onChange(listener: (credentials: BearerCredentials) => void): () => void;
+};
+
+export type CookieSocketSession = SessionLifecycle & {
+  readonly credentials: null;
+  onChange(listener: () => void): () => void;
+};
+
+type SubscriptionSession = BearerSocketSession | CookieSocketSession;
+
+type SocketHandlers = {
   authenticate: (accessToken: string) => Promise<void>;
   fail: (error: Error) => void;
   /** Called when the last acknowledged token expires without a successful renewal. */
   expired: () => void;
 };
 
+type BearerAuthenticationOptions = SocketHandlers & {
+  session: BearerSocketSession;
+};
+
+/** @internal A protocol either attaches authentication to its subscription or sends it separately. */
+export interface SubscriptionAuthentication {
+  prepare(): Promise<void>;
+  subscribe(send: (accessToken?: string) => void): void;
+  authorize(): Promise<void>;
+  stop(): void;
+}
+
+export type CreateSocketAuthentication = (
+  handlers: SocketHandlers,
+) => SubscriptionAuthentication;
+
+/** Select delivery once per client. Each connection owns its renewal state. */
+export function socketAuthentication(session: SubscriptionSession): {
+  create: CreateSocketAuthentication;
+  bearer?: BearerSocketSession;
+} {
+  if (isBearerSession(session)) {
+    return {
+      bearer: session,
+      create: (handlers) => new BearerAuthentication({ session, ...handlers }),
+    };
+  }
+  return { create: ({ fail }) => new CookieAuthentication(session, fail) };
+}
+
+function isBearerSession(
+  session: SubscriptionSession,
+): session is BearerSocketSession {
+  return session.credentials !== null;
+}
+
+// Subscribe before waiting for readiness so a terminal failure during the
+// handshake also ends the stream. A reconnect may find it already ended.
+function watchSession(session: SessionLifecycle, fail: (error: Error) => void) {
+  if (session.failure !== undefined) {
+    fail(session.failure);
+    return;
+  }
+  return session.onFailure(fail);
+}
+
+class CookieAuthentication implements SubscriptionAuthentication {
+  readonly #session: CookieSocketSession;
+  readonly #fail: (error: Error) => void;
+  #unlisten?: () => void;
+
+  constructor(session: CookieSocketSession, fail: (error: Error) => void) {
+    this.#session = session;
+    this.#fail = fail;
+  }
+
+  prepare(): Promise<void> {
+    this.#unlisten ??= watchSession(this.#session, this.#fail);
+    return this.#session.ready();
+  }
+
+  subscribe(send: (accessToken?: string) => void): void {
+    send();
+  }
+
+  authorize(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  stop(): void {
+    this.#unlisten?.();
+    this.#unlisten = undefined;
+  }
+}
+
 /** Tracks the last acknowledged token independently of the HTTP session. @internal */
-export class SocketAuthentication {
-  readonly #options: SocketAuthenticationOptions;
+export class BearerAuthentication implements SubscriptionAuthentication {
+  readonly #options: BearerAuthenticationOptions;
   #active = false;
   #generation = 0;
   #deadline: ReturnType<typeof setTimeout> | undefined;
@@ -34,30 +117,35 @@ export class SocketAuthentication {
   #pending: { accessToken: string; expiresAt: number } | undefined;
   #renewing = false;
 
-  constructor(options: SocketAuthenticationOptions) {
+  constructor(options: BearerAuthenticationOptions) {
     this.#options = options;
   }
 
-  /**
-   * Returns credentials for a new connection. A session that ended while the
-   * connection was down cannot be recovered by reconnecting, so its failure
-   * also runs `fail`.
-   */
-  async prepare(): Promise<BearerCredentials> {
-    try {
-      await this.#options.session.prepare();
-      return this.handshakeCredentials();
-    } catch (error) {
-      const failure = this.#options.session.failure;
-      if (failure !== undefined) this.#options.fail(failure);
-      throw error;
-    }
+  prepare(): Promise<void> {
+    const { session, fail } = this.#options;
+    this.#unfail ??= watchSession(session, fail);
+    return session.ready();
+  }
+
+  subscribe(send: (accessToken?: string) => void): void {
+    const accessToken = this.handshakeToken();
+    send(accessToken);
+    this.accepted(accessToken);
+  }
+
+  async authorize(): Promise<void> {
+    const generation = this.#generation;
+    const accessToken = this.handshakeToken();
+    await this.#options.authenticate(accessToken);
+    if (generation !== this.#generation)
+      throw new TransportError('Socket authentication was cancelled.');
+    this.accepted(accessToken);
   }
 
   /** Keep the deadline of the token sent, even if it rotates before acknowledgement. */
-  handshakeCredentials(): BearerCredentials {
+  handshakeToken(): string {
     this.#handshakeExpiresAt = this.#options.session.expiresAt;
-    return this.#options.session.credentials;
+    return this.#options.session.credentials.accessToken;
   }
 
   accepted(
@@ -73,9 +161,6 @@ export class SocketAuthentication {
         };
         void this.#renew();
       });
-      this.#unfail = this.#options.session.onFailure((error) =>
-        this.#options.fail(error),
-      );
     }
     clearTimeout(this.#deadline);
     const delay = expiresAt + 30_000 - Date.now();

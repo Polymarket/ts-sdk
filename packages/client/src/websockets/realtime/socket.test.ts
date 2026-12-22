@@ -6,8 +6,9 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PriceSubscription } from '../../actions/subscriptions';
 import { TransportError } from '../../errors';
+import { socketAuthentication } from '../authentication';
 import { PolyboltWebSocketHeartbeat } from '../heartbeat';
-import { testSession } from '../testing';
+import { TestWebSocket, testSession } from '../testing';
 import { SocketPool } from './pool';
 import { polyboltReconnectDelay } from './protocol';
 
@@ -16,79 +17,6 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-
-type SentSubscription = {
-  channel: string;
-  filter: { symbol: string; window_seconds?: number; provider?: string };
-};
-type SentOperation = {
-  op: string;
-  rid: string;
-  subscriptions?: SentSubscription[];
-};
-
-// Controlled WebSocket boundary: real pool, session, request encoding and
-// acknowledgement parsing run together without a metered connection.
-class TestWebSocket extends EventTarget {
-  static OPEN = 1;
-  static CLOSING = 2;
-  static CLOSED = 3;
-  static connections: TestWebSocket[] = [];
-  static servedProvider: (
-    subscription: SentSubscription,
-  ) => string | undefined = () => undefined;
-  readyState = 0;
-  readonly operations: SentOperation[] = [];
-  readonly frames: Record<string, unknown>[] = [];
-
-  constructor() {
-    super();
-    TestWebSocket.connections.push(this);
-    queueMicrotask(() => {
-      this.readyState = TestWebSocket.OPEN;
-      this.dispatchEvent(new Event('open'));
-    });
-  }
-
-  send(data: string): void {
-    const frame = JSON.parse(data) as SentOperation & Record<string, unknown>;
-    const { op, rid, subscriptions } = frame;
-    this.frames.push(frame);
-    this.operations.push({ op, rid, subscriptions });
-    if (op === 'auth' || op === 'ping') {
-      this.receive({ op: op === 'auth' ? 'authed' : 'pong', rid });
-      return;
-    }
-    for (const subscription of subscriptions ?? [])
-      this.receive({
-        op: op === 'subscribe' ? 'subscribed' : 'unsubscribed',
-        rid,
-        channel: subscription.channel,
-        provider:
-          op === 'subscribe'
-            ? TestWebSocket.servedProvider(subscription)
-            : undefined,
-      });
-  }
-
-  receive(frame: object): void {
-    this.dispatchEvent(
-      new MessageEvent('message', { data: JSON.stringify(frame) }),
-    );
-  }
-
-  disconnect(): void {
-    this.readyState = TestWebSocket.CLOSED;
-    this.dispatchEvent(
-      new CloseEvent('close', { code: 4002, reason: 'Slow consumer.' }),
-    );
-  }
-
-  close(): void {
-    this.readyState = TestWebSocket.CLOSED;
-    this.dispatchEvent(new Event('close'));
-  }
-}
 
 describe('price authentication', () => {
   beforeEach(() => {
@@ -102,7 +30,7 @@ describe('price authentication', () => {
     const session = testSession();
     const pool = new SocketPool({
       url: 'wss://example.test/prices',
-      session,
+      createAuthentication: socketAuthentication(session).create,
     });
     const pending = Promise.all([
       pool.subscribe({ topic: 'prices.equity', symbol: 'aapl' }),
@@ -190,7 +118,7 @@ describe('price channel lifecycle', () => {
     session = testSession();
     pool = new SocketPool({
       url: 'wss://example.test/prices',
-      session,
+      createAuthentication: socketAuthentication(session).create,
     });
   });
   afterEach(async () => {

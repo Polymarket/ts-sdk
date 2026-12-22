@@ -90,6 +90,7 @@ import {
   type SecureWebSocketManagers,
   SportsWebSocketManager,
 } from './websockets';
+import { socketAuthentication } from './websockets/authentication';
 
 export type AuthMode = 'bearer' | 'cookie';
 const AuthModeSchema = z.enum(['bearer', 'cookie']).default('bearer');
@@ -555,10 +556,7 @@ class BaseSecureClient<
 > extends AbstractClient<SecureContext<Mode>> {
   #hasEndedAuthentication = false;
   readonly #clientConfig: ClientConfig;
-  readonly #privateSockets?: Pick<
-    SecureWebSocketManagers,
-    'realtime' | 'clobUser' | 'rfqQuoter'
-  >;
+  readonly #rfqQuoter?: RfqQuoterWebSocketManager;
   #binding = false;
   #endingAuthentication:
     | Promise<PublicClient<TPublicActions, TSecureActions, Mode>>
@@ -621,36 +619,18 @@ class BaseSecureClient<
         ? account
         : resolveAccountIdentity(environment, account.signer, wallet);
     }
-    const privateSockets = supportsPrivateSockets(session)
-      ? {
-          realtime: new RealtimeWebSocketManager({
-            url: environment.realtime.ws,
-            headers: environment.realtime.headers,
-            session,
-          }),
-          clobUser: new ClobUserWebSocketManager({
-            session,
-            headers: environment.clob.user.headers,
-            url: environment.clob.user.ws,
-          }),
-          rfqQuoter: new RfqQuoterWebSocketManager({
-            account: currentAccount,
-            chainId: environment.chainId,
-            session,
-            exchange: environment.contracts.exchangeV3,
-            headers: environment.combos.headers,
-            signer: config.signer,
-            url: environment.combos.ws,
-          }),
-        }
+    const sockets = socketAuthentication(session);
+    const rfqQuoter = sockets.bearer
+      ? new RfqQuoterWebSocketManager({
+          account: currentAccount,
+          chainId: environment.chainId,
+          session: sockets.bearer,
+          exchange: environment.contracts.exchangeV3,
+          headers: environment.combos.headers,
+          signer: config.signer,
+          url: environment.combos.ws,
+        })
       : undefined;
-    function requireBearerSockets() {
-      if (privateSockets === undefined)
-        throw new UserInputError(
-          'Private subscriptions require bearer credentials on this SDK version.',
-        );
-      return privateSockets;
-    }
     super({
       get account() {
         return currentAccount();
@@ -676,19 +656,26 @@ class BaseSecureClient<
           headers: environment.clob.market.headers,
           url: environment.clob.market.ws,
         }),
-        get clobUser() {
-          return requireBearerSockets().clobUser;
-        },
+        clobUser: new ClobUserWebSocketManager({
+          session,
+          createAuthentication: sockets.create,
+          headers: environment.clob.user.headers,
+          url: environment.clob.user.ws,
+        }),
         get rfqQuoter() {
-          return requireBearerSockets().rfqQuoter;
+          if (rfqQuoter === undefined)
+            throw new UserInputError('Quoting requires bearer credentials.');
+          return rfqQuoter;
         },
         sports: new SportsWebSocketManager({
           headers: environment.sports.headers,
           url: environment.sports.ws,
         }),
-        get realtime() {
-          return requireBearerSockets().realtime;
-        },
+        realtime: new RealtimeWebSocketManager({
+          createAuthentication: sockets.create,
+          url: environment.realtime.ws,
+          headers: environment.realtime.headers,
+        }),
         perpsSubscriptions: new PerpsSubscriptionManager({
           headers: environment.perps.headers,
           url: environment.perps.ws,
@@ -703,7 +690,7 @@ class BaseSecureClient<
       },
     });
     this.#clientConfig = clientConfig;
-    this.#privateSockets = privateSockets;
+    this.#rfqQuoter = rfqQuoter;
   }
 
   override get predictions(): AuthenticatedServiceClient {
@@ -821,10 +808,10 @@ class BaseSecureClient<
   async closeSubscriptions(): Promise<void> {
     await Promise.allSettled([
       this.webSockets.clobMarket.close(),
-      this.#privateSockets?.realtime.close(),
+      this.webSockets.realtime.close(),
       this.webSockets.sports.close(),
       this.webSockets.perpsSubscriptions.close(),
-      this.#privateSockets?.clobUser.close(),
+      this.webSockets.clobUser.close(),
     ]).then(() => undefined);
   }
 
@@ -915,7 +902,7 @@ class BaseSecureClient<
     const closingResources = Promise.allSettled([
       this.closeSubscriptions(),
       this.webSockets.perpsSession.shutdown(),
-      this.#privateSockets?.rfqQuoter.shutdown(),
+      this.#rfqQuoter?.shutdown(),
     ]);
     const { session } = this.context;
     this.endAuthenticationLifecycle();
@@ -950,12 +937,6 @@ type SecureContext<Mode extends AuthMode> = ClientContext & {
 type EstablishedSession =
   | ReturnType<typeof createBearerSession>
   | ReturnType<typeof createCookieSession>;
-
-function supportsPrivateSockets(
-  session: EstablishedSession,
-): session is ReturnType<typeof createBearerSession> {
-  return session.credentials !== null;
-}
 
 type SecureClientConfig<Mode extends AuthMode> = {
   clientConfig: ClientConfig;

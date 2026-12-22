@@ -3,7 +3,7 @@ import { expectEvmAddress } from '@polymarket/types';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RequestRejectedError } from '../errors';
 import { createBearerSession } from '../session';
-import { SocketAuthentication } from './authentication';
+import { BearerAuthentication } from './authentication';
 import { unusedRequests } from './testing';
 
 const identity = {
@@ -33,12 +33,13 @@ describe('acknowledged socket lifecycle', () => {
     const authenticate = vi.fn(() => pending.promise);
     const fail = vi.fn();
     const expired = vi.fn();
-    const socket = new SocketAuthentication({
+    const socket = new BearerAuthentication({
       session,
       authenticate,
       fail,
       expired,
     });
+    await socket.prepare();
     socket.accepted(original.accessToken);
     await session.refresh();
     expect(authenticate).toHaveBeenCalledExactlyOnceWith(
@@ -74,12 +75,13 @@ describe('acknowledged socket lifecycle', () => {
     const authenticate = vi.fn(async () => {
       if (authenticate.mock.calls.length === 1) await first.promise;
     });
-    const socket = new SocketAuthentication({
+    const socket = new BearerAuthentication({
       session,
       authenticate,
       fail: vi.fn(),
       expired: vi.fn(),
     });
+    await socket.prepare();
     socket.accepted(original.accessToken);
     await session.refresh();
     await session.refresh();
@@ -113,12 +115,13 @@ describe('acknowledged socket lifecycle', () => {
       if (authenticate.mock.calls.length === 1) await first.promise;
     });
     const fail = vi.fn();
-    const socket = new SocketAuthentication({
+    const socket = new BearerAuthentication({
       session,
       authenticate,
       fail,
       expired: vi.fn(),
     });
+    await socket.prepare();
     socket.accepted(original.accessToken);
     await session.refresh();
     await session.refresh();
@@ -150,12 +153,13 @@ describe('acknowledged socket lifecycle', () => {
         code: 'auth_unavailable',
       });
     });
-    const socket = new SocketAuthentication({
+    const socket = new BearerAuthentication({
       session,
       authenticate,
       fail: vi.fn(),
       expired: vi.fn(),
     });
+    await socket.prepare();
     socket.accepted(original.accessToken);
     await session.refresh();
     if (!stopEarly) await vi.advanceTimersByTimeAsync(750);
@@ -176,7 +180,7 @@ describe('acknowledged socket lifecycle', () => {
       { ...unusedRequests, refresh },
       { ...original, identity, expiresIn: 1 },
     );
-    const socket = new SocketAuthentication({
+    const socket = new BearerAuthentication({
       session,
       authenticate: async () => undefined,
       fail: vi.fn(),
@@ -186,7 +190,8 @@ describe('acknowledged socket lifecycle', () => {
     const http = session.prepare();
     const updated = pair(1);
     deferred.resolve({ ...updated, identity, expiresIn: 900 });
-    await expect(connecting).resolves.toEqual(updated);
+    await connecting;
+    expect(socket.handshakeToken()).toBe(updated.accessToken);
     await expect(http).resolves.toEqual({
       headers: { Authorization: `Bearer ${updated.accessToken}` },
     });

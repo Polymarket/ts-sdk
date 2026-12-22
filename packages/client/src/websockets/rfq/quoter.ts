@@ -30,7 +30,7 @@ import {
 import type { Signer } from '../../types';
 import type { AccountIdentity } from '../../wallet';
 import type { BearerSocketSession } from '../authentication';
-import { SocketAuthentication } from '../authentication';
+import { BearerAuthentication } from '../authentication';
 import {
   ReconnectScheduler,
   type WebSocketCloseInfo,
@@ -196,7 +196,7 @@ class RfqWebSocketSession implements RfqSession, RfqEventController {
   readonly #pending = new PendingResponses(ACK_TIMEOUT_MS);
   #closing: Promise<void> | undefined;
   #auth: PendingResponse<void> | undefined;
-  readonly #authentication: SocketAuthentication;
+  readonly #authentication: BearerAuthentication;
   #authenticated = false;
   #authToken: string | undefined;
 
@@ -208,7 +208,7 @@ class RfqWebSocketSession implements RfqSession, RfqEventController {
     this.#onClose = options.onClose;
     this.#signer = options.signer;
     this.#url = options.url;
-    this.#authentication = new SocketAuthentication({
+    this.#authentication = new BearerAuthentication({
       session: options.session,
       authenticate: (token) => this.#renew(token),
       expired: () => {
@@ -325,7 +325,7 @@ class RfqWebSocketSession implements RfqSession, RfqEventController {
   }
 
   #sendAuthMessage(): void {
-    this.#authToken = this.#authentication.handshakeCredentials().accessToken;
+    this.#authToken = this.#authentication.handshakeToken();
     this.#connection.send({
       type: 'auth',
       auth: { accessToken: this.#authToken },

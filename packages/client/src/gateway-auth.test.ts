@@ -34,6 +34,7 @@ import { builderApiKey, platformApiKey } from './node';
 import { protectRequestErrors } from './request-errors';
 import type { Signer } from './types';
 import { deriveBeaconDepositWalletAddress } from './wallet';
+import { TestWebSocket } from './websockets/testing';
 
 const address = expectEvmAddress('0x0000000000000000000000000000000000000001');
 const root = 'https://synthetic.invalid';
@@ -125,6 +126,7 @@ function signer(): Signer {
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('gateway public authentication boundary', () => {
@@ -900,18 +902,18 @@ it.each([
   }
 });
 
-it('waits for an in-flight cookie rotation before sending logout', async () => {
+function pendingCookieRotation() {
   vi.useFakeTimers();
-  const metadata = { identity: { signer: address }, expiresIn: 900 };
+  const metadata = { identity: { signer: address }, expiresIn: 60 };
   const started = Promise.withResolvers<void>();
   const rotated = Promise.withResolvers<void>();
   const paths: string[] = [];
-  const client = await createSecureClient({
+  const options = {
     environment,
     signer: signer(),
     walletSetup: false,
-    authMode: 'cookie',
-    fetch: async (input, init) => {
+    authMode: 'cookie' as const,
+    fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(input, init);
       const path = new URL(request.url).pathname;
       paths.push(path);
@@ -919,11 +921,106 @@ it('waits for an in-flight cookie rotation before sending logout', async () => {
         started.resolve();
         await rotated.promise;
         expect(request.signal.aborted).toBe(false);
+        return Response.json({ ...metadata, expiresIn: 900 });
       }
       if (path.endsWith('/logout')) return new Response(null, { status: 204 });
       return Response.json(metadata);
     },
+  };
+  return { options, started, rotated, paths };
+}
+
+describe('browser session subscriptions', () => {
+  function setup() {
+    TestWebSocket.connections = [];
+    vi.stubGlobal('WebSocket', TestWebSocket);
+    return { ...pendingCookieRotation(), sockets: TestWebSocket.connections };
+  }
+
+  it('keeps public subscriptions with their owner and leaves private sockets open across refresh', async () => {
+    const { options, rotated, paths, sockets } = setup();
+    const publicClient = createPublicClient(options);
+    const market = await publicClient.subscribe([
+      { topic: 'market', assetIds: ['123'] },
+    ]);
+    const [original] = sockets;
+    const secure = await createSecureClient(options);
+    expect(sockets).toHaveLength(1);
+    await expect(secure.openRfqSession()).rejects.toThrow(
+      'Quoting requires bearer credentials.',
+    );
+    const pending = secure.subscribe([
+      { topic: 'user', markets: ['abc'] },
+      { topic: 'prices.equity', symbol: 'aapl' },
+    ]);
+    await vi.advanceTimersByTimeAsync(250);
+    await pending;
+    expect(sockets).toHaveLength(3);
+    expect(sockets.slice(1).map((socket) => socket.frames)).toEqual(
+      expect.arrayContaining([
+        [{ type: 'user', markets: ['abc'] }],
+        [expect.objectContaining({ op: 'subscribe' })],
+      ]),
+    );
+
+    rotated.resolve();
+    await vi.advanceTimersByTimeAsync(91_000);
+    expect(paths).toEqual(['/v1/auth/session', '/v1/auth/refresh']);
+    expect(sockets).toHaveLength(3);
+    for (const socket of sockets) {
+      expect(socket.readyState).toBe(TestWebSocket.OPEN);
+      expect(socket.frames.filter((frame) => frame.op !== 'ping')).toHaveLength(
+        1,
+      );
+    }
+    await secure.endAuthentication();
+    expect(
+      sockets
+        .slice(1)
+        .every((socket) => socket.readyState === TestWebSocket.CLOSED),
+    ).toBe(true);
+    expect(original?.readyState).toBe(TestWebSocket.OPEN);
+    await market.close();
   });
+
+  it('waits for a pending refresh before either reconnect handshake and restores the subscriptions', async () => {
+    const { options, rotated, paths, sockets } = setup();
+    const secure = await createSecureClient(options);
+    const pending = secure.subscribe([
+      { topic: 'user' },
+      { topic: 'prices.equity', symbol: 'aapl' },
+    ]);
+    await vi.advanceTimersByTimeAsync(250);
+    await pending;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(paths).toEqual(['/v1/auth/session', '/v1/auth/refresh']);
+    for (const socket of sockets) socket.disconnect();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(sockets).toHaveLength(2);
+    rotated.resolve();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(sockets).toHaveLength(4);
+    expect(sockets.slice(2).map((socket) => socket.frames)).toEqual(
+      expect.arrayContaining([
+        [{ type: 'user' }],
+        [
+          expect.objectContaining({
+            op: 'subscribe',
+            subscriptions: [
+              expect.objectContaining({ filter: { symbol: 'aapl' } }),
+            ],
+          }),
+        ],
+      ]),
+    );
+    expect(paths).toEqual(['/v1/auth/session', '/v1/auth/refresh']);
+    await secure.endAuthentication();
+  });
+});
+
+it('waits for an in-flight cookie rotation before sending logout', async () => {
+  const { options, paths, started, rotated } = pendingCookieRotation();
+  const client = await createSecureClient(options);
   await vi.advanceTimersToNextTimerAsync();
   await started.promise;
   const closing = client.endAuthentication();

@@ -13,8 +13,10 @@ import {
   RequestRejectedError,
   TransportError,
 } from '../../errors';
-import type { BearerSocketSession } from '../authentication';
-import { SocketAuthentication } from '../authentication';
+import type {
+  CreateSocketAuthentication,
+  SubscriptionAuthentication,
+} from '../authentication';
 import { PolyboltWebSocketHeartbeat } from '../heartbeat';
 import { WebSocketConnection } from '../lifecycle';
 import type { PriceKey } from './protocol';
@@ -39,7 +41,7 @@ type PendingOp = {
 export type PolyboltConnectionOptions = {
   url: string;
   headers?: Record<string, string>;
-  session: BearerSocketSession;
+  createAuthentication: CreateSocketAuthentication;
   provider?: PriceProvider;
   apiKey?: string;
 };
@@ -53,7 +55,7 @@ export class PolyboltConnection implements PriceSessionConnection {
     closeTimeoutMs: 1_000,
   });
   readonly #pending = new Map<string, PendingOp>();
-  readonly #authentication: SocketAuthentication;
+  readonly #authentication: SubscriptionAuthentication;
   #events: PriceSessionEvents | undefined;
   #requestId = 0;
   #lastSent = 0;
@@ -61,8 +63,7 @@ export class PolyboltConnection implements PriceSessionConnection {
 
   constructor(options: PolyboltConnectionOptions) {
     this.#options = options;
-    this.#authentication = new SocketAuthentication({
-      session: options.session,
+    this.#authentication = options.createAuthentication({
       authenticate: async (accessToken) => {
         await this.#request(
           this.#authMessage({ accessToken }),
@@ -93,6 +94,7 @@ export class PolyboltConnection implements PriceSessionConnection {
     await this.#connection.connect({
       url: this.#options.url,
       headers: this.#options.headers,
+      prepare: () => this.#authentication.prepare(),
       onOpen: () => undefined,
       onError: () => undefined,
       onConnectionLost: (info) => {
@@ -110,19 +112,8 @@ export class PolyboltConnection implements PriceSessionConnection {
     });
   }
 
-  async authorize(): Promise<void> {
-    const generation = this.#generation;
-    const { accessToken } = await this.#authentication.prepare();
-    if (generation !== this.#generation)
-      throw new TransportError('Realtime authentication was cancelled.');
-    await this.#request(
-      this.#authMessage({ accessToken }),
-      PolyboltAckOp.Authed,
-      [],
-    );
-    if (generation !== this.#generation)
-      throw new TransportError('Realtime authentication was cancelled.');
-    this.#authentication.accepted(accessToken);
+  authorize(): Promise<void> {
+    return this.#authentication.authorize();
   }
 
   #authMessage(auth: Record<string, string>): Record<string, unknown> {

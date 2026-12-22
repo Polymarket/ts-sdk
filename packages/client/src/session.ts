@@ -29,7 +29,10 @@ import {
   type RefreshFailed,
   SessionRenewal,
 } from './session-renewal';
-import type { BearerSocketSession } from './websockets/authentication';
+import type {
+  BearerSocketSession,
+  CookieSocketSession,
+} from './websockets/authentication';
 
 type SessionCredentials = BearerCredentials | null;
 type SessionState<Credentials extends SessionCredentials> = {
@@ -107,7 +110,7 @@ export function createCookieSession(
   api: ServiceClient,
   issued: SessionMetadata,
   callbacks?: SessionCallbacks,
-): AuthSession<null> & RequestAuthentication {
+): AuthSession<null> & RequestAuthentication & CookieSocketSession {
   return new Session(
     { ...issued, credentials: null },
     new CookieDelivery(api),
@@ -267,10 +270,10 @@ class Session<Credentials extends SessionCredentials>
   }
 
   async prepare(signal?: AbortSignal): Promise<Prepared> {
-    await this.#ready(signal);
+    await this.ready(signal);
     return this.#delivery.prepare(this.#state.credentials);
   }
-  async #ready(signal?: AbortSignal): Promise<void> {
+  async ready(signal?: AbortSignal): Promise<void> {
     this.#renewal.assertActive();
     const remaining = this.#expiresAt - Date.now();
     // A renewal in flight may be replacing a token the server already rejected.
@@ -316,7 +319,7 @@ class Session<Credentials extends SessionCredentials>
   }
   async bind(wallet: EvmAddress): Promise<void> {
     do {
-      await this.#ready();
+      await this.ready();
     } while (this.#refreshing !== undefined);
     // Publish the bind before its request, so that a renewal requested from
     // now on waits for it.
@@ -328,7 +331,7 @@ class Session<Credentials extends SessionCredentials>
       // `ready()` waits for a renewal in flight. A bind that timed out
       // started one, so the metadata then names the wallet that the server
       // reports when the bind throws.
-      await this.#ready().catch(() => undefined);
+      await this.ready().catch(() => undefined);
       throw error;
     } finally {
       if (this.#binding === binding) this.#binding = undefined;

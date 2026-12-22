@@ -1,5 +1,5 @@
 import {
-  type BearerCredentials,
+  type IssuedIdentity,
   SocketAuthResponseSchema,
 } from '@polymarket/bindings';
 import {
@@ -16,8 +16,10 @@ import type {
   UserSubscription,
 } from '../../actions/subscriptions';
 import { RequestRejectedError, TransportError } from '../../errors';
-import type { BearerSocketSession } from '../authentication';
-import { SocketAuthentication } from '../authentication';
+import type {
+  CreateSocketAuthentication,
+  SubscriptionAuthentication,
+} from '../authentication';
 import { createSubscriptionHandle } from '../handle';
 import { ClobWebSocketHeartbeat } from '../heartbeat';
 import {
@@ -39,8 +41,14 @@ import {
   userMatcherFor,
 } from './protocol';
 
+type WalletSession = {
+  readonly identity: IssuedIdentity;
+  onChange(listener: () => void): () => void;
+};
+
 export type ClobUserWebSocketManagerOptions = {
-  session: BearerSocketSession;
+  session: WalletSession;
+  createAuthentication: CreateSocketAuthentication;
   headers?: Record<string, string>;
   url: string;
 };
@@ -48,11 +56,11 @@ export type ClobUserWebSocketManagerOptions = {
 export class ClobUserWebSocketManager
   implements WebSocketSubscriptionManager<UserSubscription, UserEvent>
 {
-  readonly #authentication: SocketAuthentication;
+  readonly #authentication: SubscriptionAuthentication;
   #auth: { resolve: () => void; reject: (error: Error) => void } | undefined;
   #authUnavailable = 0;
   readonly #headers: Record<string, string> | undefined;
-  readonly #session: BearerSocketSession;
+  readonly #session: WalletSession;
   readonly #url: string;
   // The wallet that the open subscriptions receive events for.
   #wallet: EvmAddress | undefined;
@@ -68,8 +76,7 @@ export class ClobUserWebSocketManager
   >({ deriveServerState: deriveUserServerSubscription });
 
   constructor(options: ClobUserWebSocketManagerOptions) {
-    this.#authentication = new SocketAuthentication({
-      session: options.session,
+    this.#authentication = options.createAuthentication({
       authenticate: (token) => this.#renew(token),
       expired: () => {
         this.#authentication.stop();
@@ -201,17 +208,20 @@ export class ClobUserWebSocketManager
       },
       onError: () => this.#onConnectionError(),
       onMessage: (message) => this.#onConnectionMessage(message),
-      onOpen: (credentials) => this.#onConnectionOpen(credentials),
+      onOpen: () => this.#onConnectionOpen(),
       prepare: () => this.#authentication.prepare(),
       headers: this.#headers,
       url: this.#url,
     });
   }
 
-  #onConnectionOpen(credentials: BearerCredentials): void {
+  #onConnectionOpen(): void {
     this.#reconnectScheduler.resetBackoff();
-    this.#sendInitialSubscription(credentials.accessToken);
-    this.#authentication.accepted(credentials.accessToken);
+    this.#authentication.subscribe((token) => {
+      this.#connection.send(
+        buildUserSubscribeMessage(this.#subscriptions.serverState(), token),
+      );
+    });
   }
 
   #onConnectionMessage(message: unknown): void {
@@ -246,12 +256,6 @@ export class ClobUserWebSocketManager
   #onConnectionError(): void {
     // Browser WebSockets report most failures as an error followed by close.
     // Keep iterators alive here so the close path can reconnect active handles.
-  }
-
-  #sendInitialSubscription(accessToken: string): void {
-    this.#connection.send(
-      buildUserSubscribeMessage(this.#subscriptions.serverState(), accessToken),
-    );
   }
 
   async #renew(accessToken: string): Promise<void> {
