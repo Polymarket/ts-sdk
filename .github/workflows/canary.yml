@@ -1,6 +1,12 @@
 name: Canary
 
 on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Snapshot npm tag (e.g. perps-v2). Select the source branch under Use workflow from.'
+        required: true
+        type: string
   push:
     branches:
       - main
@@ -9,23 +15,40 @@ permissions:
   contents: read
 
 concurrency:
-  group: canary-${{ github.ref }}
+  group: canary-${{ github.event_name }}-${{ inputs.tag || github.ref }}
   cancel-in-progress: false
 
 jobs:
-  changesets:
-    name: Check for pending releases
+  plan:
+    name: Check snapshot eligibility
     runs-on: ubuntu-latest
     outputs:
       has_releases: ${{ steps.plan.outputs.has_releases }}
     steps:
+      - name: Check branch and npm tag
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [[ "$GITHUB_REF_TYPE" != branch ]]; then
+            echo "::error::Select a branch for the snapshot."
+            exit 1
+          fi
+          if [[ ! "$TAG" =~ ^[a-z][a-z0-9-]{0,49}$ || "$TAG" =~ ^(latest|canary|next|alpha|beta|rc|x|vx|v[0-9].*)$ ]]; then
+            echo "::error::Use a lowercase feature tag such as perps-v2. Release tags are reserved."
+            exit 1
+          fi
+
       - name: Checkout Repository
+        if: github.event_name == 'push'
         uses: actions/checkout@v7
 
       - name: Set Up Repository
+        if: github.event_name == 'push'
         uses: ./.github/actions/setup
 
       - name: Read release plan
+        if: github.event_name == 'push'
         id: plan
         run: |
           pnpm changeset status --output="$RUNNER_TEMP/release-plan.json"
@@ -33,8 +56,8 @@ jobs:
 
   verify:
     name: Verify
-    needs: changesets
-    if: ${{ needs.changesets.outputs.has_releases == 'true' }}
+    needs: plan
+    if: github.event_name == 'workflow_dispatch' || needs.plan.outputs.has_releases == 'true'
     uses: ./.github/workflows/verify.yml
 
   test:
@@ -43,10 +66,13 @@ jobs:
     uses: ./.github/workflows/tests.yml
 
   canary:
-    name: Publish Canary
+    name: Publish ${{ inputs.tag || 'canary' }}
     runs-on: ubuntu-latest
     needs: test
-    environment: npm-canary
+    environment: ${{ github.event_name == 'workflow_dispatch' && 'npm-snapshot' || 'npm-canary' }}
+    env:
+      TAG: ${{ inputs.tag || 'canary' }}
+      NPM_CONFIG_PROVENANCE: 'true'
     permissions:
       contents: read
       id-token: write
@@ -58,14 +84,27 @@ jobs:
       - name: Set Up Repository
         uses: ./.github/actions/setup
 
-      - name: Disable Prerelease Mode For Canary
+      - name: Disable Prerelease Mode
         run: if test -f .changeset/pre.json; then mv .changeset/pre.json .changeset/pre.json.disabled; fi
 
-      - name: Version Packages For Canary
-        run: pnpm version:canary
+      - name: Include all SDK packages in manual snapshots
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          cat > ".changeset/snapshot-$GITHUB_RUN_ID.md" <<'EOF'
+          ---
+          "@polymarket/types": patch
+          "@polymarket/bindings": patch
+          "@polymarket/client": patch
+          ---
+
+          Branch snapshot.
+          EOF
+
+      - name: Version Packages
+        run: pnpm changeset version --snapshot "$TAG"
 
       - name: Build
         run: pnpm build
 
-      - name: Publish Canary Packages
-        run: pnpm release:canary
+      - name: Publish Packages
+        run: pnpm changeset publish --tag "$TAG" --no-git-tag
