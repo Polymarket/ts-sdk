@@ -90,7 +90,7 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) before proposing code changes.
 
 ### Publishing
 
-Stable releases use `release.yml` with the `npm-publish` environment. Pushes to `main` with pending package releases publish an npm canary through `canary.yml` and the `npm-canary` environment, then notify `e2e-defi`. Both workflows use npm trusted publishing.
+Publishing is managed by the Changesets GitHub Action. Packages are published to npm through trusted publishing.
 
 ## License
 
