@@ -13,8 +13,8 @@ import { describe, environment, expect, it, runMeteredTests } from './fixtures';
 
 const runDirectionalTests =
   runMeteredTests &&
-  new URL(environment.predictions.rest).origin ===
-    'https://api-defi-staging.polymarket.dev' &&
+  new URL(environment.predictions.rest).hostname !==
+    new URL(production.predictions.rest).hostname &&
   environment.rpc !== production.rpc;
 
 const amount = 1_000_000n;
