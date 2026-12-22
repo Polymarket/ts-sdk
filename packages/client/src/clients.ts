@@ -48,6 +48,7 @@ import {
   RateLimitError,
   RequestAbortedError,
   RequestRejectedError,
+  SignerMismatchError,
   SigningError,
   TimeoutError,
   TransactionFailedError,
@@ -723,30 +724,6 @@ class BaseSecureClient<
   }
 
   /**
-   * Renews the session now and returns the renewed credentials.
-   *
-   * @remarks
-   * The client renews its session before the access token expires, so most
-   * applications never call this. Use it to renew on your own schedule, such as
-   * when a suspended browser tab becomes visible again or before a long-lived
-   * process persists its credentials. A call made while a renewal is in
-   * progress joins it instead of starting another one. `onCredentialsChanged`
-   * receives the renewed pair. A failure that ends the session rejects this
-   * call and every later authenticated request.
-   *
-   * @example
-   * ```ts
-   * const credentials = await client.refreshCredentials();
-   * ```
-   * @throws {@link RefreshCredentialsError} Thrown if the session cannot be renewed.
-   * @experimental May change without notice.
-   */
-  async refreshCredentials(): Promise<CredentialsFor<Mode>> {
-    await this.context.session.refresh();
-    return this.credentials;
-  }
-
-  /**
    * Binds a wallet to this client's session and returns the new credentials.
    *
    * @remarks
@@ -1168,6 +1145,7 @@ export type CreateSecureClientError =
   | IsWalletDeployedError
   | RateLimitError
   | RequestRejectedError
+  | SignerMismatchError
   | SigningError
   | TimeoutError
   | TransactionFailedError
@@ -1180,6 +1158,7 @@ export const CreateSecureClientError = makeErrorGuard(
   CancelledSigningError,
   RateLimitError,
   RequestRejectedError,
+  SignerMismatchError,
   SigningError,
   TimeoutError,
   TransactionFailedError,
@@ -1195,6 +1174,7 @@ export const CreateSecureClientError = makeErrorGuard(
  * Supplied L2 credentials are migrated without a new wallet signature. Migration
  * failures reject client creation. Saved sessions are looked up using their
  * access token. An expired token triggers one refresh and another lookup.
+ * If the saved session belongs to another signer, creation fails with {@link SignerMismatchError}.
  * Credentials without a wallet are bound to the requested wallet.
  * Pass `walletSetup: false` to skip wallet discovery, binding and deployment.
  *

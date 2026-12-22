@@ -120,7 +120,7 @@ describe('authorization', () => {
   });
 
   describe('platformApiKey', () => {
-    it('attributes login and account requests to the key and renews and logs out without it', async ({
+    it('attributes login to the key and uses the session for account requests and logout', async ({
       depositWalletAddress,
       depositWalletSigner,
       environment,
@@ -143,7 +143,6 @@ describe('authorization', () => {
       });
 
       try {
-        await restored.refreshCredentials();
         await restored.listOpenOrders().firstPage();
         expect(clientIdOf(restored.credentials.accessToken)).toEqual(
           expect.any(String),
@@ -161,11 +160,7 @@ describe('authorization', () => {
           platformKey,
         ]);
       }
-      for (const path of [
-        '/v1/auth/session',
-        '/v1/auth/refresh',
-        '/v1/auth/logout',
-      ]) {
+      for (const path of ['/v1/auth/session', '/v1/auth/logout']) {
         expect(headerValues(requests, path, 'x-api-key')).not.toHaveLength(0);
         expect(
           headerValues(requests, path, 'x-api-key').every(
@@ -241,7 +236,7 @@ describe('authorization', () => {
       ]);
     });
 
-    it('attributes sessions to the application and keeps the application ID across restore, renewal and bind', async ({
+    it('attributes sessions to the application and keeps the application ID across restore and bind', async ({
       environment,
       platformKey,
       randomEoaSigner,
@@ -281,8 +276,6 @@ describe('authorization', () => {
 
       endAuthenticationAfterTest(restored);
       expect(clientIdOf(restored.credentials.accessToken)).toBe(applicationId);
-      const renewed = await restored.refreshCredentials();
-      expect(clientIdOf(renewed.accessToken)).toBe(applicationId);
 
       await restored.bindCredentials({ wallet: signerAddress });
       expect(walletClaim(restored.credentials.accessToken)).toBe(

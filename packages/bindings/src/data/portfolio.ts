@@ -1,5 +1,6 @@
 import type { EvmAddress } from '@polymarket/types';
 import { z } from 'zod';
+import { MarketInstrumentKind } from '../gamma/market';
 import {
   ClobAssetIdSchema,
   ComboConditionIdSchema,
@@ -18,6 +19,7 @@ import {
   type TokenId,
 } from '../shared';
 import { dataEnvelopeSchema, dataPageSchema } from './envelope';
+import { TokenModule } from './tokens';
 
 export enum ComboPositionStatus {
   Open = 'OPEN',
@@ -106,6 +108,70 @@ const UnknownOutcomeIndexToUndefinedSchema = z.preprocess(
   z.number().int().optional(),
 );
 
+const PositionInstrumentSchema = z
+  .object({
+    kind: z.enum(MarketInstrumentKind),
+    index: z.int().min(0).max(65_535),
+    bucket_count: z.int().min(0).max(65_535),
+  })
+  .transform(({ kind, index, bucket_count }) => ({
+    kind,
+    index,
+    bucketCount: bucket_count,
+  }));
+
+/** Identifies a directional instrument and the event's bucket count. */
+export type PositionInstrument = z.infer<typeof PositionInstrumentSchema>;
+
+function moduleMetadataSchema<Module extends TokenModule, Id extends number>(
+  module: Module,
+  moduleId: Id,
+) {
+  return z
+    .object({
+      module: z.literal(module),
+      module_id: z.literal(moduleId),
+      instrument: z.never().optional(),
+    })
+    .transform(
+      ({
+        module,
+        module_id,
+      }): {
+        module: Module;
+        moduleId: Id;
+        instrument?: never;
+      } => ({ module, moduleId: module_id }),
+    );
+}
+
+const PositionMetadataSchema = z.discriminatedUnion('module', [
+  moduleMetadataSchema(TokenModule.V1Ctf, 0),
+  moduleMetadataSchema(TokenModule.Binary, 1),
+  moduleMetadataSchema(TokenModule.NegRisk, 2),
+  moduleMetadataSchema(TokenModule.Combo, 3),
+  z
+    .object({
+      module: z.literal(TokenModule.Directional),
+      module_id: z.literal(4),
+      instrument: PositionInstrumentSchema.optional(),
+    })
+    .transform(
+      ({
+        module,
+        module_id,
+        instrument,
+      }): {
+        module: TokenModule.Directional;
+        moduleId: 4;
+        instrument?: PositionInstrument;
+      } => ({ module, moduleId: module_id, instrument }),
+    ),
+]);
+
+/** Identifies the contract family and, when available, the directional instrument. */
+export type PositionMetadata = z.infer<typeof PositionMetadataSchema>;
+
 export type Position = {
   wallet: EvmAddress;
   /** Outcome identifier for a CTF token or Polymarket V2 position. */
@@ -148,6 +214,7 @@ export type Position = {
   redeemable: boolean;
   mergeable: boolean;
   negativeRisk: boolean;
+  metadata?: PositionMetadata;
   /** Whether the market is archived (surfaced by `includeArchived`). */
   archived: boolean;
   title?: string;
@@ -205,6 +272,7 @@ export const PositionSchema = z
     redeemable: z.boolean(),
     mergeable: z.boolean(),
     negative_risk: z.boolean(),
+    metadata: PositionMetadataSchema.optional(),
     archived: z.boolean(),
     title: OptionalTextSchema,
     slug: OptionalTextSchema,
@@ -256,6 +324,7 @@ export const PositionSchema = z
     redeemable: position.redeemable,
     mergeable: position.mergeable,
     negativeRisk: position.negative_risk,
+    metadata: position.metadata,
     archived: position.archived,
     title: position.title,
     slug: position.slug,

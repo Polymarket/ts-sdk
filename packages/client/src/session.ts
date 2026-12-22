@@ -17,9 +17,9 @@ import type { RequestAuthentication } from './AuthenticatedServiceClient';
 import type { CredentialsChanged } from './credentials';
 import {
   RequestRejectedError,
+  SignerMismatchError,
   TransportError,
   UnexpectedResponseError,
-  UserInputError,
 } from './errors';
 import { DEFAULT_REQUEST_TIMEOUT_MS, withAbort } from './request-options';
 import type { ServiceClient } from './ServiceClient';
@@ -46,7 +46,6 @@ type SessionCallbacks = {
 export interface AuthSession<Credentials extends SessionCredentials> {
   readonly credentials: Credentials;
   readonly identity: IssuedIdentity;
-  refresh(): Promise<void>;
   bind(wallet: EvmAddress): Promise<void>;
   logout(): Promise<void>;
   close(): void;
@@ -170,9 +169,7 @@ async function restoreSession<C extends SessionCredentials>(
   }
 
   if (!isSameEvmAddress(metadata.identity.signer, signer))
-    throw new UserInputError(
-      'The saved session belongs to a different signer.',
-    );
+    throw new SignerMismatchError(metadata.identity.signer);
 
   if (renewed?.credentials)
     notifyCredentialsChanged(onCredentialsChanged, renewed.credentials);
