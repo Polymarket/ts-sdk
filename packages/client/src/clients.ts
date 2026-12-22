@@ -1,19 +1,20 @@
-import { ApiKeySchema, EvmAddressSchema } from '@polymarket/bindings';
-import type { ApiKeyCreds } from '@polymarket/bindings/clob';
+import {
+  type BearerCredentials,
+  CookieSessionResponseSchema,
+  EvmAddressSchema,
+  type TokenResponse,
+  TokenResponseSchema,
+} from '@polymarket/bindings';
 import { WalletType } from '@polymarket/bindings/gamma';
 import {
+  type EvmAddress,
   expectEvmAddress,
-  expectEvmSignature,
   invariant,
   isSameEvmAddress,
   type Prettify,
 } from '@polymarket/types';
 import { z } from 'zod';
-import {
-  createOrDeriveApiKey,
-  deleteApiKey,
-  fetchApiKeys,
-} from './actions/auth';
+import { AuthenticatedServiceClient } from './AuthenticatedServiceClient';
 import {
   type DeployDepositWalletError,
   deployDepositWallet,
@@ -21,8 +22,20 @@ import {
   isWalletDeployed,
   type WaitForGaslessTransactionError,
 } from './actions/gasless';
-import { createApiKeyAuthTypedDataPayload } from './authentication';
+import {
+  AuthenticationInputSchema,
+  issueLoginSession,
+  issueMigratedSession,
+  type LoginRequest,
+  type MigrateCredentialsRequest,
+} from './actions/identity';
+import { PlatformApiKeyAuthorization } from './authorization';
 import { createClientMetadata } from './client-metadata';
+import {
+  type ClientCredentials,
+  ClientCredentialsSchema,
+  type CredentialsChanged,
+} from './credentials';
 import {
   allActions,
   type PublicActions,
@@ -33,7 +46,9 @@ import {
   CancelledSigningError,
   makeErrorGuard,
   RateLimitError,
+  RequestAbortedError,
   RequestRejectedError,
+  SignerMismatchError,
   SigningError,
   TimeoutError,
   TransactionFailedError,
@@ -41,14 +56,23 @@ import {
   UnexpectedResponseError,
   UserInputError,
 } from './errors';
-import { buildHmacSignature } from './hmac';
 import { parseUserInput } from './input';
 import type { RateLimitUpdateListener } from './rate-limit';
+import { protectRequestErrors, redactRequestError } from './request-errors';
 import type { Fetch } from './request-options';
 import { JsonRpcClient } from './rpc';
 import type { ServiceRequest } from './ServiceClient';
 import { ServiceClient } from './ServiceClient';
-import type { ApiKeyAuthorization, Signer } from './types';
+import {
+  type AuthSession,
+  bearerSessionRequests,
+  createBearerSession,
+  createCookieSession,
+  restoreBearerSession,
+  restoreCookieSession,
+} from './session';
+import type { RefreshFailed } from './session-renewal';
+import type { ApiKeyAuthorization, ApiKeyRequestAuth, Signer } from './types';
 import type { AccountIdentity } from './wallet';
 import {
   deriveBeaconDepositWalletAddress,
@@ -66,13 +90,22 @@ import {
   type SecureWebSocketManagers,
   SportsWebSocketManager,
 } from './websockets';
-import {
-  type AuthenticationWorkflow,
-  authenticateWith,
-  requestAddress,
-} from './workflow';
 
-type PublicContext = {
+export type AuthMode = 'bearer' | 'cookie';
+const AuthModeSchema = z.enum(['bearer', 'cookie']).default('bearer');
+export type CredentialsFor<Mode extends AuthMode> = Mode extends 'cookie'
+  ? null
+  : BearerCredentials;
+
+type CookieLogin = {
+  /** Signs the ownership challenge and establishes the browser session.
+   * @throws {@link LoginError} Thrown on authentication failure.
+   * @experimental May change without notice.
+   */
+  login(request: LoginRequest): Promise<null>;
+};
+
+type ClientContext = {
   /** @internal */
   fetch?: Fetch;
   /** @internal */
@@ -80,21 +113,11 @@ type PublicContext = {
   /** @internal */
   environment: EnvironmentConfig;
   /** @internal */
-  onRateLimitUpdate?: RateLimitUpdateListener;
-  /** @internal */
   predictions: ServiceClient;
   /** @internal */
-  clob: ServiceClient;
-  /** @internal */
-  relayer: ServiceClient;
+  auth: ServiceClient;
   /** @internal */
   rpc: JsonRpcClient;
-  /** @internal */
-  gamma: ServiceClient;
-  /** @internal */
-  data: ServiceClient;
-  /** @internal */
-  rfq: ServiceClient;
   /** @internal */
   perps: ServiceClient;
   /** @internal */
@@ -128,7 +151,7 @@ type DecoratorSecureActions<TDecorator extends ClientDecorator> =
     ? TSecureActions
     : never;
 
-abstract class AbstractClient<TContext extends PublicContext> {
+abstract class AbstractClient<TContext extends ClientContext> {
   // Keep the backing context off the public object shape so accidental
   // client logs do not print secure credentials.
   readonly #context: TContext;
@@ -151,40 +174,20 @@ abstract class AbstractClient<TContext extends PublicContext> {
    * Service client for prediction requests using the configured endpoint.
    * Requests return promises with parsed response data.
    *
-   * @experimental For the polymarket.com UI. External consumers should not adopt this API. Breaking changes may occur in any release, including patch releases.
+   * @experimental External consumers should not adopt this API. Breaking changes may occur in any release, including patch releases.
    */
   get predictions(): ServiceClient {
     return this.context.predictions;
   }
 
   /** @internal */
-  get clob(): ServiceClient {
-    return this.context.clob;
-  }
-
-  /** @internal */
-  get relayer(): ServiceClient {
-    return this.context.relayer;
+  get auth(): ServiceClient {
+    return this.context.auth;
   }
 
   /** @internal */
   get rpc(): JsonRpcClient {
     return this.context.rpc;
-  }
-
-  /** @internal */
-  get gamma(): ServiceClient {
-    return this.context.gamma;
-  }
-
-  /** @internal */
-  get data(): ServiceClient {
-    return this.context.data;
-  }
-
-  /** @internal */
-  get rfq(): ServiceClient {
-    return this.context.rfq;
   }
 
   /** @internal */
@@ -197,14 +200,14 @@ abstract class AbstractClient<TContext extends PublicContext> {
     return this.context.webSockets;
   }
 
-  /** @internal */
-  get supportsGasless(): boolean {
-    return this.context.apiKey?.supportGasless ?? false;
+  /** @internal Fetch implementation the client is configured with. */
+  get fetch(): Fetch | undefined {
+    return this.context.fetch;
   }
 
   /** @internal */
   get hasBuilderApiKey(): boolean {
-    return this.context.apiKey?.isBuilderKey ?? false;
+    return this.context.apiKey?.isBuilderKey === true;
   }
 
   constructor(context: TContext) {
@@ -212,161 +215,143 @@ abstract class AbstractClient<TContext extends PublicContext> {
     this.#decorators = [];
   }
 
-  protected async resolveClobHeaders(
-    request: ServiceRequest,
-  ): Promise<HeadersInit> {
-    if (this.context.apiKey?.isBuilderKey) {
-      return this.context.apiKey.authorize(request, {
-        fetch: this.context.fetch,
-        signal: request.signal,
-      });
-    }
-    return Promise.resolve({});
-  }
-
-  protected async resolveRelayerHeaders(
-    request: ServiceRequest,
-  ): Promise<HeadersInit> {
-    if (this.context.apiKey?.supportGasless) {
-      return this.context.apiKey.authorize(request, {
-        fetch: this.context.fetch,
-        signal: request.signal,
-      });
-    }
-    return Promise.resolve({});
-  }
-
   protected rememberDecorator(decorator: ClientDecorator): void {
     this.#decorators.push(decorator);
   }
 }
 
-const BeginAuthenticationCredentialsSchema = z.object({
-  key: ApiKeySchema,
-  passphrase: z.string(),
-  secret: z.string(),
-});
+export type { ClientCredentials } from './credentials';
 
-export type BeginAuthenticationRequest = {
-  /**
-   * Wallet address to authenticate as.
-   *
-   * Pass the signer address itself to authenticate as an EOA account.
-   */
-  wallet: string;
+const SecureClientInputSchema = AuthenticationInputSchema.extend({
+  credentials: ClientCredentialsSchema.optional(),
+  walletSetup: z.boolean().optional(),
+  onRefreshFailed: z
+    .custom<RefreshFailed>((value) => typeof value === 'function')
+    .optional(),
+  onCredentialsChanged: z
+    .custom<CredentialsChanged>((value) => typeof value === 'function')
+    .optional(),
+}).refine(
+  (value) => value.credentials === undefined || value.nonce === undefined,
+  {
+    path: ['nonce'],
+    message: '`credentials` and `nonce` are mutually exclusive.',
+  },
+);
 
-  /**
-   * Nonce used when creating or deriving fresh credentials.
-   *
-   * Mutually exclusive with `credentials`.
-   *
-   * @defaultValue 0
-   */
-  nonce?: number;
-
-  /**
-   * Existing API credentials to reuse when they remain valid.
-   *
-   * If these credentials are revoked or invalid, authentication falls back to
-   * fresh authentication and the signer may be asked to sign again.
-   */
-  credentials?: ApiKeyCreds;
-};
-
-const BeginAuthenticationRequestSchema: z.ZodType<BeginAuthenticationRequest> =
-  z
-    .object({
-      wallet: EvmAddressSchema,
-      credentials: BeginAuthenticationCredentialsSchema.optional(),
-      nonce: z.number().int().nonnegative().optional(),
-    })
-    .superRefine((value, context) => {
-      if (value.credentials !== undefined && value.nonce !== undefined) {
-        context.addIssue({
-          code: 'custom',
-          message: '`credentials` and `nonce` are mutually exclusive.',
-          path: ['nonce'],
-        });
-      }
-    })
-    .transform((value): BeginAuthenticationRequest => {
-      if (value.credentials !== undefined) {
-        return {
-          wallet: value.wallet,
-          credentials: value.credentials,
-        };
-      }
-
-      if (value.nonce !== undefined) {
-        return {
-          wallet: value.wallet,
-          nonce: value.nonce,
-        };
-      }
-
-      return {
-        wallet: value.wallet,
-      };
-    });
-
-type PublicClientConfig = {
+type ClientConfig = {
+  authMode?: AuthMode;
   fetch?: Fetch;
   environment: EnvironmentConfig;
-  apiKey?: ApiKeyAuthorization;
   onRateLimitUpdate?: RateLimitUpdateListener;
+  apiKey?: ApiKeyAuthorization;
+  sessionEnvironment: EnvironmentConfig;
+  requestKeys: ApiKeyAuthorization[];
 };
 
-// Public and secure clients share one predictions endpoint configuration.
-function createPredictionsService(config: PublicClientConfig): ServiceClient {
+function clientConfigFrom({
+  apiKey,
+  authMode,
+  environment = production,
+  fetch,
+  onRateLimitUpdate,
+}: PublicClientOptions<AuthMode>): ClientConfig {
+  // A key set in endpoint defaults follows the same rules as platformApiKey().
+  const { 'x-api-key': defaultPlatformKey, ...sharedHeaders } =
+    Object.fromEntries(new Headers(environment.predictions.headers));
+  const sessionEnvironment =
+    defaultPlatformKey === undefined
+      ? environment
+      : {
+          ...environment,
+          predictions: { ...environment.predictions, headers: sharedHeaders },
+        };
+  const requestKeys: ApiKeyAuthorization[] = [];
+  if (defaultPlatformKey !== undefined)
+    requestKeys.push(new PlatformApiKeyAuthorization(defaultPlatformKey));
+  if (apiKey?.authorize) requestKeys.push(apiKey);
+  return {
+    apiKey,
+    authMode,
+    environment,
+    sessionEnvironment,
+    requestKeys,
+    fetch,
+    onRateLimitUpdate,
+  };
+}
+
+async function gatewayKeyHeaders(
+  config: ClientConfig,
+  request: ServiceRequest,
+  auth: ApiKeyRequestAuth,
+): Promise<Headers> {
+  const headers = new Headers();
+  if (!config.requestKeys.length) return headers;
+  const { method, signal } = request;
+  const path = request.path.startsWith('/') ? request.path : `/${request.path}`;
+  // Auth endpoint bodies can contain credentials. Adapters only need the method and path here.
+  const body = path.startsWith('/v1/auth/') ? undefined : request.body;
+  for (const key of config.requestKeys) {
+    const extra = await key.authorize?.(
+      { method, path, body },
+      { auth, fetch: config.fetch, signal },
+    );
+    for (const [name, value] of new Headers(extra)) headers.set(name, value);
+  }
+  return headers;
+}
+
+function createAuthService(
+  config: ClientConfig,
+  auth: ApiKeyRequestAuth,
+): ServiceClient {
+  const headers = new Headers(config.sessionEnvironment.predictions.headers);
+  headers.set('POLYMARKET_CLIENT', createClientMetadata());
+  return new ServiceClient({
+    credentials: config.authMode === 'cookie' ? 'include' : undefined,
+    fetch: protectRequestErrors(config.fetch, true),
+    root: config.environment.predictions.rest,
+    headers,
+    resolveHeaders: (request) => gatewayKeyHeaders(config, request, auth),
+  });
+}
+
+// Public requests resolve API-key headers without an authentication lifecycle.
+function createPublicPredictionsService(config: ClientConfig): ServiceClient {
   const metadata = createClientMetadata();
   return new ServiceClient({
-    fetch: config.fetch,
-    retryMutations: false,
-    headers: config.environment.predictions.headers,
+    credentials: config.authMode === 'cookie' ? 'include' : undefined,
+    fetch: protectRequestErrors(config.fetch),
+    headers: config.sessionEnvironment.predictions.headers,
     root: config.environment.predictions.rest,
-    resolveHeaders: async () => ({ POLYMARKET_CLIENT: metadata }),
+    onRateLimitUpdate: config.onRateLimitUpdate,
+    resolveHeaders: async (request) => {
+      const headers = await gatewayKeyHeaders(config, request, 'public');
+      headers.set('POLYMARKET_CLIENT', metadata);
+      return headers;
+    },
   });
 }
 
 class BasePublicClient<
   TPublicActions extends ClientActions = ClientActions,
   TSecureActions extends ClientActions = TPublicActions,
-> extends AbstractClient<PublicContext> {
-  constructor(config: PublicClientConfig) {
+  Mode extends AuthMode = AuthMode,
+> extends AbstractClient<ClientContext> {
+  readonly #authMode: AuthMode;
+  readonly #config: ClientConfig;
+  /** @internal Application-key adapter for public requests and session creation. */
+  get apiKey(): ApiKeyAuthorization | undefined {
+    return this.#config.apiKey;
+  }
+  constructor(config: ClientConfig) {
     super({
       apiKey: config.apiKey,
       environment: config.environment,
       fetch: config.fetch,
-      onRateLimitUpdate: config.onRateLimitUpdate,
-      predictions: createPredictionsService(config),
-      data: new ServiceClient({
-        fetch: config.fetch,
-        headers: config.environment.data.headers,
-        root: config.environment.data.rest,
-      }),
-      gamma: new ServiceClient({
-        fetch: config.fetch,
-        headers: config.environment.gamma.headers,
-        root: config.environment.gamma.rest,
-      }),
-      clob: new ServiceClient({
-        fetch: config.fetch,
-        headers: config.environment.clob.headers,
-        onRateLimitUpdate: config.onRateLimitUpdate,
-        root: config.environment.clob.rest,
-        resolveHeaders: (request) => this.resolveClobHeaders(request),
-      }),
-      relayer: new ServiceClient({
-        fetch: config.fetch,
-        headers: config.environment.relayer.headers,
-        root: config.environment.relayer.rest,
-        resolveHeaders: (request) => this.resolveRelayerHeaders(request),
-      }),
-      rfq: new ServiceClient({
-        fetch: config.fetch,
-        headers: config.environment.combos.headers,
-        root: config.environment.combos.rest,
-      }),
+      predictions: createPublicPredictionsService(config),
+      auth: createAuthService(config, 'public'),
       perps: new ServiceClient({
         fetch: config.fetch,
         headers: config.environment.perps.headers,
@@ -391,6 +376,15 @@ class BasePublicClient<
         }),
       },
     });
+    this.#config = config;
+    this.#authMode = parseUserInput(config.authMode, AuthModeSchema);
+    if (this.#authMode === 'cookie')
+      Object.assign(this, {
+        login: async (request: LoginRequest) => {
+          await issueLoginSession(this, request, CookieSessionResponseSchema);
+          return null;
+        },
+      } satisfies CookieLogin);
   }
 
   /**
@@ -403,7 +397,11 @@ class BasePublicClient<
    * }
    * ```
    */
-  isSecureClient(): this is BaseSecureClient<TPublicActions, TSecureActions> {
+  isSecureClient(): this is BaseSecureClient<
+    TPublicActions,
+    TSecureActions,
+    Mode
+  > {
     return false;
   }
 
@@ -417,7 +415,11 @@ class BasePublicClient<
    * }
    * ```
    */
-  isPublicClient(): this is BasePublicClient<TPublicActions, TSecureActions> {
+  isPublicClient(): this is BasePublicClient<
+    TPublicActions,
+    TSecureActions,
+    Mode
+  > {
     return true;
   }
 
@@ -448,102 +450,53 @@ class BasePublicClient<
     decorator: TDecorator,
   ): PublicClient<
     Prettify<TPublicActions & DecoratorPublicActions<TDecorator>>,
-    Prettify<TSecureActions & DecoratorSecureActions<TDecorator>>
+    Prettify<TSecureActions & DecoratorSecureActions<TDecorator>>,
+    Mode
   > {
     this.rememberDecorator(decorator);
     Object.assign(this, decorator(this));
     return this as unknown as PublicClient<
       Prettify<TPublicActions & DecoratorPublicActions<TDecorator>>,
-      Prettify<TSecureActions & DecoratorSecureActions<TDecorator>>
+      Prettify<TSecureActions & DecoratorSecureActions<TDecorator>>,
+      Mode
     >;
   }
 
-  /**
-   * Begins an authentication workflow that produces a {@link SecureClient}.
-   *
-   * @remarks
-   * This is a low-level method for building wallet-interactive workflows. Most
-   * applications should use {@link createSecureClient} instead.
-   *
-   * @internal
+  /** Migrates saved L2 credentials without a new wallet signature.
+   * @throws {@link MigrateCredentialsError} Thrown on migration failure.
+   * @experimental May change without notice.
    */
-  beginAuthentication(
-    request: BeginAuthenticationRequest,
-    signer: Signer,
-  ): Promise<
-    AuthenticationWorkflow<SecureClient<TPublicActions, TSecureActions>>
-  > {
-    const params = parseUserInput(request, BeginAuthenticationRequestSchema);
-
-    return Promise.resolve(
-      async function* (
-        this: PublicClient<TPublicActions, TSecureActions>,
-      ): AuthenticationWorkflow<SecureClient<TPublicActions, TSecureActions>> {
-        const timestamp = Math.floor(Date.now() / 1000);
-        const nonce = params?.nonce ?? 0;
-        const signerAddress = expectEvmAddress(yield requestAddress());
-        const wallet = expectEvmAddress(params.wallet);
-        const identity = resolveAccountIdentity(
-          this.environment,
-          signerAddress,
-          wallet,
-        );
-
-        if (params.credentials !== undefined) {
-          const client = this.#createSecureClient(
-            params.credentials,
-            identity,
-            signer,
-          );
-
-          try {
-            const apiKeys = await fetchApiKeys(client);
-            if (apiKeys.includes(params.credentials.key)) {
-              return client;
-            }
-          } catch (error) {
-            if (
-              !(error instanceof RequestRejectedError) ||
-              error.status !== 401
-            ) {
-              throw error;
-            }
-          }
-        }
-
-        const signature = yield {
-          kind: 'signAuthMessage',
-          payload: createApiKeyAuthTypedDataPayload({
-            address: signerAddress,
-            chainId: this.environment.chainId,
-            nonce,
-            timestamp,
-          }),
-        };
-        const credentials = await createOrDeriveApiKey(this, {
-          address: signerAddress,
-          nonce,
-          signature: expectEvmSignature(signature),
-          timestamp,
-        });
-
-        return this.#createSecureClient(credentials, identity, signer);
-      }.call(this as unknown as PublicClient<TPublicActions, TSecureActions>),
+  async migrateCredentials(
+    request: MigrateCredentialsRequest,
+  ): Promise<CredentialsFor<Mode>> {
+    if (this.#authMode === 'cookie') {
+      await issueMigratedSession(this, request, CookieSessionResponseSchema);
+      return null as CredentialsFor<Mode>;
+    }
+    const { accessToken, refreshToken } = await issueMigratedSession(
+      this,
+      request,
+      TokenResponseSchema,
     );
+    return { accessToken, refreshToken } as CredentialsFor<Mode>;
   }
 
-  #createSecureClient(
-    credentials: ApiKeyCreds,
+  /** Constructs a client after its authentication workflow has resolved. @internal */
+  createAuthenticatedClient(
+    session: ReturnType<typeof createBearerSession>,
+    auth: ServiceClient,
     account: AccountIdentity,
     signer: Signer,
   ): SecureClient<TPublicActions, TSecureActions> {
-    const client = new BaseSecureClient({
-      account: account,
-      apiKey: this.context.apiKey,
-      credentials,
-      environment: this.environment,
-      onRateLimitUpdate: this.context.onRateLimitUpdate,
-      fetch: this.context.fetch,
+    const client = new BaseSecureClient<
+      TPublicActions,
+      TSecureActions,
+      'bearer'
+    >({
+      clientConfig: this.#config,
+      account,
+      session,
+      auth,
       signer,
     });
 
@@ -555,20 +508,70 @@ class BasePublicClient<
   }
 }
 
+export type EndAuthenticationError =
+  | RequestAbortedError
+  | RateLimitError
+  | RequestRejectedError
+  | TransportError
+  | UnexpectedResponseError
+  | UserInputError;
+export const EndAuthenticationError = makeErrorGuard(
+  RequestAbortedError,
+  RateLimitError,
+  RequestRejectedError,
+  TransportError,
+  UnexpectedResponseError,
+  UserInputError,
+);
+
+export { RefreshCredentialsError, type RefreshFailed } from './session-renewal';
+
+export type BindCredentialsRequest = {
+  /** Wallet to bind to the session, such as a Deposit Wallet the application has deployed. */
+  wallet: string;
+};
+const BindCredentialsRequestSchema = z.object({ wallet: EvmAddressSchema });
+
+export type BindCredentialsError =
+  | RequestAbortedError
+  | RateLimitError
+  | RequestRejectedError
+  | TransportError
+  | UnexpectedResponseError
+  | UserInputError;
+export const BindCredentialsError = makeErrorGuard(
+  RequestAbortedError,
+  RateLimitError,
+  RequestRejectedError,
+  TransportError,
+  UnexpectedResponseError,
+  UserInputError,
+);
+
 class BaseSecureClient<
   TPublicActions extends ClientActions = ClientActions,
   TSecureActions extends ClientActions = TPublicActions,
-> extends AbstractClient<SecureContext> {
+  Mode extends AuthMode = AuthMode,
+> extends AbstractClient<SecureContext<Mode>> {
   #hasEndedAuthentication = false;
+  readonly #clientConfig: ClientConfig;
+  readonly #privateSockets?: Pick<
+    SecureWebSocketManagers,
+    'realtime' | 'clobUser' | 'rfqQuoter'
+  >;
+  #binding = false;
+  #endingAuthentication:
+    | Promise<PublicClient<TPublicActions, TSecureActions, Mode>>
+    | undefined;
 
   /**
    * @remarks This is the choking point for all requests, so we can ensure that once
    * `endAuthentication` is called, no further authenticated requests can be made with this client instance.
    */
-  protected override get context(): SecureContext {
+  protected override get context(): SecureContext<Mode> {
     invariant(
       !this.#hasEndedAuthentication,
-      'This client has ended authentication and can no longer be used.',
+      'This client has ended authentication and is closed.',
     );
 
     return super.context;
@@ -578,136 +581,215 @@ class BaseSecureClient<
     this.#hasEndedAuthentication = true;
   }
 
-  constructor(config: SecureClientConfig) {
-    const realtime = new RealtimeWebSocketManager({
-      url: config.environment.realtime.ws,
-      headers: config.environment.realtime.headers,
-      credentials: config.credentials,
-    });
+  /** @internal */
+  constructor(config: SecureClientConfig<Mode>) {
+    const { clientConfig, session, auth, account } = config;
+    const {
+      sessionEnvironment: environment,
+      fetch,
+      onRateLimitUpdate,
+    } = clientConfig;
+    const metadata = createClientMetadata();
+    function ownedSecrets(): string[] {
+      return Object.values(session.credentials ?? {});
+    }
+    const predictions = new AuthenticatedServiceClient(
+      {
+        fetch: protectRequestErrors(fetch, false, ownedSecrets),
+        headers: new Headers(environment.predictions.headers),
+        root: environment.predictions.rest,
+        onRateLimitUpdate,
+        resolveHeaders: async (request) => {
+          try {
+            const headers = await gatewayKeyHeaders(
+              clientConfig,
+              request,
+              'session',
+            );
+            headers.set('POLYMARKET_CLIENT', metadata);
+            return headers;
+          } catch (error) {
+            throw redactRequestError(error, ownedSecrets());
+          }
+        },
+      },
+      session,
+    );
+    function currentAccount() {
+      const wallet = session.identity.wallet;
+      return wallet === undefined || isSameEvmAddress(wallet, account.wallet)
+        ? account
+        : resolveAccountIdentity(environment, account.signer, wallet);
+    }
+    const privateSockets = supportsPrivateSockets(session)
+      ? {
+          realtime: new RealtimeWebSocketManager({
+            url: environment.realtime.ws,
+            headers: environment.realtime.headers,
+            session,
+          }),
+          clobUser: new ClobUserWebSocketManager({
+            session,
+            headers: environment.clob.user.headers,
+            url: environment.clob.user.ws,
+          }),
+          rfqQuoter: new RfqQuoterWebSocketManager({
+            account: currentAccount,
+            chainId: environment.chainId,
+            session,
+            exchange: environment.contracts.exchangeV3,
+            headers: environment.combos.headers,
+            signer: config.signer,
+            url: environment.combos.ws,
+          }),
+        }
+      : undefined;
+    function requireBearerSockets() {
+      if (privateSockets === undefined)
+        throw new UserInputError(
+          'Private subscriptions require bearer credentials on this SDK version.',
+        );
+      return privateSockets;
+    }
     super({
-      account: config.account,
-      credentials: config.credentials,
-      apiKey: config.apiKey,
-      environment: config.environment,
-      fetch: config.fetch,
-      onRateLimitUpdate: config.onRateLimitUpdate,
+      get account() {
+        return currentAccount();
+      },
+      session,
+      apiKey: clientConfig.apiKey,
+      environment,
+      fetch,
       signer: config.signer,
-      predictions: createPredictionsService(config),
-      clob: new ServiceClient({
-        fetch: config.fetch,
-        headers: config.environment.clob.headers,
-        onRateLimitUpdate: config.onRateLimitUpdate,
-        root: config.environment.clob.rest,
-        resolveHeaders: (request) => this.resolveClobHeaders(request),
-      }),
-      relayer: new ServiceClient({
-        fetch: config.fetch,
-        headers: config.environment.relayer.headers,
-        root: config.environment.relayer.rest,
-        resolveHeaders: (request) => this.resolveRelayerHeaders(request),
-      }),
+      predictions,
+      auth,
       rpc: new JsonRpcClient({
-        url: config.environment.rpc,
-        fetch: config.fetch,
-      }),
-      gamma: new ServiceClient({
-        fetch: config.fetch,
-        headers: config.environment.gamma.headers,
-        root: config.environment.gamma.rest,
-      }),
-      data: new ServiceClient({
-        fetch: config.fetch,
-        headers: config.environment.data.headers,
-        root: config.environment.data.rest,
-      }),
-      rfq: new ServiceClient({
-        fetch: config.fetch,
-        headers: config.environment.combos.headers,
-        root: config.environment.combos.rest,
+        url: environment.rpc,
+        fetch,
       }),
       perps: new ServiceClient({
-        fetch: config.fetch,
-        headers: config.environment.perps.headers,
-        root: config.environment.perps.rest,
-      }),
-      secureClob: new ServiceClient({
-        fetch: config.fetch,
-        headers: config.environment.clob.headers,
-        onRateLimitUpdate: config.onRateLimitUpdate,
-        resolveHeaders: async (request) => ({
-          ...(await this.resolveClobHeaders(request)),
-          ...(await this.#createL2Headers(request)),
-        }),
-        root: config.environment.clob.rest,
-      }),
-      combos: new ServiceClient({
-        fetch: config.fetch,
-        headers: config.environment.combos.collateralReturn.headers,
-        resolveHeaders: (request) => this.resolveRelayerHeaders(request),
-        root: config.environment.combos.collateralReturn.rest,
-      }),
-      builderGateway: new ServiceClient({
-        fetch: config.fetch,
-        headers: config.environment.combos.builderGateway.headers,
-        resolveHeaders: async (request) => ({
-          ...(await this.#resolveBuilderGatewayHeaders(request)),
-          ...(await this.#createL2Headers(request)),
-        }),
-        root: config.environment.combos.builderGateway.rest,
+        fetch,
+        headers: environment.perps.headers,
+        root: environment.perps.rest,
       }),
       webSockets: {
         clobMarket: new ClobMarketWebSocketManager({
-          headers: config.environment.clob.market.headers,
-          url: config.environment.clob.market.ws,
+          headers: environment.clob.market.headers,
+          url: environment.clob.market.ws,
         }),
-        clobUser: new ClobUserWebSocketManager({
-          credentials: config.credentials,
-          headers: config.environment.clob.user.headers,
-          url: config.environment.clob.user.ws,
-        }),
-        rfqQuoter: new RfqQuoterWebSocketManager({
-          account: config.account,
-          chainId: config.environment.chainId,
-          credentials: config.credentials,
-          exchange: config.environment.contracts.exchangeV3,
-          headers: config.environment.combos.headers,
-          signer: config.signer,
-          url: config.environment.combos.ws,
-        }),
+        get clobUser() {
+          return requireBearerSockets().clobUser;
+        },
+        get rfqQuoter() {
+          return requireBearerSockets().rfqQuoter;
+        },
         sports: new SportsWebSocketManager({
-          headers: config.environment.sports.headers,
-          url: config.environment.sports.ws,
+          headers: environment.sports.headers,
+          url: environment.sports.ws,
         }),
-        realtime,
+        get realtime() {
+          return requireBearerSockets().realtime;
+        },
         perpsSubscriptions: new PerpsSubscriptionManager({
-          headers: config.environment.perps.headers,
-          url: config.environment.perps.ws,
+          headers: environment.perps.headers,
+          url: environment.perps.ws,
         }),
         perpsSession: new PerpsSessionManager({
-          fetch: config.fetch,
-          chainId: config.environment.chainId,
-          headers: config.environment.perps.headers,
-          restUrl: config.environment.perps.rest,
-          wsUrl: config.environment.perps.ws,
+          fetch,
+          chainId: environment.chainId,
+          headers: environment.perps.headers,
+          restUrl: environment.perps.rest,
+          wsUrl: environment.perps.ws,
         }),
       },
     });
+    this.#clientConfig = clientConfig;
+    this.#privateSockets = privateSockets;
+  }
+
+  override get predictions(): AuthenticatedServiceClient {
+    return this.context.predictions;
   }
 
   /**
    * API credentials for the authenticated session.
    *
    * @remarks
+   * Returns the bearer token pair by default, or `null` in cookie mode.
    * These credentials are sensitive. Store them securely if you want to create
    * another secure client later without requiring a new authentication signature
    * while the credentials remain valid.
    */
-  get credentials(): ApiKeyCreds {
-    return this.context.credentials;
+  get credentials(): CredentialsFor<Mode> {
+    return this.context.session.credentials;
   }
 
   /**
-   * The authenticated account identity associated with this client, including the signer and wallet addresses and wallet type.
+   * Binds a wallet to this client's session and returns the new credentials.
+   *
+   * @remarks
+   * Use this after creating the client with `walletSetup: false` and
+   * completing your own onboarding, such as deploying the Deposit Wallet.
+   * Binding needs no new signature and keeps the refresh token. This client
+   * stays open: `account` switches to `wallet`, and `onCredentialsChanged`
+   * receives the new access token. After a first bind, open subscriptions
+   * stay open. A bind to another wallet ends the open user subscriptions with
+   * `TransportError`, so subscribe again for the events of the new wallet. A
+   * session already bound to `wallet` returns its current credentials without
+   * a request. A session bound to another wallet binds `wallet` in its place.
+   * Before the bind, the session renews a token close to expiry. After a
+   * transient renewal failure, it binds with the current token while that
+   * token is valid. If the bind request fails, the client keeps its current
+   * session. If the server refuses the renewal, the session ends.
+   *
+   * A bind that times out throws `TransportError`, but the server may still
+   * have applied it. Before the call throws, the session renews and follows
+   * the wallet that the server reports. After the error, check
+   * `account.wallet`. If it names `wallet`, you do not need to bind again.
+   *
+   * @example
+   * ```ts
+   * const credentials = await secureClient.bindCredentials({ wallet });
+   * await saveCredentials(credentials);
+   * ```
+   * @throws {@link BindCredentialsError} Thrown if the wallet cannot be bound.
+   * @experimental May change without notice.
+   */
+  async bindCredentials(
+    request: BindCredentialsRequest,
+  ): Promise<CredentialsFor<Mode>> {
+    const { wallet } = parseUserInput(request, BindCredentialsRequestSchema);
+    const { environment, session } = this.context;
+    // Validate the wallet identity before the session changes.
+    resolveAccountIdentity(environment, this.account.signer, wallet);
+    if (this.#binding)
+      throw new UserInputError('A wallet bind is already in progress.');
+    const bound = session.identity.wallet;
+    if (bound !== undefined && isSameEvmAddress(bound, wallet))
+      return this.credentials;
+    this.#binding = true;
+    try {
+      // Adopting the bound token moves `account` to the wallet. Open user
+      // subscriptions follow a first bind and end on a bind to another wallet.
+      await session.bind(wallet);
+      return this.credentials;
+    } finally {
+      this.#binding = false;
+    }
+  }
+
+  /** @internal */
+  get session(): AuthSession<CredentialsFor<Mode>> {
+    return this.context.session;
+  }
+
+  /** @internal */
+  closeAuthenticationSession(): void {
+    this.context.session.close();
+  }
+
+  /**
+   * The signer and active wallet used for SDK operations. Before the session
+   * binds a wallet, this can be the derived deposit wallet.
    */
   get account(): AccountIdentity {
     return this.context.account;
@@ -716,21 +798,6 @@ class BaseSecureClient<
   /** @internal */
   get signer(): Signer {
     return this.context.signer;
-  }
-
-  /** @internal */
-  get secureClob(): ServiceClient {
-    return this.context.secureClob;
-  }
-
-  /** @internal */
-  get combos(): ServiceClient {
-    return this.context.combos;
-  }
-
-  /** @internal */
-  get builderGateway(): ServiceClient {
-    return this.context.builderGateway;
   }
 
   /** @internal Shared managers for public and authenticated realtime subscriptions. */
@@ -754,10 +821,10 @@ class BaseSecureClient<
   async closeSubscriptions(): Promise<void> {
     await Promise.allSettled([
       this.webSockets.clobMarket.close(),
-      this.webSockets.realtime.close(),
+      this.#privateSockets?.realtime.close(),
       this.webSockets.sports.close(),
       this.webSockets.perpsSubscriptions.close(),
-      this.webSockets.clobUser.close(),
+      this.#privateSockets?.clobUser.close(),
     ]).then(() => undefined);
   }
 
@@ -771,7 +838,11 @@ class BaseSecureClient<
    * }
    * ```
    */
-  isSecureClient(): this is BaseSecureClient<TPublicActions, TSecureActions> {
+  isSecureClient(): this is BaseSecureClient<
+    TPublicActions,
+    TSecureActions,
+    Mode
+  > {
     return true;
   }
 
@@ -785,7 +856,11 @@ class BaseSecureClient<
    * }
    * ```
    */
-  isPublicClient(): this is BasePublicClient<TPublicActions, TSecureActions> {
+  isPublicClient(): this is BasePublicClient<
+    TPublicActions,
+    TSecureActions,
+    Mode
+  > {
     return false;
   }
 
@@ -796,14 +871,16 @@ class BaseSecureClient<
     decorator: TDecorator,
   ): SecureClient<
     TPublicActions,
-    Prettify<TSecureActions & DecoratorSecureActions<TDecorator>>
+    Prettify<TSecureActions & DecoratorSecureActions<TDecorator>>,
+    Mode
   > {
     this.rememberDecorator(decorator);
     Object.assign(this, decorator(this));
 
     return this as unknown as SecureClient<
       TPublicActions,
-      Prettify<TSecureActions & DecoratorSecureActions<TDecorator>>
+      Prettify<TSecureActions & DecoratorSecureActions<TDecorator>>,
+      Mode
     >;
   }
 
@@ -811,138 +888,118 @@ class BaseSecureClient<
    * Ends authentication for this client and returns a public client.
    *
    * @remarks
-   * This revokes the current authenticated credential and invalidates the
-   * current `SecureClient` instance.
+   * This closes the current `SecureClient` and its local consumers and ends
+   * its session, so its refresh token stops working. Access tokens that were
+   * already issued stay valid until they expire. An expired access token is
+   * renewed solely for revocation. L2 credentials that were migrated into the
+   * session are not revoked. Concurrent calls share one logout operation, and
+   * local cleanup completes even when revocation fails.
    *
    * @example
    * ```ts
    * const publicClient = await secureClient.endAuthentication();
    * ```
+   * @throws {@link EndAuthenticationError} Thrown if remote logout fails; local cleanup still completes.
    */
-  async endAuthentication(): Promise<
-    PublicClient<TPublicActions, TSecureActions>
+  endAuthentication(): Promise<
+    PublicClient<TPublicActions, TSecureActions, Mode>
+  > {
+    this.#endingAuthentication ??= this.#endAuthentication();
+    return this.#endingAuthentication;
+  }
+
+  async #endAuthentication(): Promise<
+    PublicClient<TPublicActions, TSecureActions, Mode>
   > {
     // Server-side revocation must not depend on local WebSocket cleanup.
-    const closingSubscriptions = this.closeSubscriptions();
-    const shuttingDownPerpsSessions = this.webSockets.perpsSession.shutdown();
-    const shuttingDownRfqQuoter = this.webSockets.rfqQuoter.shutdown();
-    const { apiKey, environment, onRateLimitUpdate, fetch } = this.context;
-
+    const closingResources = Promise.allSettled([
+      this.closeSubscriptions(),
+      this.webSockets.perpsSession.shutdown(),
+      this.#privateSockets?.rfqQuoter.shutdown(),
+    ]);
+    const { session } = this.context;
+    this.endAuthenticationLifecycle();
     try {
-      await deleteApiKey(this);
+      await session.logout();
     } finally {
-      this.endAuthenticationLifecycle();
-      await Promise.allSettled([
-        closingSubscriptions,
-        shuttingDownPerpsSessions,
-        shuttingDownRfqQuoter,
-      ]).then(() => undefined);
+      await closingResources;
     }
 
-    const client = new BasePublicClient({
-      apiKey,
-      environment,
-      onRateLimitUpdate,
-      fetch,
-    });
+    const client = new BasePublicClient(this.#clientConfig);
 
     for (const decorator of this.decorators) {
       client.extend(decorator);
     }
 
-    return client as PublicClient<TPublicActions, TSecureActions>;
-  }
-
-  // Builder gateway status reads authenticate with account headers only;
-  // builder headers are required on the mutating requests.
-  async #resolveBuilderGatewayHeaders(
-    request: ServiceRequest,
-  ): Promise<HeadersInit> {
-    if (request.method !== 'GET' && this.context.apiKey?.isBuilderKey) {
-      return this.context.apiKey.authorize(request, {
-        fetch: this.context.fetch,
-        signal: request.signal,
-      });
-    }
-    return {};
-  }
-
-  async #createL2Headers(request: ServiceRequest): Promise<HeadersInit> {
-    try {
-      const timestamp = Math.floor(Date.now() / 1000);
-
-      return {
-        POLY_ADDRESS: this.account.signer,
-        POLY_API_KEY: this.credentials.key,
-        POLY_PASSPHRASE: this.credentials.passphrase,
-        POLY_SIGNATURE: await buildHmacSignature(
-          this.credentials.secret,
-          timestamp,
-          request.method,
-          request.path,
-          request.body,
-        ),
-        POLY_TIMESTAMP: `${timestamp}`,
-      };
-    } catch (error) {
-      throw SigningError.fromError(
-        error,
-        'Could not sign the L2-authenticated request',
-      );
-    }
+    return client as PublicClient<TPublicActions, TSecureActions, Mode>;
   }
 }
 
-type SecureContext = PublicContext & {
+type SecureContext<Mode extends AuthMode> = ClientContext & {
+  predictions: AuthenticatedServiceClient;
   /** @internal */
   account: AccountIdentity;
   /** @internal */
-  credentials: ApiKeyCreds;
+  session: AuthSession<CredentialsFor<Mode>>;
   /** @internal */
   signer: Signer;
-  /** @internal */
-  secureClob: ServiceClient;
-  /** @internal */
-  combos: ServiceClient;
-  /** @internal */
-  builderGateway: ServiceClient;
   /** @internal */
   webSockets: SecureWebSocketManagers;
 };
 
-type SecureClientConfig = PublicClientConfig & {
+type EstablishedSession =
+  | ReturnType<typeof createBearerSession>
+  | ReturnType<typeof createCookieSession>;
+
+function supportsPrivateSockets(
+  session: EstablishedSession,
+): session is ReturnType<typeof createBearerSession> {
+  return session.credentials !== null;
+}
+
+type SecureClientConfig<Mode extends AuthMode> = {
+  clientConfig: ClientConfig;
   account: AccountIdentity;
-  credentials: ApiKeyCreds;
+  auth: ServiceClient;
+  session: EstablishedSession & AuthSession<CredentialsFor<Mode>>;
   signer: Signer;
 };
 
 export type PublicClient<
   TPublicActions extends ClientActions = PublicActions,
   TSecureActions extends ClientActions = SecureActions,
-> = BasePublicClient<TPublicActions, TSecureActions> & TPublicActions;
+  Mode extends AuthMode = 'bearer',
+> = BasePublicClient<TPublicActions, TSecureActions, Mode> &
+  TPublicActions &
+  (Mode extends 'cookie' ? CookieLogin : unknown);
 
 export type SecureClient<
   TPublicActions extends ClientActions = PublicActions,
   TSecureActions extends ClientActions = SecureActions,
-> = BaseSecureClient<TPublicActions, TSecureActions> & TSecureActions;
+  Mode extends AuthMode = 'bearer',
+> = BaseSecureClient<TPublicActions, TSecureActions, Mode> & TSecureActions;
 
 export { BasePublicClient, BaseSecureClient };
 
 export type BaseClient<
   TPublicActions extends ClientActions = ClientActions,
   TSecureActions extends ClientActions = TPublicActions,
+  Mode extends AuthMode = AuthMode,
 > =
-  | BasePublicClient<TPublicActions, TSecureActions>
-  | BaseSecureClient<TPublicActions, TSecureActions>;
+  | BasePublicClient<TPublicActions, TSecureActions, Mode>
+  | BaseSecureClient<TPublicActions, TSecureActions, Mode>;
 
 export type Client<
   TPublicActions extends ClientActions = ClientActions,
   TSecureActions extends ClientActions = TPublicActions,
+  Mode extends AuthMode = 'bearer',
 > =
-  | PublicClient<TPublicActions, TSecureActions>
-  | SecureClient<TPublicActions, TSecureActions>;
+  | PublicClient<TPublicActions, TSecureActions, Mode>
+  | SecureClient<TPublicActions, TSecureActions, Mode>;
 
-export type PublicClientOptions = {
+export type PublicClientOptions<Mode extends AuthMode = 'bearer'> = {
+  /** Session credential delivery. Defaults to `bearer`. */
+  authMode?: Mode;
   /**
    * Fetch-compatible implementation for SDK-owned HTTP requests. Defaults to native fetch.
    *
@@ -957,7 +1014,10 @@ export type PublicClientOptions = {
   environment?: EnvironmentConfig;
 
   /**
-   * Optional request authorization applied by the client when needed.
+   * `platformApiKey` attributes public requests and new sessions to your
+   * application. Use `remotePlatformApiKey` to obtain a challenge from your
+   * backend. Once signed in, the session carries the application attribution.
+   * `builderApiKey` and `remoteBuilderSigning` handle builder signing.
    */
   apiKey?: ApiKeyAuthorization;
 
@@ -974,12 +1034,18 @@ export type PublicClientOptions = {
   onRateLimitUpdate?: RateLimitUpdateListener;
 };
 
-export type SecureClientOptions = PublicClientOptions & {
+export type SecureClientOptions<Mode extends AuthMode = 'bearer'> =
+  Mode extends 'cookie' ? CookieSecureClientOptions : BearerSecureClientOptions;
+
+export type BearerSecureClientOptions = PublicClientOptions<'bearer'> & {
   /**
    * Wallet address to use as the account wallet.
    *
-   * If omitted, the client uses the signer's deterministic Deposit Wallet as
-   * the account wallet. Pass the signer address itself to explicitly trade as
+   * If omitted, the client uses the signer's deterministic Deposit Wallet.
+   * Saved credentials that are already bound to a wallet keep that wallet, and
+   * passing a different one is rejected. Saved credentials without a wallet
+   * are bound to this wallet without a new signature.
+   * Pass the signer address itself to explicitly trade as
    * an EOA account, or pass a supported Poly Deposit Wallet, Poly Safe, or Poly
    * Proxy wallet address to use that wallet as the account/funder.
    */
@@ -989,24 +1055,63 @@ export type SecureClientOptions = PublicClientOptions & {
    * Wallet-library adapter used to authenticate and complete wallet operations.
    */
   signer: Signer;
+  /** Reports a rejected renewal or a transient outage after retries. An ongoing outage is reported once until renewal succeeds. */
+  onRefreshFailed?: RefreshFailed;
+  /** Called after adoption of a refreshed token pair. Sync/async failures are ignored; handle persistence failures inside the callback. */
+  onCredentialsChanged?: CredentialsChanged;
+  /**
+   * Whether client creation completes wallet setup: wallet discovery, binding
+   * a session that has no wallet, and deploying the default Deposit Wallet.
+   *
+   * Pass `false` to create the client from the session as it is, for example
+   * when the application runs its own onboarding. A new sign-in or migration
+   * then includes `wallet` only when you pass it. For a session without a
+   * wallet, `account.wallet` is the `wallet` you pass, or otherwise the
+   * signer's default Deposit Wallet address, which may not be deployed yet.
+   * Once onboarding completes, call `secureClient.bindCredentials` to
+   * bind the wallet, or create a client from the saved credentials with
+   * wallet setup enabled.
+   *
+   * @defaultValue true
+   * @experimental May change without notice.
+   */
+  walletSetup?: boolean;
 } & (
     | {
         /**
-         * Existing API credentials to reuse when they remain valid.
+         * Saved bearer tokens or L2 credentials from an earlier SDK version.
+         * L2 credentials are exchanged for bearer tokens without a new wallet
+         * signature. A failed migration or an ended bearer session rejects
+         * creation without falling back to signing. Create the client without
+         * credentials to sign in again.
          */
-        credentials?: ApiKeyCreds;
+        credentials?: ClientCredentials;
         nonce?: never;
       }
     | {
         credentials?: never;
         /**
-         * Nonce used when creating or deriving fresh credentials.
+         * Selects which derived L2 credential set the authentication signature
+         * also covers. The same nonce selects the same set.
          *
          * @defaultValue 0
          */
         nonce?: number;
       }
   );
+
+export type CookieSecureClientOptions = PublicClientOptions<'cookie'> & {
+  authMode: 'cookie';
+  signer: Signer;
+  wallet?: string;
+  walletSetup?: boolean;
+  credentials?: never;
+  nonce?: never;
+  /** Reports a rejected renewal or a transient outage after retries. An ongoing outage is reported once until renewal succeeds. */
+  onRefreshFailed?: RefreshFailed;
+  /** Only bearer updates notify this listener. */
+  onCredentialsChanged?: CredentialsChanged;
+};
 
 /**
  * Creates a new `PublicClient` instance.
@@ -1017,22 +1122,30 @@ export type SecureClientOptions = PublicClientOptions & {
  * ```
  */
 export function createPublicClient(
-  options: PublicClientOptions = {},
-): PublicClient<PublicActions, SecureActions> {
-  return new BasePublicClient({
-    environment: options.environment ?? production,
-    apiKey: options.apiKey,
-    onRateLimitUpdate: options.onRateLimitUpdate,
-    fetch: options.fetch,
-  }).extend(allActions);
+  options?: PublicClientOptions<'bearer'>,
+): PublicClient;
+export function createPublicClient<Mode extends AuthMode>(
+  options: PublicClientOptions<Mode> & { authMode: Mode },
+): PublicClient<PublicActions, SecureActions<Mode>, Mode>;
+export function createPublicClient(
+  options: PublicClientOptions<AuthMode>,
+): PublicClient<PublicActions, SecureActions<AuthMode>, AuthMode>;
+export function createPublicClient(
+  options: PublicClientOptions<AuthMode> = {},
+): PublicClient<PublicActions, SecureActions<AuthMode>, AuthMode> {
+  return new BasePublicClient<ClientActions, ClientActions, AuthMode>(
+    clientConfigFrom(options),
+  ).extend(allActions);
 }
 
 export type CreateSecureClientError =
+  | RequestAbortedError
   | CancelledSigningError
   | DeployDepositWalletError
   | IsWalletDeployedError
   | RateLimitError
   | RequestRejectedError
+  | SignerMismatchError
   | SigningError
   | TimeoutError
   | TransactionFailedError
@@ -1041,9 +1154,11 @@ export type CreateSecureClientError =
   | UserInputError
   | WaitForGaslessTransactionError;
 export const CreateSecureClientError = makeErrorGuard(
+  RequestAbortedError,
   CancelledSigningError,
   RateLimitError,
   RequestRejectedError,
+  SignerMismatchError,
   SigningError,
   TimeoutError,
   TransactionFailedError,
@@ -1052,11 +1167,16 @@ export const CreateSecureClientError = makeErrorGuard(
   UserInputError,
 );
 
-export type SetupGaslessWalletError = UserInputError;
-export const SetupGaslessWalletError = makeErrorGuard(UserInputError);
-
 /**
  * Creates a new authenticated `SecureClient` instance.
+ *
+ * @remarks
+ * Supplied L2 credentials are migrated without a new wallet signature. Migration
+ * failures reject client creation. Saved sessions are looked up using their
+ * access token. An expired token triggers one refresh and another lookup.
+ * If the saved session belongs to another signer, creation fails with {@link SignerMismatchError}.
+ * Credentials without a wallet are bound to the requested wallet.
+ * Pass `walletSetup: false` to skip wallet discovery, binding and deployment.
  *
  * @example
  * ```ts
@@ -1065,64 +1185,315 @@ export const SetupGaslessWalletError = makeErrorGuard(UserInputError);
  * });
  * ```
  *
+ * @example
+ * ```ts
+ * const credentials = await loadCredentials();
+ *
+ * const secureClient = await createSecureClient({
+ *   signer,
+ *   credentials,
+ *   walletSetup: false,
+ *   onCredentialsChanged: saveCredentials,
+ * });
+ * ```
+ *
  * @throws {@link CreateSecureClientError}
  * Thrown on failure.
  */
+export function createSecureClient(
+  options: CookieSecureClientOptions,
+): Promise<SecureClient<PublicActions, SecureActions<'cookie'>, 'cookie'>>;
+export function createSecureClient(
+  options: BearerSecureClientOptions,
+): Promise<SecureClient>;
+export function createSecureClient(
+  options: SecureClientOptions<AuthMode>,
+): Promise<SecureClient<PublicActions, SecureActions<AuthMode>, AuthMode>>;
 export async function createSecureClient(
-  options: SecureClientOptions,
-): Promise<SecureClient<PublicActions, SecureActions>> {
-  const client = createPublicClient({
-    environment: options.environment,
-    apiKey: options.apiKey,
-    onRateLimitUpdate: options.onRateLimitUpdate,
-    fetch: options.fetch,
-  });
-  const wallet = await resolveRequestedWallet(client, options);
-
-  const secureClient = await client
-    .beginAuthentication(
-      {
-        wallet,
-        credentials: options.credentials,
-        nonce: options.nonce,
-      },
-      options.signer,
+  options: SecureClientOptions<AuthMode>,
+): Promise<SecureClient<PublicActions, SecureActions<AuthMode>, AuthMode>> {
+  const params = parseUserInput(options, SecureClientInputSchema);
+  let address: string;
+  try {
+    address = await options.signer.getAddress();
+  } catch {
+    throw new SigningError('Could not obtain signer address.');
+  }
+  const signerAddress = parseUserInput(address, EvmAddressSchema);
+  const authMode = parseUserInput(options.authMode, AuthModeSchema);
+  const clientConfig = clientConfigFrom(options);
+  const walletSetup = params.walletSetup ?? true;
+  if (authMode === 'cookie') {
+    if (params.credentials !== undefined || params.nonce !== undefined)
+      throw new UserInputError('A cookie session uses browser credentials.');
+    const environment = clientConfig.sessionEnvironment;
+    const auth = createAuthService(clientConfig, 'session');
+    const metadata = await restoreCookieSession(auth, signerAddress);
+    assertRequestedWallet(metadata.identity.wallet);
+    const wallet =
+      metadata.identity.wallet ??
+      params.wallet ??
+      defaultDepositWallet(environment, signerAddress);
+    const account = resolveAccountIdentity(environment, signerAddress, wallet);
+    if (
+      metadata.identity.walletType !== undefined &&
+      account.walletType !== metadata.identity.walletType
     )
-    .then(authenticateWith(options.signer));
+      throw new UnexpectedResponseError(
+        'The wallet type does not match the session wallet.',
+      );
+    const secure = new BaseSecureClient<
+      PublicActions,
+      SecureActions<'cookie'>,
+      'cookie'
+    >({
+      clientConfig,
+      auth,
+      session: createCookieSession(auth, metadata, {
+        onRefreshFailed: params.onRefreshFailed,
+      }),
+      account,
+      signer: options.signer,
+    });
+    const decorated = secure.extend(allActions);
+    try {
+      if (walletSetup) await setupRestoredWallet(decorated);
+      assertRequestedWallet(secure.session.identity.wallet);
+    } catch (error) {
+      secure.closeAuthenticationSession();
+      throw error;
+    }
+    return decorated;
+  }
+  const client = new BasePublicClient<ClientActions, ClientActions, 'bearer'>(
+    clientConfig,
+  ).extend(allActions);
+  const auth = createAuthService(clientConfig, 'session');
+  let wallet: EvmAddress;
+  let account: AccountIdentity;
+  let issued: TokenResponse;
+  const restored =
+    params.credentials !== undefined && 'accessToken' in params.credentials;
+  if (params.credentials !== undefined && 'accessToken' in params.credentials) {
+    issued = await restoreBearerSession(
+      auth,
+      signerAddress,
+      params.credentials,
+      params.onCredentialsChanged,
+    );
+    wallet =
+      issued.identity.wallet ??
+      params.wallet ??
+      defaultDepositWallet(client.environment, signerAddress);
+    account = resolveAccountIdentity(client.environment, signerAddress, wallet);
+  } else {
+    // Without wallet setup, a new session carries only a wallet the caller names.
+    const requested = walletSetup
+      ? await resolveRequestedWallet(client, options, signerAddress)
+      : params.wallet;
+    wallet =
+      requested ?? defaultDepositWallet(client.environment, signerAddress);
+    // Validate supported wallet identity before authentication has any side effects.
+    account = resolveAccountIdentity(client.environment, signerAddress, wallet);
+    issued =
+      params.credentials !== undefined && 'key' in params.credentials
+        ? await issueMigratedSession(
+            client,
+            {
+              credentials: params.credentials,
+              signerAddress,
+              wallet: requested,
+            },
+            TokenResponseSchema,
+          )
+        : await issueLoginSession(
+            client,
+            {
+              signer: options.signer,
+              wallet: requested,
+              nonce: params.nonce,
+            },
+            TokenResponseSchema,
+          );
+    // A session issued without a requested wallet may still carry one.
+    const issuedWallet =
+      requested === undefined ? issued.identity.wallet : undefined;
+    if (issuedWallet !== undefined) {
+      wallet = issuedWallet;
+      account = resolveAccountIdentity(
+        client.environment,
+        signerAddress,
+        wallet,
+      );
+    }
+  }
+  let secureClient: SecureClient<PublicActions, SecureActions> | undefined;
+  let publishCredentialChanges = restored;
+  const { onCredentialsChanged } = params;
+  let pendingCredentials: BearerCredentials | undefined;
+  const notifyCredentialsChanged: CredentialsChanged = (next) => {
+    if (!publishCredentialChanges) {
+      pendingCredentials = next;
+      return;
+    }
+    return onCredentialsChanged?.(next);
+  };
+  try {
+    if (
+      !restored &&
+      !issuedFor(issued, signerAddress, walletSetup ? wallet : params.wallet)
+    )
+      throw new UnexpectedResponseError(
+        'The issued session does not match the requested signer and wallet.',
+      );
 
-  if (secureClient.account.walletType === WalletType.EOA) {
+    const session = createBearerSession(bearerSessionRequests(auth), issued, {
+      onCredentialsChanged: notifyCredentialsChanged,
+      onRefreshFailed: params.onRefreshFailed,
+    });
+    try {
+      secureClient = client.createAuthenticatedClient(
+        session,
+        auth,
+        account,
+        options.signer,
+      );
+    } catch (error) {
+      session.close();
+      throw error;
+    }
+    if (restored) {
+      if (walletSetup) await setupRestoredWallet(secureClient);
+      assertRequestedWallet(session.identity.wallet);
+    } else {
+      await session.prepare();
+      if (walletSetup) await ensureAccountWallet(secureClient);
+    }
+    const initialRotation = pendingCredentials;
+    pendingCredentials = undefined;
+    publishCredentialChanges = true;
+    if (initialRotation !== undefined) {
+      // Match session notifications: persistence failures must not reject a usable client.
+      try {
+        void Promise.resolve(onCredentialsChanged?.(initialRotation)).catch(
+          () => undefined,
+        );
+      } catch {
+        /* documented policy */
+      }
+    }
     return secureClient;
+  } catch (error) {
+    try {
+      if (!restored) {
+        if (secureClient !== undefined) await secureClient.endAuthentication();
+        else
+          await auth.post('/v1/auth/logout', {
+            headers: { Authorization: `Bearer ${issued.accessToken}` },
+            responseType: 'empty',
+          });
+      } else if (secureClient !== undefined) {
+        secureClient.closeAuthenticationSession();
+        await secureClient.closeSubscriptions();
+      }
+    } catch {
+      // Cleanup is best effort; retain the failure that prevented client creation.
+    }
+    throw error;
   }
 
-  const deployed = await isWalletDeployed(secureClient, {
-    wallet: secureClient.account.wallet,
-    type: secureClient.account.walletType,
+  function assertRequestedWallet(bound: EvmAddress | undefined): void {
+    if (
+      bound !== undefined &&
+      params.wallet !== undefined &&
+      !isSameEvmAddress(bound, params.wallet)
+    )
+      throw new UserInputError(
+        `The saved credentials are bound to wallet ${bound}. Omit wallet or pass that wallet.`,
+      );
+  }
+
+  async function setupRestoredWallet(
+    client: SecureClient<PublicActions, SecureActions<AuthMode>, AuthMode>,
+  ): Promise<void> {
+    const { session } = client;
+    const checkBinding = () => assertRequestedWallet(session.identity.wallet);
+    checkBinding();
+    if (session.identity.wallet === undefined) {
+      const wallet = await resolveRequestedWallet(
+        client,
+        options,
+        signerAddress,
+      );
+      // Wallet discovery can refresh the session and reveal a binding made elsewhere.
+      checkBinding();
+      if (session.identity.wallet === undefined)
+        await client.bindCredentials({ wallet });
+    }
+    await ensureAccountWallet(client, checkBinding);
+  }
+}
+
+/**
+ * Checks that a login or migration issued a session for the requested signer
+ * and, when one was requested, the requested wallet.
+ */
+function issuedFor(
+  issued: TokenResponse,
+  signer: EvmAddress,
+  wallet: EvmAddress | undefined,
+): boolean {
+  const identity = issued.identity;
+  return (
+    isSameEvmAddress(identity.signer, signer) &&
+    (wallet === undefined ||
+      (identity.wallet !== undefined &&
+        isSameEvmAddress(identity.wallet, wallet)))
+  );
+}
+
+async function ensureAccountWallet(
+  client: SecureClient<PublicActions, SecureActions<AuthMode>, AuthMode>,
+  checkBinding?: () => void,
+): Promise<void> {
+  const account = client.account;
+  if (account.walletType === WalletType.EOA) return;
+  const deployed = await isWalletDeployed(client, {
+    wallet: account.wallet,
+    type: account.walletType,
   });
+  // A concurrent renewal may have adopted a wallet the lookup did not check.
+  checkBinding?.();
+  if (deployed) return;
+  if (account.walletType === WalletType.DEPOSIT_WALLET)
+    await deployDefaultDepositWallet(client);
+  else
+    throw new UserInputError(
+      `Wallet ${account.wallet} does not exist. Provide an existing wallet address, or omit wallet to use the default Deposit Wallet flow.`,
+    );
+}
 
-  if (deployed) {
-    return secureClient;
-  }
-
-  if (secureClient.account.walletType === WalletType.DEPOSIT_WALLET) {
-    await deployDefaultDepositWallet(secureClient);
-    return secureClient;
-  }
-
-  throw new UserInputError(
-    `Wallet ${secureClient.account.wallet} does not exist. Provide an existing wallet address, or omit wallet to use the default Deposit Wallet flow.`,
+/** Derives the signer's current Deposit Wallet address without network access. */
+function defaultDepositWallet(
+  environment: EnvironmentConfig,
+  signerAddress: EvmAddress,
+): EvmAddress {
+  return deriveBeaconDepositWalletAddress(
+    signerAddress,
+    environment.walletDerivation,
   );
 }
 
 /** Resolves the wallet address to authenticate as. */
 async function resolveRequestedWallet(
-  client: BasePublicClient,
-  options: SecureClientOptions,
-): Promise<string> {
+  client: BaseClient,
+  options: SecureClientOptions<AuthMode>,
+  signerAddress: EvmAddress,
+): Promise<EvmAddress> {
   if (options.wallet !== undefined) {
-    return options.wallet;
+    return expectEvmAddress(options.wallet);
   }
 
-  const signerAddress = expectEvmAddress(await options.signer.getAddress());
   const legacyDepositWallet = deriveUupsDepositWalletAddress(
     signerAddress,
     client.environment.walletDerivation,
@@ -1149,7 +1520,7 @@ async function resolveRequestedWallet(
  * deployed and cannot be created through this path.
  */
 async function deployDefaultDepositWallet(
-  secureClient: SecureClient<PublicActions, SecureActions>,
+  secureClient: SecureClient<PublicActions, SecureActions<AuthMode>, AuthMode>,
 ): Promise<void> {
   const currentDepositWallet = deriveBeaconDepositWalletAddress(
     secureClient.account.signer,

@@ -2,7 +2,15 @@ import type { Market, PublicClient } from '@polymarket/client';
 
 export async function findHighVolumeLowPriceMarket(
   publicClient: PublicClient,
-  options: { sportsOnly?: boolean } = {},
+  options: {
+    sportsOnly?: boolean;
+    /** Lowest YES bid to accept, so one tick of spread is a small loss. */
+    minBuyPrice?: number;
+    /** Highest YES ask to accept, so a small buy gets many shares. */
+    maxBuyPrice?: number;
+    /** Widest YES bid-ask spread to accept, so selling back loses little. */
+    maxSpread?: number;
+  } = {},
 ): Promise<Market> {
   const paginator = publicClient.listMarkets({
     closed: false,
@@ -17,7 +25,16 @@ export async function findHighVolumeLowPriceMarket(
 
   for await (const page of paginator) {
     for (const candidate of page.items) {
-      if (await isEligibleTradeCandidate(publicClient, candidate)) {
+      if (
+        (options.minBuyPrice === undefined ||
+          Number(candidate.prices.bestBid) >= options.minBuyPrice) &&
+        (options.maxBuyPrice === undefined ||
+          Number(candidate.prices.bestAsk) <= options.maxBuyPrice) &&
+        (options.maxSpread === undefined ||
+          Number(candidate.prices.bestAsk) - Number(candidate.prices.bestBid) <=
+            options.maxSpread + 1e-9) &&
+        (await isEligibleTradeCandidate(publicClient, candidate))
+      ) {
         return candidate;
       }
     }

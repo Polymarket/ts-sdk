@@ -1,6 +1,6 @@
 import { OrderSide } from '@polymarket/bindings';
 import { createSecureClient } from '@polymarket/client';
-import { cancelOrder, fetchApiKeys } from '@polymarket/client/actions';
+import { cancelOrder } from '@polymarket/client/actions';
 import { signerFrom } from '@polymarket/client/ethers-v5';
 import { expectPresent } from '@polymarket/types';
 import { ethers } from 'ethers-v5';
@@ -25,23 +25,17 @@ describe('ethers-v5', () => {
       signer: signerFrom(new ethers.Wallet(depositWalletPrivateKey, provider)),
     });
 
-    await expect(fetchApiKeys(secureClient)).resolves.toBeDefined();
+    await secureClient.listOpenOrders().firstPage();
   });
 
   it.runIf(runMeteredTests)(
     'places and cancels a limit order',
-    async ({
-      depositWalletAddress,
-      depositWalletPrivateKey,
-      publicClient,
-      relayerAuthentication,
-    }) => {
+    async ({ depositWalletAddress, depositWalletPrivateKey, publicClient }) => {
       const market = await findHighVolumeLowPriceMarket(publicClient);
       const yesTokenId = expectPresent(market.outcomes.yes.tokenId);
       const price = expectPresent(market.trading.minimumTickSize);
       const size = expectPresent(market.trading.minimumOrderSize);
       const secureClient = await createSecureClient({
-        apiKey: relayerAuthentication,
         environment,
         wallet: depositWalletAddress,
         signer: signerFrom(

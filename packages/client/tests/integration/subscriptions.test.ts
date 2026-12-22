@@ -1,6 +1,7 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { OrderSide } from '@polymarket/bindings';
 import { UserOrderEventType } from '@polymarket/bindings/subscriptions';
-import { OrderPostStatus, type SecureClient } from '@polymarket/client';
+import { OrderPostStatus } from '@polymarket/client';
 import { expectPresent } from '@polymarket/types';
 import {
   describe,
@@ -9,7 +10,11 @@ import {
   publicClient,
   runMeteredTests,
 } from './fixtures';
-import { expectAcceptedOrderResponse } from './helpers';
+import {
+  expectAcceptedOrderResponse,
+  ROUND_TRIP_MARKET,
+  roundTripMarketBuy,
+} from './helpers';
 import { findHighVolumeLowPriceMarket } from './markets';
 
 const userSubscriptionMarket = await findHighVolumeLowPriceMarket(publicClient);
@@ -75,6 +80,31 @@ describe('Subscriptions', () => {
         { topic: 'user' },
       ]);
       await handle.close();
+    } finally {
+      await secureClientWithDepositWallet.closeSubscriptions();
+    }
+  });
+
+  it('keeps a user stream authenticated with the session token', async ({
+    secureClientWithDepositWallet,
+  }) => {
+    try {
+      const handle = await secureClientWithDepositWallet.subscribe([
+        { topic: 'user' },
+      ]);
+      const consumed = (async () => {
+        for await (const _event of handle) {
+          // Account activity, if any, keeps the stream open.
+        }
+        return 'ended';
+      })();
+
+      // A rejected token closes the stream within moments.
+      await expect(
+        Promise.race([consumed, delay(5_000).then(() => 'open')]),
+      ).resolves.toBe('open');
+      await handle.close();
+      await expect(consumed).resolves.toBe('ended');
     } finally {
       await secureClientWithDepositWallet.closeSubscriptions();
     }
@@ -159,49 +189,40 @@ describe('Subscriptions', () => {
       }
     });
 
+    // Side effect: buys 1 pUSD of a cheap outcome at market and sells it back.
     it.runIf(runMeteredTests)(
       'receives a trade event for a broad subscription after posting a market order',
-      async ({ secureClientWithDepositWallet }) => {
+      async ({ publicClient, secureClientWithDepositWallet }) => {
+        const cheapMarket = await findHighVolumeLowPriceMarket(
+          publicClient,
+          ROUND_TRIP_MARKET,
+        );
+        const tokenId = expectPresent(cheapMarket.outcomes.yes.tokenId);
         const handle = await secureClientWithDepositWallet.subscribe([
           { topic: 'user' },
         ]);
-        let boughtShares: string | undefined;
 
         try {
-          const response = await secureClientWithDepositWallet.placeMarketOrder(
-            {
-              amount: userSubscriptionSize,
-              side: OrderSide.BUY,
-              tokenId: userSubscriptionTokenId,
+          await roundTripMarketBuy(
+            secureClientWithDepositWallet,
+            { tokenId },
+            async (buy) => {
+              const event = await waitForNextEvent(
+                handle,
+                (candidate) =>
+                  candidate.type === 'trade' &&
+                  candidate.payload.takerOrderId === buy.orderId,
+                `trade event arrived for ${buy.orderId}`,
+              );
+
+              expect(event).toMatchObject({
+                payload: { takerOrderId: buy.orderId, tokenId },
+                topic: 'user',
+                type: 'trade',
+              });
             },
           );
-          const acceptedResponse = expectAcceptedOrderResponse(response);
-          boughtShares = acceptedResponse.takingAmount;
-
-          const event = await waitForNextEvent(
-            handle,
-            (candidate) =>
-              candidate.type === 'trade' &&
-              candidate.payload.takerOrderId === acceptedResponse.orderId,
-            `trade event arrived for ${acceptedResponse.orderId}`,
-          );
-
-          expect(event).toMatchObject({
-            payload: {
-              takerOrderId: acceptedResponse.orderId,
-              tokenId: userSubscriptionTokenId,
-            },
-            topic: 'user',
-            type: 'trade',
-          });
         } finally {
-          if (boughtShares !== undefined) {
-            await closeBoughtPosition(
-              secureClientWithDepositWallet,
-              userSubscriptionTokenId,
-              boughtShares,
-            );
-          }
           await secureClientWithDepositWallet.closeSubscriptions();
         }
       },
@@ -223,33 +244,4 @@ async function waitForNextEvent<TEvent extends { topic: string }>(
   }
 
   throw new Error(`User subscription closed before ${description}.`);
-}
-
-async function closeBoughtPosition(
-  secureClient: SecureClient,
-  tokenId: string,
-  boughtShares: string,
-): Promise<void> {
-  if (Number(boughtShares) <= 0) {
-    return;
-  }
-
-  for (let attempt = 0; attempt < 10; attempt += 1) {
-    try {
-      await secureClient
-        .placeMarketOrder({
-          shares: boughtShares,
-          side: OrderSide.SELL,
-          tokenId,
-        })
-        .then(expectAcceptedOrderResponse);
-      return;
-    } catch (error) {
-      if (attempt === 9) {
-        throw error;
-      }
-    }
-
-    await new Promise((resolve) => setTimeout(resolve, 500));
-  }
 }

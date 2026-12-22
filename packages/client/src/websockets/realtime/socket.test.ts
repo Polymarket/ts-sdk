@@ -1,4 +1,3 @@
-import { ApiKeyCredsSchema } from '@polymarket/bindings/clob';
 import {
   KnownPriceSource,
   type PolyboltSubscription,
@@ -8,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PriceSubscription } from '../../actions/subscriptions';
 import { TransportError } from '../../errors';
 import { PolyboltWebSocketHeartbeat } from '../heartbeat';
+import { testSession } from '../testing';
 import { SocketPool } from './pool';
 import { polyboltReconnectDelay } from './protocol';
 
@@ -98,16 +98,11 @@ describe('price authentication', () => {
     vi.stubGlobal('WebSocket', TestWebSocket);
   });
 
-  const credentials = ApiKeyCredsSchema.parse({
-    apiKey: 'test-key',
-    secret: 'test-secret',
-    passphrase: 'test-passphrase',
-  });
-
   it('authenticates each connection with its subscriptions Chainlink providerApiKey', async () => {
+    const session = testSession();
     const pool = new SocketPool({
       url: 'wss://example.test/prices',
-      credentials,
+      session,
     });
     const pending = Promise.all([
       pool.subscribe({ topic: 'prices.equity', symbol: 'aapl' }),
@@ -155,11 +150,7 @@ describe('price authentication', () => {
     }));
     const auth = {
       op: 'auth',
-      auth: {
-        apiKey: 'test-key',
-        secret: 'test-secret',
-        passphrase: 'test-passphrase',
-      },
+      auth: { accessToken: session.credentials.accessToken },
       rid: expect.any(String),
     };
     expect(sent).toEqual([
@@ -183,28 +174,28 @@ describe('price authentication', () => {
     ).not.toContain('cl-key-0001');
     await Promise.all(handles.map((handle) => handle.close()));
     await pool.close();
+    session.close();
   });
 });
 
 describe('price channel lifecycle', () => {
   let pool: SocketPool;
+  let session: ReturnType<typeof testSession>;
   beforeEach(() => {
     vi.useFakeTimers();
     vi.spyOn(Math, 'random').mockReturnValue(0.5);
     TestWebSocket.connections = [];
     TestWebSocket.servedProvider = () => undefined;
     vi.stubGlobal('WebSocket', TestWebSocket);
+    session = testSession();
     pool = new SocketPool({
       url: 'wss://example.test/prices',
-      credentials: ApiKeyCredsSchema.parse({
-        apiKey: 'test-key',
-        secret: 'test-secret',
-        passphrase: 'test-passphrase',
-      }),
+      session,
     });
   });
   afterEach(async () => {
     await pool.close();
+    session.close();
     expect(
       TestWebSocket.connections.every(
         (socket) => socket.readyState === TestWebSocket.CLOSED,

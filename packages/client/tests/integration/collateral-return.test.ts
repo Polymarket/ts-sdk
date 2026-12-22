@@ -6,7 +6,6 @@ import {
   CollateralReturnKnownOperationKind,
   CollateralReturnScope,
   createSecureClient,
-  production,
   RequestRejectedError,
   WalletType,
 } from '@polymarket/client';
@@ -33,20 +32,10 @@ describe('Collateral return', () => {
     );
   });
 
-  it('plans directional return and a budgeted split for the same wallet', async ({
-    environment,
+  // The unified gateway has no directional collateral return route yet.
+  it.skip('plans directional return and a budgeted split for the same wallet', async ({
     secureClientWithDepositWallet: client,
-    skip,
   }) => {
-    if (
-      environment.combos.collateralReturn.rest ===
-      production.combos.collateralReturn.rest
-    ) {
-      return skip(
-        'Requires an explicitly configured staging collateral return endpoint',
-      );
-    }
-
     const plan = await client.planCollateralReturn({
       scope: 'directional',
     });

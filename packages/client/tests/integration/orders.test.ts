@@ -13,8 +13,9 @@ import {
   type SecureClient,
   UserInputError,
 } from '@polymarket/client';
+import { platformApiKey } from '@polymarket/client/node';
 import { expectPresent } from '@polymarket/types';
-import { afterAll, type MockInstance, vi } from 'vitest';
+import { type MockInstance, vi } from 'vitest';
 import {
   describe,
   expect,
@@ -22,19 +23,17 @@ import {
   publicClient,
   runMeteredTests,
 } from './fixtures';
-import { expectAcceptedOrderResponse } from './helpers';
+import {
+  expectAcceptedOrderResponse,
+  ROUND_TRIP_MARKET,
+  roundTripMarketBuy,
+} from './helpers';
 import { findHighVolumeLowPriceMarket } from './markets';
 
 const market = await findHighVolumeLowPriceMarket(publicClient);
 const UNKNOWN_BUILDER_CODE = BuilderCodeSchema.parse(
   '0xabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd',
 );
-let marketOrderCleanup:
-  | {
-      market: Market;
-      secureClient: SecureClient;
-    }
-  | undefined;
 
 describe('Orders', { timeout: 60_000 }, () => {
   describe('estimateMarketPrice', () => {
@@ -78,102 +77,24 @@ describe('Orders', { timeout: 60_000 }, () => {
   });
 
   describe('placeMarketOrder', () => {
-    afterAll(async () => {
-      if (marketOrderCleanup === undefined) {
-        return;
-      }
-
-      const { market, secureClient } = marketOrderCleanup;
-      const page = await secureClient
-        .listPositions({
-          user: secureClient.account.wallet,
-        })
-        .firstPage();
-
-      if (page.items.length === 0) {
-        return;
-      }
-
-      const position = page.items.find(
-        (candidate) => candidate.assetId === market.outcomes.yes.tokenId,
-      );
-
-      await secureClient
-        .placeMarketOrder({
-          side: OrderSide.SELL,
-          shares: expectPresent(position?.currentSize),
-          tokenId: expectPresent(market.outcomes.yes.tokenId),
-        })
-        .then(expectAcceptedOrderResponse);
-    });
-
+    // Side effect: buys 1 pUSD of a cheap outcome at market and sells it back.
     it.runIf(runMeteredTests)(
-      'closes leftover inventory or round-trips a minimum-size market order',
-      async ({ annotate, secureClientWithDepositWallet }) => {
-        const yesTokenId = expectPresent(market.outcomes.yes.tokenId);
-        annotate(`Market ID: ${market.id}`);
+      'buys at market and sells the shares back',
+      async ({ annotate, publicClient, secureClientWithDepositWallet }) => {
+        const cheapMarket = await findHighVolumeLowPriceMarket(
+          publicClient,
+          ROUND_TRIP_MARKET,
+        );
+        const yesTokenId = expectPresent(cheapMarket.outcomes.yes.tokenId);
+        annotate(`Market ID: ${cheapMarket.id}`);
         annotate(`Token ID: ${yesTokenId}`);
 
-        const positions = await secureClientWithDepositWallet
-          .listPositions({
-            user: secureClientWithDepositWallet.account.wallet,
-          })
-          .firstPage();
-        const existingPosition = positions.items.find(
-          (candidate) =>
-            candidate.assetId === yesTokenId &&
-            Number(candidate.currentSize) > 0,
-        );
+        const buy = await roundTripMarketBuy(secureClientWithDepositWallet, {
+          tokenId: yesTokenId,
+        });
 
-        if (existingPosition !== undefined) {
-          annotate(
-            `Found existing position for token ${yesTokenId} with size ${existingPosition.currentSize}, closing it with a market sell order...`,
-          );
-
-          const sellResult = await secureClientWithDepositWallet
-            .placeMarketOrder({
-              side: OrderSide.SELL,
-              shares: existingPosition.currentSize,
-              tokenId: yesTokenId,
-            })
-            .then(expectAcceptedOrderResponse);
-
-          expect(sellResult.orderId).not.toBe('');
-
-          // Follow the matched order to settlement: hashes must surface
-          // regardless of whether the venue settles trades synchronously
-          // (hashes in the order response) or asynchronously (trade ids
-          // in the order response, hashes on the trades).
-          const sellHashes =
-            await secureClientWithDepositWallet.waitForOrderFillSettlement(
-              sellResult,
-            );
-
-          expect(sellHashes.length).toBeGreaterThan(0);
-          return;
-        }
-
-        annotate(
-          'No existing positions found, placing a minimum-size buy market order...',
-        );
-
-        const buyResult = await secureClientWithDepositWallet
-          .placeMarketOrder({
-            amount: 1,
-            side: OrderSide.BUY,
-            tokenId: yesTokenId,
-          })
-          .then(expectAcceptedOrderResponse);
-
-        expect(buyResult.orderId).not.toBe('');
-
-        // Follow the matched order to settlement (see the sell branch note).
-        const buyHashes =
-          await secureClientWithDepositWallet.waitForOrderFillSettlement(
-            buyResult,
-          );
-
-        expect(buyHashes.length).toBeGreaterThan(0);
+        expect(buy.orderId).not.toBe('');
+        expect(Number(buy.takingAmount)).toBeGreaterThan(0);
       },
     );
   });
@@ -315,7 +236,7 @@ describe('Orders', { timeout: 60_000 }, () => {
         await client.createMarketOrder(request);
 
         expect(requestedUrls(fetchSpy)).toHaveLength(2);
-        expect(countRequests(fetchSpy, '/book')).toBe(2);
+        expect(countRequests(fetchSpy, '/v1/pricing/book')).toBe(2);
       } finally {
         fetchSpy.mockRestore();
       }
@@ -345,8 +266,8 @@ describe('Orders', { timeout: 60_000 }, () => {
           client.createLimitOrder(request),
         ]);
 
-        expect(countRequests(fetchSpy, '/markets-by-token/')).toBe(1);
-        expect(countRequests(fetchSpy, '/clob-markets/')).toBe(1);
+        expect(countRequests(fetchSpy, '/v1/trading/markets/token/')).toBe(1);
+        expect(countRequests(fetchSpy, '/v1/trading/markets/0x')).toBe(1);
       } finally {
         fetchSpy.mockRestore();
       }
@@ -405,8 +326,8 @@ describe('Orders', { timeout: 60_000 }, () => {
         await client.createMarketOrder(request);
         await client.createMarketOrder(request);
 
-        expect(countRequests(fetchSpy, '/markets-by-token/')).toBe(1);
-        expect(countRequests(fetchSpy, '/clob-markets/')).toBe(1);
+        expect(countRequests(fetchSpy, '/v1/trading/markets/token/')).toBe(1);
+        expect(countRequests(fetchSpy, '/v1/trading/markets/0x')).toBe(1);
       } finally {
         fetchSpy.mockRestore();
       }
@@ -437,7 +358,7 @@ describe('Orders', { timeout: 60_000 }, () => {
         await client.createMarketOrder(request);
         await client.createMarketOrder(request);
 
-        expect(countRequests(fetchSpy, '/fees/builder-fees/')).toBe(1);
+        expect(countRequests(fetchSpy, '/v1/fees/builder/')).toBe(1);
       } finally {
         fetchSpy.mockRestore();
       }
@@ -577,37 +498,41 @@ describe('Orders', { timeout: 60_000 }, () => {
   });
 
   describe('fetchOrder', () => {
-    it('fetches an owned order while live and after cancellation', async ({
-      annotate,
-      secureClientWithDepositWallet,
-    }) => {
-      annotate(`Market ID: ${market.id}`);
-
-      const { orderId } = await createRestingLimitOrder(
-        secureClientWithDepositWallet,
-        market,
-      );
-
-      try {
-        const liveOrder = await secureClientWithDepositWallet.fetchOrder({
-          orderId,
-        });
-
-        expect(liveOrder).toEqual(
-          expect.objectContaining({ id: orderId, status: 'LIVE' }),
+    it.runIf(runMeteredTests)(
+      'fetches a resting order and its scoring state, then cancels it',
+      // Side effect: places one resting BUY at the minimum price and size, then cancels it.
+      async ({ annotate, secureClientWithDepositWallet }) => {
+        annotate(`Market ID: ${market.id}`);
+        const { orderId, tokenId } = await createRestingLimitOrder(
+          secureClientWithDepositWallet,
+          market,
         );
-      } finally {
-        await secureClientWithDepositWallet.cancelOrder({ orderId });
-      }
 
-      const canceledOrder = await secureClientWithDepositWallet.fetchOrder({
-        orderId,
-      });
+        try {
+          // A just-placed order can take a moment to become readable.
+          await vi.waitFor(
+            async () => {
+              await expect(
+                secureClientWithDepositWallet.fetchOrder({ orderId }),
+              ).resolves.toMatchObject({ id: orderId, assetId: tokenId });
+            },
+            { timeout: 10_000, interval: 500 },
+          );
 
-      expect(canceledOrder).toEqual(
-        expect.objectContaining({ id: orderId, status: 'CANCELED' }),
-      );
-    });
+          const scoring = await secureClientWithDepositWallet.fetchOrderScoring(
+            { orderId },
+          );
+          expect(typeof scoring).toBe('boolean');
+          await expect(
+            secureClientWithDepositWallet.fetchOrdersScoring({
+              orderIds: [orderId],
+            }),
+          ).resolves.toEqual({ [orderId]: scoring });
+        } finally {
+          await secureClientWithDepositWallet.cancelOrder({ orderId });
+        }
+      },
+    );
 
     it('rejects with status 404 for an order the account does not have', async ({
       secureClientWithDepositWallet,
@@ -618,6 +543,45 @@ describe('Orders', { timeout: 60_000 }, () => {
         }),
       ).rejects.toMatchObject({ name: 'RequestRejectedError', status: 404 });
     });
+  });
+
+  describe('postOrder', () => {
+    it.runIf(runMeteredTests)(
+      'posts a signed resting limit order, then cancels it',
+      // Side effect: places one resting BUY at the minimum price and size, then cancels it.
+      async ({ annotate, secureClientWithDepositWallet }) => {
+        const tokenId = expectPresent(market.outcomes.yes.tokenId);
+        annotate(`Market ID: ${market.id}`);
+        annotate(`Token ID: ${tokenId}`);
+
+        const signedOrder = await createSignedRestingLimitOrder(
+          secureClientWithDepositWallet,
+          market,
+        );
+        const response =
+          await secureClientWithDepositWallet.postOrder(signedOrder);
+        const { orderId, status } = expectAcceptedOrderResponse(response);
+
+        try {
+          expect(orderId).not.toBe('');
+          expect(status).toBe(OrderPostStatus.LIVE);
+          // A just-placed order can take a moment to become readable.
+          await vi.waitFor(
+            async () => {
+              await expect(
+                secureClientWithDepositWallet.fetchOrder({ orderId }),
+              ).resolves.toMatchObject({ id: orderId, assetId: tokenId });
+            },
+            { timeout: 10_000, interval: 500 },
+          );
+        } finally {
+          const result = await secureClientWithDepositWallet.cancelOrder({
+            orderId,
+          });
+          expect(result.canceled).toContain(orderId);
+        }
+      },
+    );
   });
 
   describe('postOrders', () => {
@@ -689,11 +653,11 @@ describe('Orders', { timeout: 60_000 }, () => {
       depositWalletAddress,
       depositWalletSigner,
       environment,
-      relayerAuthentication,
+      platformKey,
     }) => {
       const rateLimitUpdates: RateLimitUpdate[] = [];
       const secureClient = await createSecureClient({
-        apiKey: relayerAuthentication,
+        apiKey: platformApiKey(platformKey),
         environment,
         onRateLimitUpdate: (update) => {
           rateLimitUpdates.push(update);

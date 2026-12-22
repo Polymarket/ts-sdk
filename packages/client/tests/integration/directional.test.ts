@@ -9,7 +9,13 @@ import {
   decodeErc1155BalanceOfBatchResult,
   erc1155BalanceOfBatchCall,
 } from '../../src/abis';
-import { describe, expect, it } from './fixtures';
+import { describe, environment, expect, it, runMeteredTests } from './fixtures';
+
+const runDirectionalTests =
+  runMeteredTests &&
+  new URL(environment.predictions.rest).hostname !==
+    new URL(production.predictions.rest).hostname &&
+  environment.rpc !== production.rpc;
 
 const amount = 1_000_000n;
 const eventId = process.env.POLYMARKET_DCR_EVENT_ID?.slice(0, 60).toLowerCase();
@@ -29,20 +35,12 @@ function positionId(conditionId: string, outcomeIndex: 0 | 1): PositionId {
 
 // One pair requires at least three buckets. Use a dedicated funded staging
 // Deposit Wallet that holds none of this event's positions.
-describe('Directional staging round trip', () => {
+describe.runIf(runDirectionalTests)('Directional staging round trip', () => {
   it('merges, plans a split and splits a threshold pair', {
     timeout: 600_000,
-  }, async ({
-    environment,
-    secureClientWithDepositWallet: client,
-    skip,
-    annotate,
-  }) => {
+  }, async ({ secureClientWithDepositWallet: client, skip, annotate }) => {
     if (!eventId) {
       return skip('POLYMARKET_DCR_EVENT_ID is not set');
-    }
-    if (environment.rpc === production.rpc) {
-      return skip('Directional lifecycle tests run on staging only');
     }
 
     const low = thresholdConditionId(eventId, lowLine);

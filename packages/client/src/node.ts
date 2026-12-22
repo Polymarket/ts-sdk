@@ -1,8 +1,11 @@
 import process from 'node:process';
 import { invariant } from '@polymarket/types';
-
-import { SigningError } from './errors';
+import { z } from 'zod';
+import { PlatformApiKeyAuthorization } from './authorization';
+import { makeErrorGuard, SigningError, UserInputError } from './errors';
 import { buildHmacSignature } from './hmac';
+import { parseUserInput } from './input';
+import { BuilderAuthorization } from './prediction-signing';
 import type { ApiKeyAuthorization, ApiKeyAuthorizationRequest } from './types';
 
 invariant(
@@ -26,26 +29,17 @@ export function builderApiKey(
   return new LocalBuilderApiKey(options);
 }
 
-class LocalBuilderApiKey implements ApiKeyAuthorization {
+class LocalBuilderApiKey extends BuilderAuthorization {
   readonly #credentials: BuilderApiKeyCreds;
 
   constructor(credentials: BuilderApiKeyCreds) {
+    super();
     this.#credentials = credentials;
   }
 
-  get isBuilderKey(): boolean {
-    return true;
-  }
-
-  get supportGasless(): boolean {
-    return true;
-  }
-
-  async authorize(request: ApiKeyAuthorizationRequest): Promise<HeadersInit> {
-    return this.#authorize(request);
-  }
-
-  async #authorize(request: ApiKeyAuthorizationRequest): Promise<HeadersInit> {
+  protected override async sign(
+    request: ApiKeyAuthorizationRequest,
+  ): Promise<HeadersInit> {
     try {
       const timestamp = Math.floor(Date.now() / 1000);
 
@@ -68,4 +62,25 @@ class LocalBuilderApiKey implements ApiKeyAuthorization {
       );
     }
   }
+}
+
+export type PlatformApiKeyError = UserInputError;
+export const PlatformApiKeyError = makeErrorGuard(UserInputError);
+
+/** Configures a server-held application key. Import only from `@polymarket/client/node`.
+ * @example
+ * ```ts
+ * const apiKey = platformApiKey(process.env.POLYMARKET_PLATFORM_API_KEY!);
+ * ```
+ * @throws {@link PlatformApiKeyError} Thrown for an invalid key.
+ */
+export function platformApiKey(key: string): ApiKeyAuthorization {
+  const secret = parseUserInput(
+    key,
+    z
+      .string()
+      .min(1)
+      .regex(/^[\x21-\x7e]+$/),
+  );
+  return new PlatformApiKeyAuthorization(secret);
 }

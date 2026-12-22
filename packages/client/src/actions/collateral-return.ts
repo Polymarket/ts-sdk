@@ -168,10 +168,14 @@ export async function planCollateralReturn(
     );
   }
 
-  return client.combos.postRead('/v1/collateral-return/plan', {
+  return client.predictions.post('/v1/positions/plan', {
     ...options,
     timeout: options?.timeout ?? COLLATERAL_RETURN_REQUEST_TIMEOUT_MS,
-    json: { wallet: client.account.wallet },
+    json: {
+      wallet: client.account.wallet,
+      operation: 'collateral_return',
+      scope: 'combo',
+    },
     schema: CollateralReturnPlanResponseSchema,
   });
 }
@@ -262,7 +266,7 @@ function requestDirectionalPlan(
   body: DirectionalCollateralReturnPlanRequest,
   options?: RequestOptions,
 ): Promise<DirectionalCollateralReturnPlanResponse> {
-  return client.combos.postRead('/v1/positions/plan', {
+  return client.predictions.post('/v1/positions/plan', {
     ...options,
     timeout: options?.timeout ?? COLLATERAL_RETURN_REQUEST_TIMEOUT_MS,
     json: toDirectionalCollateralReturnPlanRequestBody(body),
@@ -371,10 +375,6 @@ export async function prepareCollateralReturnExecution(
 ): Promise<CollateralReturnExecutionWorkflow> {
   const { plan } = parseUserInput(request, ExecutePlanRequestSchema);
 
-  invariant(
-    client.supportsGasless,
-    'Collateral return execution requires a Relayer API Key or Builder API Key in the client configuration.',
-  );
   assertCollateralReturnAccount(client);
 
   if (!isSameEvmAddress(plan.wallet, client.account.wallet)) {
@@ -595,19 +595,12 @@ async function submitCollateralReturnPlan(
   scope: CollateralReturnScope | undefined,
   envelope: CollateralReturnEnvelope,
 ): Promise<TransactionHandle> {
-  // Combo plans stay on the collateral return route.
-  const path =
-    scope === undefined
-      ? '/v1/collateral-return/submit'
-      : '/v1/positions/plan/submit';
-  const response = await client.combos.post(path, {
+  const response = await client.predictions.post('/v1/positions/plan/submit', {
     json: {
       envelope,
       plan_hash: planHash,
       ...(scope === undefined ? {} : { scope }),
     },
-    // A replayed submit could relay the same envelope twice.
-    retry: false,
     timeout: COLLATERAL_RETURN_REQUEST_TIMEOUT_MS,
     schema: RelayerExecuteResponseSchema,
   });

@@ -1,0 +1,42 @@
+{
+  "mode": "pre",
+  "tag": "next",
+  "initialVersions": {
+    "@polymarket/examples": "0.0.0",
+    "@polymarket/bindings": "0.18.1",
+    "@polymarket/client": "0.20.0",
+    "@polymarket/types": "0.3.0"
+  },
+  "changesets": [
+    "auth-response-token-type",
+    "automatic-session-renewal",
+    "bearer-session-gasless",
+    "bearer-sessions",
+    "calm-moose-brush",
+    "challenge-signer-address",
+    "combo-rfq-bearer-session",
+    "cookie-client-credentials",
+    "directional-module-support",
+    "ethers-replacement-revert",
+    "experimental-auth-surfaces",
+    "optional-activity-event-slug",
+    "order-book-sync-and-order-status",
+    "ownership-challenge-action",
+    "perps-single-leverage-update",
+    "platform-application-keys",
+    "platform-key-session-only",
+    "predictions-action-routing",
+    "preserve-access-token-rejection",
+    "relayer-api-key-noop",
+    "relayer-uppercase-error-codes",
+    "remove-direct-credential-auth",
+    "remove-rtds",
+    "request-retries",
+    "service-client-no-content",
+    "session-bind-path",
+    "signer-mismatch-error",
+    "trade-match-time-micro",
+    "typed-position-metadata",
+    "wallet-migration"
+  ]
+}

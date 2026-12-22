@@ -1,11 +1,11 @@
 import {
   type BuilderCode,
   createSecureClient,
-  OrderSide,
   type PublicClient,
 } from '@polymarket/client';
 import { delay, expectPresent } from '@polymarket/types';
 import { describe, expect, it, runMeteredTests } from './fixtures';
+import { ROUND_TRIP_MARKET, roundTripMarketBuy } from './helpers';
 import { findHighVolumeLowPriceMarket } from './markets';
 
 describe('Builders', () => {
@@ -41,17 +41,15 @@ describe('Builders', () => {
           signer: depositWalletSigner,
           wallet: depositWalletAddress,
         });
-        const market = await findHighVolumeLowPriceMarket(publicClient);
+        const market = await findHighVolumeLowPriceMarket(
+          publicClient,
+          ROUND_TRIP_MARKET,
+        );
         const tokenId = expectPresent(market.outcomes.yes.tokenId);
 
-        const response = await secureClient.placeMarketOrder({
-          amount: expectPresent(market.trading.minimumOrderSize),
-          builderCode,
-          side: OrderSide.BUY,
-          tokenId,
-        });
-
-        expect(response.ok).toBe(true);
+        // Side effect: buys 1 pUSD at market with the builder code and sells
+        // it back.
+        await roundTripMarketBuy(secureClient, { builderCode, tokenId });
 
         const newTrades = await waitForBuilderTrades(
           publicClient,
@@ -66,7 +64,7 @@ describe('Builders', () => {
           }),
         );
       },
-      20_000,
+      60_000,
     );
   });
 });

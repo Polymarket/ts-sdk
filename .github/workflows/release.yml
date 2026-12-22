@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - main
+      # Publishes 1.0.0-next prereleases from the release branch before it merges.
+      - next/unified-api-release
 
 permissions:
   contents: read
@@ -24,6 +26,7 @@ jobs:
 
   integration-tests:
     name: Integration Tests
+    if: ${{ github.ref == 'refs/heads/main' }}
     needs: verify
     uses: ./.github/workflows/integration-tests.yml
     secrets: inherit

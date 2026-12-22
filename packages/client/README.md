@@ -105,19 +105,22 @@ remote signing; it does not configure a wallet provider's own network requests.
 
 ## Experimental service requests
 
-`PublicClient.predictions` and `SecureClient.predictions` send requests to the
-endpoint used by the polymarket.com UI. This getter is experimental and is not
-intended for external consumers, who should use the high-level SDK actions.
-Breaking changes may occur in any release, including patch releases.
+Use the typed SDK methods for application integrations. The experimental
+`predictions` getter provides direct HTTP access and can change in any release,
+including patches.
 
 Production requests go to `https://api.defi.polymarket.com`. Environment forks
-can override `predictions.rest` and `predictions.headers`. Trading credentials
-are not attached automatically, so callers supply any headers the endpoint
-requires.
+can override `predictions.rest` and `predictions.headers`. On a secure client,
+`predictions` handles authentication and renewal. On a public
+client, callers supply any headers the endpoint requires.
 
-Prediction POST, PATCH, and DELETE requests are sent once, including when a
-connection drops after dispatch. GET accepts the same per-request `retries` budget.
-Gateway rejections preserve their `code` and message on `RequestRejectedError`.
+Prediction POST, PUT, PATCH, and DELETE requests are sent once, including when a
+connection drops after dispatch. A secure client replays a request once after an
+`expired_access_token` rejection, because the gateway rejected it before
+forwarding. GET accepts the same per-request `retries` budget.
+Gateway rejections keep their `code` on `RequestRejectedError`. Authentication
+requests replace the message with a generic one, and secure clients remove
+credential values from messages.
 After `cancel_outcome_unknown`, check open orders before manually retrying;
 cancellation may already have taken effect. Aborting a mutation stops the local
 request but cannot prove it had no effect. Raw callers inspect the status/body,
@@ -127,9 +130,7 @@ Prediction requests include `POLYMARKET_CLIENT` with the installed SDK package
 version and locally detected runtime/version. This value is sampled when the
 client is constructed and overrides configured or per-request values of that
 header. Detection is best-effort, with no network or high-entropy browser probes.
-Direct service requests do not receive generated metadata. Gateway parsing and
-CORS support landed in [gateway #777](https://github.com/Polymarket/defi-api-gateway/pull/777);
-verify that support is deployed before releasing browser clients with this header.
+Direct service requests do not receive generated metadata.
 
 ```ts
 const result = await client.predictions.get("/v1/markets", {
@@ -205,3 +206,7 @@ the workflow with its requested signer responses to execute it.
 ## License
 
 MIT
+
+## Authentication and application keys
+
+See the [unified API migration guide](https://docs.polymarket.com/migrate/unified-api) for saved credentials, refresh and wallet migration, and [Wallets and authentication](https://docs.polymarket.com/trading/wallets-auth) for Platform API Keys and builder authorization.

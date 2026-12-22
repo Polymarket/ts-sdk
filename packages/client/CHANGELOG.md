@@ -1,5 +1,35 @@
 # @polymarket/client
 
+## 1.0.0-next.4
+
+### Minor Changes
+
+- b13d690: Support directional events. `planCollateralReturn()` takes an optional request: `planCollateralReturn({ scope: 'directional' })` plans a collateral return from directional positions, and `{ scope: 'combo' }` is the explicit form of the default. `planDirectionalSplit({ maxSpend, conditionId? })` plans threshold splits; pass the `conditionId` of any market in a directional event to limit the plan to that event. `maxSpend` accepts at most six decimal places. A split operation that restores an earlier merge reports it as `sourceMerge`, with the merge's `transactionHash`, `logIndex`, `originalAmount` and `outstandingAmount`. `splitPosition()` and `mergePositions()` accept a directional threshold pair as `{ abovePositionId, belowPositionId }`; the split requires an explicit `amount`, and the merge defaults to the smaller of the two balances. `splitPosition`, `mergePositions` and `redeemPositions` also accept directional condition IDs, and directional split and merge activity rows parse with their `eventId`. `Event.moduleType` is `"directional"` for a directional event, and `Market.instrument` gives each market's `kind` and `index`, where index `1` is the lowest threshold. Adds the `ATOMIC_DIRECTIONAL` and `INCREMENTAL_DIRECTIONAL` resolution types. `planCollateralReturn()` accepts request options as its second argument.
+
+  `executePlan()` executes collateral return, directional collateral return and directional split plans as one wallet transaction. It replaces `executeCollateralReturnPlan()`, which is deprecated and takes the same request: change `client.executeCollateralReturnPlan({ plan })` to `client.executePlan({ plan })`. `ExecuteCollateralReturnPlanRequest` and `ExecuteCollateralReturnPlanError` are deprecated in favor of `ExecutePlanRequest` and `ExecutePlanError`.
+
+  `wait()` on a transaction sent directly through the viem or Privy signer now throws `TransactionFailedError` when the transaction reverts, instead of `TransportError`. Code that catches `TransportError` to detect a revert must catch `TransactionFailedError`.
+
+- 2486ebf: Ordinary trades in `listActivity` now have an optional `eventSlug`. Check for it before building an event link.
+- 48ed825: - Make the order book `hash` optional. It is a 40-character lowercase hex `OrderBookHash` when present; a missing, empty, `null` or unrecognized hash parses as `undefined` on the order book, `book` events and price changes.
+  - Add `OrderResponseErrorCode.CANCELED`: an order the venue canceled at placement without filling, for example by self-trade prevention, is now rejected with the `canceled` code instead of an unknown failure.
+  - Add `sequence` to market `book` events and price changes. Compare it across updates for each asset to detect missed book updates. The order book `hash` is legacy; use `sequence` instead.
+  - Ignore a 404 from the balance and allowance refresh during order auto-approval.
+- 79edc22: - Account trades and user `trade` events now return `matchedAt` with six fractional digits. It has microsecond precision when the trade has a microsecond match time, such as `2026-05-05T16:00:29.000042Z`. Otherwise it keeps second precision zero-padded to `.000000Z`, so `matchedAt` strings sort chronologically.
+- 51b9f32: Expose optional typed `metadata` on `listPositions()` results. It identifies the token module and includes the instrument kind, index, and bucket count when available for directional positions.
+
+### Patch Changes
+
+- 448b877: Remove the experimental `secureClient.refreshCredentials()` method. The client renews its session automatically. Use `onCredentialsChanged` to persist renewed bearer credentials.
+- bd84c8b: Fix Ethers v5 `wait()` to throw `TransactionFailedError` when a repriced transaction reverts. The transaction handle keeps the replacement hash for inspection.
+- 8e0f8df: When the saved session belongs to a different signer, `createSecureClient()` now throws `SignerMismatchError` instead of `UserInputError`. Read `error.sessionSigner` for the saved signer's address.
+- Updated dependencies [b13d690]
+- Updated dependencies [2486ebf]
+- Updated dependencies [48ed825]
+- Updated dependencies [79edc22]
+- Updated dependencies [51b9f32]
+  - @polymarket/bindings@1.0.0-next.2
+
 ## 0.24.0
 
 ### Minor Changes
@@ -10,6 +40,12 @@
 
 - Updated dependencies [51b9f32]
   - @polymarket/bindings@0.22.0
+
+## 1.0.0-next.3
+
+### Patch Changes
+
+- c9b9344: When an authenticated request returns 401 and refresh rejects the refresh token, report the original access-token error. Other refresh failures retain their own error.
 
 ## 0.23.0
 
@@ -28,6 +64,41 @@
 - Updated dependencies [b13d690]
 - Updated dependencies [79edc22]
   - @polymarket/bindings@0.21.0
+
+## 1.0.0-next.2
+
+### Major Changes
+
+- 9132f52: **Breaking:** `createOwnershipChallenge` takes the signer as `signerAddress`, like `publicClient.migrateCredentials`. `remotePlatformApiKey` sends the same field to your challenge proxy, so a proxy that passes the body to `createOwnershipChallenge` works unchanged; one that reads `signer` from the body must read `signerAddress`. The unused `SetupGaslessWalletError` export is removed.
+- 0a4985a: **Breaking:** Replace `secureClient.upgradeCredentials({ wallet })` with `secureClient.bindCredentials({ wallet })`. Update imports from `UpgradeCredentialsRequest` and `UpgradeCredentialsError` to `BindCredentialsRequest` and `BindCredentialsError`. The bind and wallet setup use `/v1/auth/bind`. A session bound to another wallet now binds the requested wallet in its place, instead of rejecting it with `UserInputError`. That bind ends the open user subscriptions with `TransportError`. A bind renews a token close to expiry first, except after a transient renewal failure. A short-lived bound token renews at once. A bind that times out renews the session before it throws, so `account.wallet` names the wallet that the server reports. `createSecureClient` rejects restored credentials with an explicit `wallet` when another client rebinds the session to another wallet during setup.
+
+### Minor Changes
+
+- fdafc68: Gasless actions run on the bearer session alone: Deposit Wallet deployment, gasless transactions such as `transferErc20`, collateral return, and session-key authorization and revocation no longer require a builder or relayer API key. `createSecureClient` can deploy the default Deposit Wallet without one too. A builder key is still accepted and still signs these requests.
+- b2d4b77: Combo RFQ runs on the bearer session alone. Without a builder API key, `requestComboQuote`, `acceptComboQuote`, `fetchRfqStatus` and `waitForComboFill` use the requester routes instead of rejecting the call. These RFQs have no builder attribution, their quotes carry the zero builder code, and EOA wallets aren't accepted. With a builder key, nothing changes. The builder RFQ response schema accepts a missing `builder_code` and reads it as the zero builder code.
+- e61d9cf: Use `createSecureClient({ signer })` to sign in and read the bearer pair from `secureClient.credentials`. Read the signer and active wallet from `secureClient.account`. The experimental standalone bearer login is now internal.
+
+  Pass `onRefreshFailed` to receive renewal errors, including scheduled renewals. `onCredentialsChanged` continues to receive new bearer pairs.
+
+  With `authMode: 'cookie'`, `secureClient.credentials` is `null`, and login, migration, refresh, and bind also return `null`.
+
+- fbbac8c: A `SecureClient` configured with `platformApiKey` sends the key only while establishing its session: challenge creation, login, wallet binding and L2 credential migration. Requests made on the session carry the session token without `X-API-Key`; the session keeps the application attribution. `PublicClient` still sends the key on each request.
+- fbbac8c: `relayerApiKey` is deprecated and no longer sends anything, because the session authorizes gasless actions. Existing configuration keeps working. A Platform API Key can no longer be combined with a builder key, so the `submissionApiKey` option of `platformApiKey` and `remotePlatformApiKey` is removed.
+- d9d105e: **Breaking:** Remove the legacy `comments`, `prices.crypto.binance`, `prices.crypto.chainlink`, `prices.crypto.chainlink.twap`, and `prices.equity.pyth` subscription topics, along with their subscription, event, and event-type exports such as `CommentsSubscription`, `CommentsEvent`, `CryptoPricesSubscription`, `CryptoPricesEvent`, `CryptoPricesChainlinkTwapSubscription`, `CryptoPricesChainlinkTwapEvent`, `EquityPricesSubscription`, and `EquityPricesEvent`. The deprecated `rtds` environment endpoint and fork option are also removed. Use `prices.crypto`, `prices.crypto.twap`, and `prices.equity` with a secure client; 30-second TWAP has no replacement. Use `listComments()` to read comments; live comment and reaction events are no longer available. See the [migration guide](https://docs.polymarket.com/api-reference/live-data/migrating-from-rtds#migrate-sdks-to-polybolt).
+- 581a627: The secure client can migrate an account from its Safe or Proxy wallet to its Deposit Wallet: `fetchWalletMigration`, `previewWalletMigration`, `migrateWallet`, `cancelWalletMigration`, `fetchWalletLeftovers` and `sweepWalletLeftovers`. `migrateWallet` binds the Deposit Wallet to the session when the migration completes, and returns the current wallet and credentials for an account that needs no migration. `migrateWallet`, `sweepWalletLeftovers` and `cancelWalletMigration` accept an abort `signal`. The methods are experimental.
+
+### Patch Changes
+
+- def1fd6: Accept authentication responses that omit `tokenType`.
+- 29c600e: `PerpsSession.updateLeverage` no longer throws `TransportError` after a successful update. It now returns the leverage and margin mode it applied.
+- 8595073: Keep upper-case error identifiers such as `NOT_ALLOWED` as the error `code` on rejected requests.
+- a057f20: Service client requests now resolve to `undefined` for HTTP 204 No Content without requiring `responseType: 'empty'`. If you supply a response schema, it still validates the result.
+- Updated dependencies [def1fd6]
+- Updated dependencies [b2d4b77]
+- Updated dependencies [e61d9cf]
+- Updated dependencies [d9d105e]
+- Updated dependencies [581a627]
+  - @polymarket/bindings@1.0.0-next.1
 
 ## 0.22.0
 
@@ -62,6 +133,58 @@
 - d53c77b: `fetchOrder` now throws `RequestRejectedError` with status `404` when the order is not found, instead of `UnexpectedResponseError`.
 - Updated dependencies [d53c77b]
   - @polymarket/bindings@0.18.2
+
+## 1.0.0-next.1
+
+### Minor Changes
+
+- 98f5f2b: Add `createOwnershipChallenge` to `@polymarket/client/actions`. Login and backend challenge proxies now create the challenge with the same action, attributed to the application key the client is configured with. It replaces `createPlatformChallenge` and `PlatformChallengeRequest` from `@polymarket/client/node` in `1.0.0-next.0`; `platformApiKey` stays in `@polymarket/client/node`.
+
+### Patch Changes
+
+- 1229750: Mark these surfaces `@experimental`, since they may change without notice: the `get`, `post`, `patch`, `put` and `del` methods of the `predictions` service client, `publicClient.login`, `publicClient.migrateCredentials`, `secureClient.refreshCredentials`, `secureClient.upgradeCredentials` and the `walletSetup` option of `createSecureClient`.
+
+## 1.0.0-next.0
+
+### Major Changes
+
+- ab72845: **Breaking:** secure clients authenticate with bearer sessions from the unified API. `secureClient.credentials`, `publicClient.login`, `publicClient.migrateCredentials` and `onCredentialsChanged` use `{ accessToken, refreshToken }` pairs. Code that reads `.key`, `.secret` or `.passphrase` from `secureClient.credentials` must change. Save `secureClient.credentials` after creation and save renewals from `onCredentialsChanged`. See `docs/authentication-migration.md` before upgrading.
+
+  - Saved L2 credentials are exchanged for a bearer session during client creation, without a new wallet signature. `publicClient.migrateCredentials` does the same on its own and takes the owner as `signerAddress`.
+  - Saved credentials that no longer work reject `createSecureClient` with `RequestRejectedError` instead of falling back to a new signature. A saved bearer session ends after logout or when its refresh token expires (seven days without a renewal in production).
+  - Restoring saved bearer credentials sends one renewal request before the client is returned.
+  - Add `walletSetup` to `createSecureClient`, defaulting to `true`. With wallet setup, credentials without a wallet are bound to the requested wallet, or the default Deposit Wallet, without a new signature, and the default Deposit Wallet is deployed when needed. Pass `false` to use the session as it is, for example while the application runs its own onboarding.
+  - Add `secureClient.upgradeCredentials({ wallet })` to bind a wallet to a session that has none, without a new signature. It updates the same client and returns the new credentials: `account` moves to the wallet and subscriptions stay open. Failures are reported as `UpgradeCredentialsError`.
+  - Add `secureClient.refreshCredentials()` to renew the session on demand. A call made during a renewal joins it, and failures are reported as `RefreshCredentialsError`.
+  - Renewal follows the token lifetime returned by the server rather than the device clock, and keeps the session through transport failures, rate limits and server errors. Only a rejected refresh token or an invalid renewal response ends it. A request rejected for an expired access token is renewed and replayed once.
+  - When another client sharing the session binds a wallet, this client follows it on its next renewal.
+  - Login signs only the expected `ClobAuth` ownership challenge for the signer and the configured chain, and rejects any other payload with `UnexpectedResponseError`. A wallet the signer cannot use is rejected with `UserInputError` before anything is signed.
+  - `endAuthentication()` ends the bearer session and reports failures as `EndAuthenticationError`. It does not revoke L2 credentials migrated into the session, and issued access tokens stay valid until they expire.
+  - `openRfqSession` rejects with `RequestRejectedError` when the quoter rejects the access token. `CreateSecureClientError` includes `RequestAbortedError`.
+
+  If creation fails after opening a new session, the client logs it out and closes local resources while keeping the original error. Notifications for a new session are deferred until setup succeeds. Caller-supplied bearer sessions are not logged out when restoration fails.
+
+- 3c6fba1: Use the configured Predictions endpoint for supported discovery, trading, portfolio and wallet actions, including wallet-wide order listing and cancellation. API keys sign only the operations of their credential family, against the upstream method and path. Comment listings page by gateway cursor. Order heartbeats also go through the gateway.
+
+  **Breaking:** `EnvironmentConfigFork` no longer accepts `data`, `relayer`, `gamma`, `clob.rest`, `clob.headers`, `combos.rest`, `combos.builderGateway` or `combos.collateralReturn`, and the `CombosEndpoints` type is removed. Those endpoints no longer served any action. Point `predictions.rest` at the environment's gateway instead. `combos` keeps the quoter socket (`ws` and `headers`), and `clob` keeps the market and user sockets.
+
+  **Breaking:** `listComments` no longer accepts `holdersOnly` or `getPositions`, because the gateway listing cannot serve them. `order` now takes `CommentSort.Id` or `CommentSort.CreatedAt`, the only orders a cursor walk supports. Every listing pages through the whole thread, so `listComments` no longer throws `PaginationLimitError` or reports `limitReached`. Offset cursors saved from earlier versions fail with `UserInputError`; start again from the first page.
+
+- 573a14c: **Breaking:** the SDK no longer supports API key or builder API key management. These exports are removed from `@polymarket/client/actions` and have no replacement in the SDK: `createApiKey`, `deriveApiKey`, `createOrDeriveApiKey`, `fetchApiKeys`, `deleteApiKey`, `createBuilderApiKey`, `fetchBuilderApiKeys`, `revokeBuilderApiKey`, their `...Error` guards and `ApiKeyAuthRequest`. The `BeginAuthenticationRequest` type is removed from the root entry point. Saved L2 credentials still work as input to `createSecureClient`, which exchanges them for a bearer session.
+
+### Minor Changes
+
+- e6172b5: Add server-only `platformApiKey` and browser-compatible `remotePlatformApiKey` adapters with challenge-only proxying and the shared bearer session lifecycle. Add `createPlatformChallenge` to `@polymarket/client/node` for the backend challenge route. Keep builder or submission authorization alongside the platform key with `submissionApiKey`. Authentication transport errors stay generic for untyped failures and redact credential values.
+
+### Patch Changes
+
+- ab72845: Mutations and workflow requests, such as Perps credential checks, are never retried by the transport. Reads keep retrying twice by default; pass `retries` (0 to 5) per read to change that, such as `{ retries: 0 }` when a query library owns retries.
+
+  The experimental `predictions` service client gains `put`, and its `post` accepts `retries` (0 to 5, default 0) for requests that are safe to replay. A PUT is sent once, like other mutations, and a secure client replays it once after an expired access token. Reads that use POST, such as fetching several order books or prices at once, keep the read default.
+
+- Updated dependencies [ab72845]
+- Updated dependencies [e6172b5]
+  - @polymarket/bindings@1.0.0-next.0
 
 ## 0.20.0
 

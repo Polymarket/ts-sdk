@@ -13,7 +13,7 @@ import {
   type Signer,
 } from '@polymarket/client';
 import type { BuilderApiKeyCreds } from '@polymarket/client/node';
-import { builderApiKey } from '@polymarket/client/node';
+import { builderApiKey, platformApiKey } from '@polymarket/client/node';
 import { signerFrom } from '@polymarket/client/viem';
 import type { EvmAddress, PrivateKey } from '@polymarket/types';
 import { expectEvmAddress, expectPrivateKey } from '@polymarket/types';
@@ -50,6 +50,7 @@ type IntegrationFixtures = {
   depositWalletSigner: Signer;
   environment: EnvironmentConfig;
   newDepositWalletClient: SecureClient;
+  platformKey: string;
   publicClient: PublicClient;
   proxyWalletAddress: EvmAddress;
   proxyWalletSigner: Signer;
@@ -85,16 +86,11 @@ export const it: TestAPI<IntegrationFixtures> =
     },
 
     secureClientWithDepositWallet: async (
-      {
-        depositWalletAddress,
-        depositWalletSigner,
-        environment,
-        relayerAuthentication,
-      },
+      { depositWalletAddress, depositWalletSigner, environment, platformKey },
       use,
     ) => {
       const secureClient = await createSecureClient({
-        apiKey: relayerAuthentication,
+        apiKey: platformApiKey(platformKey),
         environment,
         signer: depositWalletSigner,
         wallet: depositWalletAddress,
@@ -103,16 +99,12 @@ export const it: TestAPI<IntegrationFixtures> =
       await use(secureClient);
     },
 
-    newDepositWalletClient: async (
-      { environment, relayerAuthentication },
-      use,
-    ) => {
+    newDepositWalletClient: async ({ environment }, use) => {
       // Intended for vnet-backed tests that give a fresh Deposit Wallet a
       // synthetic collateral balance. Do not use against live funds without an
       // explicit cleanup strategy.
       const signer = createTestSigner(generatePrivateKey());
       const secureClient = await createSecureClient({
-        apiKey: relayerAuthentication,
         environment,
         signer,
       });
@@ -140,6 +132,7 @@ export const it: TestAPI<IntegrationFixtures> =
       );
     },
 
+    // Deprecated and sent nowhere; kept only to prove existing configuration keeps working.
     relayerAuthentication: async ({ skip }, use) => {
       const authorization = relayerApiKey({
         key: loadRequiredEnv('POLYMARKET_RELAYER_API_KEY', skip),
@@ -173,6 +166,10 @@ export const it: TestAPI<IntegrationFixtures> =
           loadRequiredEnv('POLYMARKET_BUILDER_CODE', skip),
         ),
       );
+    },
+
+    platformKey: async ({ skip }, use) => {
+      await use(loadRequiredEnv('POLYMARKET_PLATFORM_API_KEY', skip).trim());
     },
 
     randomEoaSigner: async ({ skip: _skip }, use) => {

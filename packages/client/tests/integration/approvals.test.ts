@@ -3,6 +3,7 @@ import {
   SigningError,
   WalletType,
 } from '@polymarket/client';
+import { platformApiKey } from '@polymarket/client/node';
 import { ZERO_ADDRESS } from '@polymarket/types';
 import { vi } from 'vitest';
 import { describe, expect, it, runMeteredTests } from './fixtures';
@@ -64,7 +65,9 @@ describe('Approvals', () => {
         expect(requests).toHaveLength(1);
         const request = requests[0];
         expect(request?.method).toBe('GET');
-        expect(new URL(request?.url ?? '').pathname).toBe('/v2/approvals');
+        expect(new URL(request?.url ?? '').pathname).toBe(
+          '/v1/wallets/approvals',
+        );
         expect(new URL(request?.url ?? '').searchParams.get('user')).toBe(
           '0x00000000000000000000000000000000000000aa',
         );
@@ -98,7 +101,7 @@ describe('Approvals', () => {
 
         expect(ethCallBatchSpy).not.toHaveBeenCalled();
         expect(urls).toHaveLength(1);
-        expect(urls[0]?.pathname).toBe('/v2/approvals');
+        expect(urls[0]?.pathname).toBe('/v1/wallets/approvals');
         expect(urls[0]?.searchParams.get('user')?.toLowerCase()).toBe(
           secureClientWithDepositWallet.account.wallet.toLowerCase(),
         );
@@ -110,29 +113,21 @@ describe('Approvals', () => {
   });
 
   describe('SecureClient.approveErc20', () => {
-    it('submits a collateral approval for the standard exchange', async ({
-      depositWalletAddress,
-      depositWalletSigner,
-      environment,
-      relayerAuthentication,
-    }) => {
-      const secureClient = await createSecureClient({
-        apiKey: relayerAuthentication,
-        environment,
-        signer: depositWalletSigner,
-        wallet: depositWalletAddress,
-      });
+    // Side effect: sends a gasless collateral approval from the shared Deposit Wallet.
+    it.runIf(runMeteredTests)(
+      'submits a collateral approval for the standard exchange',
+      async ({ secureClientWithDepositWallet: secureClient }) => {
+        expect(secureClient.account.walletType).toBe(WalletType.DEPOSIT_WALLET);
 
-      expect(secureClient.account.walletType).toBe(WalletType.DEPOSIT_WALLET);
+        const handle = await secureClient.approveErc20({
+          spenderAddress: secureClient.environment.contracts.standardExchange,
+          tokenAddress: secureClient.environment.contracts.collateralToken,
+          amount: 'max',
+        });
 
-      const handle = await secureClient.approveErc20({
-        spenderAddress: secureClient.environment.contracts.standardExchange,
-        tokenAddress: secureClient.environment.contracts.collateralToken,
-        amount: 'max',
-      });
-
-      await expect(handle.wait()).resolves.toBeTruthy();
-    });
+        await expect(handle.wait()).resolves.toBeTruthy();
+      },
+    );
 
     it('supports EOA approvals as traditional transactions', async ({
       environment,
@@ -160,56 +155,42 @@ describe('Approvals', () => {
   });
 
   describe('SecureClient.approveErc1155ForAll', () => {
-    it('submits a Conditional Tokens approval for the standard exchange', async ({
-      depositWalletAddress,
-      depositWalletSigner,
-      environment,
-      relayerAuthentication,
-    }) => {
-      const secureClient = await createSecureClient({
-        apiKey: relayerAuthentication,
-        environment,
-        signer: depositWalletSigner,
-        wallet: depositWalletAddress,
-      });
+    // Side effect: sends a gasless Conditional Tokens approval from the shared Deposit Wallet.
+    it.runIf(runMeteredTests)(
+      'submits a Conditional Tokens approval for the standard exchange',
+      async ({ secureClientWithDepositWallet: secureClient }) => {
+        expect(secureClient.account.walletType).toBe(WalletType.DEPOSIT_WALLET);
 
-      expect(secureClient.account.walletType).toBe(WalletType.DEPOSIT_WALLET);
+        const handle = await secureClient.approveErc1155ForAll({
+          operatorAddress: secureClient.environment.contracts.standardExchange,
+          tokenAddress: secureClient.environment.contracts.conditionalTokens,
+        });
 
-      const handle = await secureClient.approveErc1155ForAll({
-        operatorAddress: secureClient.environment.contracts.standardExchange,
-        tokenAddress: secureClient.environment.contracts.conditionalTokens,
-      });
-
-      await expect(handle.wait()).resolves.toBeTruthy();
-    });
+        await expect(handle.wait()).resolves.toBeTruthy();
+      },
+    );
   });
 
   describe('SecureClient.setupTradingApprovals', () => {
-    it('submits a combined trading-setup approval workflow', async ({
-      depositWalletAddress,
-      depositWalletSigner,
-      environment,
-      relayerAuthentication,
-    }) => {
-      const secureClient = await createSecureClient({
-        apiKey: relayerAuthentication,
-        environment,
-        signer: depositWalletSigner,
-        wallet: depositWalletAddress,
-      });
+    // Side effect: sends any missing trading approvals from the shared Deposit Wallet.
+    it.runIf(runMeteredTests)(
+      'submits a combined trading-setup approval workflow',
+      async ({ secureClientWithDepositWallet: secureClient }) => {
+        expect(secureClient.account.walletType).toBe(WalletType.DEPOSIT_WALLET);
 
-      expect(secureClient.account.walletType).toBe(WalletType.DEPOSIT_WALLET);
-
-      await expect(
-        secureClient.setupTradingApprovals(),
-      ).resolves.toBeUndefined();
-    });
+        await expect(
+          secureClient.setupTradingApprovals(),
+        ).resolves.toBeUndefined();
+      },
+    );
 
     it.runIf(runMeteredTests)(
       'submits a combined trading-setup approval workflow for a new Deposit Wallet',
-      async ({ builderAuthentication, environment, randomEoaSigner }) => {
+      async ({ environment, platformKey, randomEoaSigner }) => {
+        // A fresh signer has no approvals yet, so this is the test that covers
+        // first-time setup, including deploying the Deposit Wallet.
         const secureClient = await createSecureClient({
-          apiKey: builderAuthentication,
+          apiKey: platformApiKey(platformKey),
           environment,
           signer: randomEoaSigner,
         });

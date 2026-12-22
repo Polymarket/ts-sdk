@@ -1,4 +1,8 @@
-import type { TransactionId } from '@polymarket/bindings';
+import type {
+  OwnershipChallenge,
+  OwnershipChallengeRequest,
+  TransactionId,
+} from '@polymarket/bindings';
 import {
   type EvmAddress,
   type EvmSignature,
@@ -56,7 +60,7 @@ export type SignerTransactionRequest = {
 
 /** @internal */
 export type ApiKeyAuthorizationRequest = {
-  method: 'DELETE' | 'GET' | 'PATCH' | 'POST';
+  method: 'DELETE' | 'GET' | 'PATCH' | 'POST' | 'PUT';
   path: string;
   body?: string;
 };
@@ -67,18 +71,30 @@ export type ApiKeyAuthorizationOptions = {
   signal?: AbortSignal;
 };
 
+/** @internal */
+export type ApiKeyRequestAuth = 'public' | 'session';
+
+/** @internal */
+export type ApiKeyRequestContext = ApiKeyAuthorizationOptions & {
+  /** Session requests use existing bearer or cookie credentials. */
+  auth: ApiKeyRequestAuth;
+};
+
 export interface ApiKeyAuthorization {
-  /** @internal */
-  get isBuilderKey(): boolean;
-
-  /** @internal */
-  get supportGasless(): boolean;
-
-  /** @internal */
-  authorize(
+  /** Contributes headers for this Gateway request. Session credentials are never passed to the adapter. @internal */
+  authorize?(
     request: ApiKeyAuthorizationRequest,
+    context: ApiKeyRequestContext,
+  ): HeadersInit | Promise<HeadersInit>;
+
+  /** Optional challenge-only proxy; signatures and session tokens never enter this hook. @internal */
+  createChallenge?(
+    request: OwnershipChallengeRequest,
     options?: ApiKeyAuthorizationOptions,
-  ): Promise<HeadersInit>;
+  ): Promise<OwnershipChallenge>;
+
+  /** Selects the builder RFQ endpoint. @internal */
+  readonly isBuilderKey?: boolean;
 }
 
 export type TransactionOutcome = {

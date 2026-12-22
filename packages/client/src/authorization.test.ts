@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { assert, describe, expect, it, vi } from 'vitest';
 import { remoteBuilderSigning } from './authorization';
 import { RequestAbortedError } from './errors';
 
@@ -13,9 +13,10 @@ describe('remoteBuilderSigning cancellation', () => {
       url: 'http://localhost:4010/api/builder/sign',
       headers: resolveHeaders,
     });
+    assert.isDefined(authorization.authorize);
     const operation = authorization.authorize(
-      { method: 'GET', path: '/builder/trades' },
-      { fetch, signal: controller.signal },
+      { method: 'GET', path: '/v1/builders/trades' },
+      { auth: 'session', fetch, signal: controller.signal },
     );
     const rejected = expect(operation).rejects.toMatchObject({
       name: 'RequestAbortedError',
