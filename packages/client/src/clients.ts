@@ -48,6 +48,7 @@ import {
   RateLimitError,
   RequestAbortedError,
   RequestRejectedError,
+  SignerMismatchError,
   SigningError,
   TimeoutError,
   TransactionFailedError,
@@ -1144,6 +1145,7 @@ export type CreateSecureClientError =
   | IsWalletDeployedError
   | RateLimitError
   | RequestRejectedError
+  | SignerMismatchError
   | SigningError
   | TimeoutError
   | TransactionFailedError
@@ -1156,6 +1158,7 @@ export const CreateSecureClientError = makeErrorGuard(
   CancelledSigningError,
   RateLimitError,
   RequestRejectedError,
+  SignerMismatchError,
   SigningError,
   TimeoutError,
   TransactionFailedError,
@@ -1171,6 +1174,7 @@ export const CreateSecureClientError = makeErrorGuard(
  * Supplied L2 credentials are migrated without a new wallet signature. Migration
  * failures reject client creation. Saved sessions are looked up using their
  * access token. An expired token triggers one refresh and another lookup.
+ * If the saved session belongs to another signer, creation fails with {@link SignerMismatchError}.
  * Credentials without a wallet are bound to the requested wallet.
  * Pass `walletSetup: false` to skip wallet discovery, binding and deployment.
  *

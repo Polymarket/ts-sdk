@@ -12,7 +12,7 @@ export {
   RealtimeKnownErrorCode,
 } from '@polymarket/bindings/subscriptions';
 
-import { PolymarketError } from '@polymarket/types';
+import { type EvmAddress, PolymarketError } from '@polymarket/types';
 import type { ZodError } from 'zod';
 import type { RateLimitUpdate } from './rate-limit';
 import {
@@ -36,6 +36,19 @@ export class UserInputError extends PolymarketError {
     return new UserInputError(formatInputZodError(error), {
       cause: error,
     });
+  }
+}
+
+/** The saved session belongs to a different signer than the one supplied to createSecureClient. */
+export class SignerMismatchError extends PolymarketError {
+  override name = 'SignerMismatchError' as const;
+
+  /** Address of the signer authenticated by the saved session. */
+  readonly sessionSigner: EvmAddress;
+
+  constructor(sessionSigner: EvmAddress) {
+    super('The saved session belongs to a different signer.');
+    this.sessionSigner = sessionSigner;
   }
 }
 

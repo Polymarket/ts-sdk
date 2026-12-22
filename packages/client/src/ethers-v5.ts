@@ -154,7 +154,10 @@ function isCallExceptionError(error: unknown): error is Error {
 
 function isTransactionReplacedError(error: unknown): error is Error & {
   cancelled: boolean;
-  receipt: { transactionHash: string };
+  receipt: Pick<
+    ethers.providers.TransactionReceipt,
+    'transactionHash' | 'status'
+  >;
 } {
   return hasErrorCode(error, 'TRANSACTION_REPLACED');
 }
@@ -200,6 +203,13 @@ class DirectTransactionHandle implements TransactionHandle {
 
         const transactionHash = expectTxHash(error.receipt.transactionHash);
         this.#transactionHash = transactionHash;
+
+        if (error.receipt.status === 0) {
+          throw new TransactionFailedError(
+            `Transaction ${transactionHash} reverted`,
+            { cause: error },
+          );
+        }
 
         return {
           transactionHash,

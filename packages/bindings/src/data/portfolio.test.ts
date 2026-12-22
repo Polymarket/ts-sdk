@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { MarketInstrumentKind } from '../gamma/market';
 import {
   ComboPositionMarketSchema,
   FetchPortfolioValueResponseSchema,
@@ -7,10 +8,91 @@ import {
   FetchUserVolumeResponseSchema,
   PositionSchema,
 } from './portfolio';
+import { TokenModule } from './tokens';
 
 const WALLET = `0x${'1'.repeat(40)}`;
 
+const POSITION_PAYLOAD = {
+  proxy_wallet: WALLET,
+  token_id: '123',
+  condition_id: `0x${'2'.repeat(64)}`,
+  current_size: 10,
+  avg_price: 0.4,
+  entry_cost_usdc: 4,
+  entry_fees_usdc: 0,
+  total_cost_usdc: 4,
+  current_price: 0.5,
+  current_value: 5,
+  total_size: 10,
+  realized_pnl: 0,
+  unrealized_pnl: 1,
+  total_pnl: 1,
+  percent_pnl: 25,
+  percent_realized_pnl: 0,
+  status: 'OPEN',
+  redeemable: false,
+  mergeable: false,
+  negative_risk: false,
+  archived: false,
+  verified: false,
+  last_event_at: 1_700_000_000,
+};
+
 describe('PositionSchema', () => {
+  it.each([
+    'bucket',
+    'void',
+    'threshold',
+  ])('normalizes directional %s metadata on a position', (kind) => {
+    const position = PositionSchema.parse({
+      ...POSITION_PAYLOAD,
+      metadata: {
+        module: 'directional',
+        module_id: 4,
+        instrument: { kind, index: 2, bucket_count: 5 },
+      },
+    });
+
+    expect(position.metadata).toEqual({
+      module: TokenModule.Directional,
+      moduleId: 4,
+      instrument: { kind, index: 2, bucketCount: 5 },
+    });
+  });
+
+  it('accepts position rows without metadata or a directional instrument', () => {
+    expect(PositionSchema.parse(POSITION_PAYLOAD).metadata).toBeUndefined();
+    for (const metadata of [
+      { module: 'v1_ctf', module_id: 0 },
+      { module: 'directional', module_id: 4 },
+    ]) {
+      expect(
+        PositionSchema.parse({ ...POSITION_PAYLOAD, metadata }).metadata,
+      ).toMatchObject({
+        module: metadata.module,
+        moduleId: metadata.module_id,
+      });
+    }
+  });
+
+  it('rejects a mismatched module ID and an instrument on a non-directional position', () => {
+    for (const metadata of [
+      { module: 'directional', module_id: 0 },
+      {
+        module: 'binary',
+        module_id: 1,
+        instrument: {
+          kind: MarketInstrumentKind.Bucket,
+          index: 2,
+          bucket_count: 5,
+        },
+      },
+    ]) {
+      expect(
+        PositionSchema.safeParse({ ...POSITION_PAYLOAD, metadata }).success,
+      ).toBe(false);
+    }
+  });
   it.each([
     {
       firstEntry: { first_entry_at: 1_690_000_000 },
@@ -23,29 +105,7 @@ describe('PositionSchema', () => {
     expected,
   }) => {
     const position = PositionSchema.parse({
-      proxy_wallet: WALLET,
-      token_id: '123',
-      condition_id: `0x${'2'.repeat(64)}`,
-      current_size: 10,
-      avg_price: 0.4,
-      entry_cost_usdc: 4,
-      entry_fees_usdc: 0,
-      total_cost_usdc: 4,
-      current_price: 0.5,
-      current_value: 5,
-      total_size: 10,
-      realized_pnl: 0,
-      unrealized_pnl: 1,
-      total_pnl: 1,
-      percent_pnl: 25,
-      percent_realized_pnl: 0,
-      status: 'OPEN',
-      redeemable: false,
-      mergeable: false,
-      negative_risk: false,
-      archived: false,
-      verified: false,
-      last_event_at: 1_700_000_000,
+      ...POSITION_PAYLOAD,
       ...firstEntry,
     });
 

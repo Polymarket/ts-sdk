@@ -33,7 +33,10 @@ function activityRow(overrides: Record<string, unknown>) {
 }
 
 describe('ActivitySchema', () => {
-  it('normalizes ordinary trade assets without assuming the protocol', () => {
+  it.each([
+    'normalization-event',
+    '',
+  ])('normalizes an ordinary trade with event_slug %j', (eventSlug) => {
     const assetId = '456';
     const activity = ActivitySchema.parse(
       activityRow({
@@ -48,7 +51,7 @@ describe('ActivitySchema', () => {
         outcome_index: 0,
         title: 'Will this normalize?',
         slug: 'will-this-normalize',
-        event_slug: 'normalization-event',
+        event_slug: eventSlug,
       }),
     );
 
@@ -57,6 +60,7 @@ describe('ActivitySchema', () => {
       isCombo: false,
       assetId,
       tokenId: assetId,
+      eventSlug: eventSlug || undefined,
       shares: '10',
       amount: '5',
       timestamp: 1_700_000_000_000,
@@ -267,6 +271,23 @@ describe('Range-event activity', () => {
       }),
     );
     expect(activity).not.toHaveProperty('amount');
+  });
+
+  // DEFIQA-3209: event-level rows key `condition_id` on the 29-byte event ID.
+  it('parses directional split and merge rows keyed on the event ID', () => {
+    const eventId =
+      '0x044f3ac2e5a585735d4292855e9eb6b238000600000000000000000000';
+
+    for (const type of [
+      ActivityType.DIRECTIONAL_SPLIT,
+      ActivityType.DIRECTIONAL_MERGE,
+    ]) {
+      expect(
+        ActivitySchema.parse(
+          activityRow({ type, condition_id: eventId, usdc_size: 25 }),
+        ),
+      ).toEqual(expect.objectContaining({ type, eventId, amount: '25' }));
+    }
   });
 
   it('keeps range-event rows without display metadata', () => {

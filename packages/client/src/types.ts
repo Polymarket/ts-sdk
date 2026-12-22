@@ -132,6 +132,7 @@ export interface TransactionHandle {
   readonly transactionId: TransactionId | null;
   /**
    * Waits for the submitted transaction to settle.
+   * A confirmed on-chain revert throws {@link TransactionFailedError}.
    *
    * @throws {@link WaitForTransactionError}
    * Thrown when polling times out, the transaction reaches a terminal failure state, or a later read returns an unexpected response.

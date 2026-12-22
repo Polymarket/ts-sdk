@@ -76,6 +76,70 @@ describe('UserEventSchema', () => {
     });
   });
 
+  it.each([
+    ['MATCHED', TradeStatus.Matched],
+    ['CONFIRMED', TradeStatus.Confirmed],
+  ])('prefers match_time_micro for matchedAt on a %s trade', (status, expectedStatus) => {
+    const result = UserEventSchema.safeParse({
+      asset_id: '1',
+      event_type: 'trade',
+      fee_rate_bps: '0',
+      id: 'trade-micro',
+      last_update: '1710000001',
+      market: CONDITION_ID,
+      match_time: '1710000000',
+      match_time_micro: '1710000000123456',
+      owner: 'owner-1',
+      price: '0.5',
+      side: 'BUY',
+      size: '1',
+      status,
+      taker_order_id: 'order-micro',
+      timestamp: '1710000000000',
+      type: 'TRADE',
+    });
+
+    if (!result.success) {
+      throw result.error;
+    }
+
+    expect(result.data).toMatchObject({
+      payload: {
+        matchedAt: '2024-03-09T16:00:00.123456Z',
+        status: expectedStatus,
+        updatedAt: '2024-03-09T16:00:01.000Z',
+      },
+      type: 'trade',
+    });
+  });
+
+  it('zero-pads the match_time fallback for matchedAt to six digits', () => {
+    const result = UserEventSchema.safeParse({
+      asset_id: '1',
+      event_type: 'trade',
+      id: 'trade-seconds',
+      market: CONDITION_ID,
+      matchtime: '1710000000',
+      owner: 'owner-1',
+      price: '0.5',
+      side: 'BUY',
+      size: '1',
+      status: 'MATCHED',
+      taker_order_id: 'order-seconds',
+      timestamp: '1710000000000',
+      type: 'TRADE',
+    });
+
+    if (!result.success) {
+      throw result.error;
+    }
+
+    expect(result.data).toMatchObject({
+      payload: { matchedAt: '2024-03-09T16:00:00.000000Z' },
+      type: 'trade',
+    });
+  });
+
   it('still accepts prefixed trade statuses', () => {
     const result = UserEventSchema.safeParse({
       asset_id: '1',
@@ -215,7 +279,7 @@ describe('MarketEventSchema', () => {
           asset_id: '1',
           best_ask: '',
           best_bid: '',
-          hash: 'hash-1',
+          hash: 'b'.repeat(40),
           price: '0.5',
           side: 'BUY',
           size: '10',
@@ -238,6 +302,153 @@ describe('MarketEventSchema', () => {
         ],
       },
     });
+  });
+
+  it('exposes the book sequence on book and price change events', () => {
+    const epoch = '6f9619ff-8b86-4d01-b42d-00c04fc964ff';
+    const book = MarketEventSchema.parse({
+      asks: [],
+      asset_id: '1',
+      bids: [],
+      event_type: 'book',
+      hash: '',
+      seq: '7',
+      market: CONDITION_ID,
+      epoch: epoch,
+    });
+    const priceChange = MarketEventSchema.parse({
+      event_type: 'price_change',
+      market: CONDITION_ID,
+      price_changes: [
+        {
+          asset_id: '1',
+          best_ask: '0.6',
+          best_bid: '0.4',
+          hash: '',
+          seq: '8',
+          price: '0.5',
+          epoch: epoch,
+          side: 'BUY',
+          size: '10',
+        },
+      ],
+    });
+
+    expect(book).toMatchObject({
+      payload: { sequence: { epoch, value: 7 } },
+    });
+    expect(priceChange).toMatchObject({
+      payload: { priceChanges: [{ sequence: { epoch, value: 8 } }] },
+    });
+  });
+
+  it('keeps a book hash on book and price change events and drops a missing one', () => {
+    const hash = 'c'.repeat(40);
+    const book = MarketEventSchema.parse({
+      asks: [],
+      asset_id: '1',
+      bids: [],
+      event_type: 'book',
+      hash,
+      market: CONDITION_ID,
+    });
+    const priceChange = MarketEventSchema.parse({
+      event_type: 'price_change',
+      market: CONDITION_ID,
+      price_changes: [
+        { asset_id: '1', hash, price: '0.5', side: 'BUY', size: '10' },
+        { asset_id: '1', hash: null, price: '0.5', side: 'BUY', size: '10' },
+      ],
+    });
+
+    expect(book).toMatchObject({ payload: { hash } });
+    if (priceChange.type !== 'price_change')
+      throw new Error('expected price_change');
+    expect(priceChange.payload.priceChanges[0]).toMatchObject({ hash });
+    expect(priceChange.payload.priceChanges[1]?.hash).toBeUndefined();
+  });
+
+  it('reads a book sequence sent as a JSON integer', () => {
+    // A frame can carry its own top-level `sequence` counter; only `epoch` and
+    // `seq` give the book position.
+    const book = MarketEventSchema.parse({
+      asks: [],
+      asset_id: '1',
+      bids: [],
+      event_index: 0,
+      event_type: 'book',
+      item_index: 0,
+      seq: 4,
+      market: CONDITION_ID,
+      epoch: '369c632d-0c9e-45a4-b01c-75126912b0cd',
+      sequence: 8484659824,
+      timestamp: '1796200210185',
+    });
+
+    expect(book).toMatchObject({
+      payload: {
+        sequence: { epoch: '369c632d-0c9e-45a4-b01c-75126912b0cd', value: 4 },
+      },
+    });
+  });
+
+  it('reads a price change sequence sent as a JSON integer', () => {
+    const priceChange = MarketEventSchema.parse({
+      event_type: 'price_change',
+      market: CONDITION_ID,
+      price_changes: [
+        {
+          asset_id: '1',
+          seq: 5,
+          price: '0.5',
+          epoch: 'epoch-1',
+          side: 'BUY',
+          size: '10',
+        },
+      ],
+    });
+
+    expect(priceChange).toMatchObject({
+      payload: {
+        priceChanges: [{ sequence: { epoch: 'epoch-1', value: 5 } }],
+      },
+    });
+  });
+
+  it.each([
+    ['an empty seq', { epoch: 'epoch-1', seq: '' }],
+    ['a negative seq', { epoch: 'epoch-1', seq: -1 }],
+    ['a fractional seq', { epoch: 'epoch-1', seq: 1.5 }],
+    ['an unsafe seq', { epoch: 'epoch-1', seq: '18446744073709551615' }],
+    ['a numeric epoch', { epoch: 1, seq: 1 }],
+    ['an unrecognized hash', { hash: 'hash-1' }],
+  ])('keeps a book event with %s and drops only that field', (_label, fields) => {
+    const book = MarketEventSchema.parse({
+      asks: [],
+      asset_id: '1',
+      bids: [],
+      event_type: 'book',
+      market: CONDITION_ID,
+      ...fields,
+    });
+
+    if (book.type !== 'book') throw new Error('expected book');
+    expect(book.payload.sequence).toBeUndefined();
+    expect(book.payload.hash).toBeUndefined();
+  });
+
+  it('omits the book sequence when the epoch is empty', () => {
+    const book = MarketEventSchema.parse({
+      asks: [],
+      asset_id: '1',
+      bids: [],
+      event_type: 'book',
+      seq: '0',
+      market: CONDITION_ID,
+      epoch: '',
+    });
+
+    expect(book.payload).toHaveProperty('sequence', undefined);
   });
 
   it('keeps populated best_bid_ask decimals intact', () => {
