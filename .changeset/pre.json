@@ -9,12 +9,18 @@
   },
   "changesets": [
     "auth-response-token-type",
+    "automatic-session-renewal",
     "bearer-session-gasless",
     "bearer-sessions",
+    "calm-moose-brush",
     "challenge-signer-address",
     "combo-rfq-bearer-session",
     "cookie-client-credentials",
+    "directional-module-support",
+    "ethers-replacement-revert",
     "experimental-auth-surfaces",
+    "optional-activity-event-slug",
+    "order-book-sync-and-order-status",
     "ownership-challenge-action",
     "perps-single-leverage-update",
     "platform-application-keys",
@@ -28,6 +34,9 @@
     "request-retries",
     "service-client-no-content",
     "session-bind-path",
+    "signer-mismatch-error",
+    "trade-match-time-micro",
+    "typed-position-metadata",
     "wallet-migration"
   ]
 }
