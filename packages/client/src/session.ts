@@ -46,7 +46,6 @@ type SessionCallbacks = {
 export interface AuthSession<Credentials extends SessionCredentials> {
   readonly credentials: Credentials;
   readonly identity: IssuedIdentity;
-  refresh(): Promise<void>;
   bind(wallet: EvmAddress): Promise<void>;
   logout(): Promise<void>;
   close(): void;
