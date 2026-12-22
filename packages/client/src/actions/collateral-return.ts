@@ -168,10 +168,14 @@ export async function planCollateralReturn(
     );
   }
 
-  return client.predictions.post('/v1/wallets/collateral-return/plan', {
+  return client.predictions.post('/v1/positions/plan', {
     ...options,
     timeout: options?.timeout ?? COLLATERAL_RETURN_REQUEST_TIMEOUT_MS,
-    json: { wallet: client.account.wallet },
+    json: {
+      wallet: client.account.wallet,
+      operation: 'collateral_return',
+      scope: 'combo',
+    },
     schema: CollateralReturnPlanResponseSchema,
   });
 }
@@ -591,12 +595,7 @@ async function submitCollateralReturnPlan(
   scope: CollateralReturnScope | undefined,
   envelope: CollateralReturnEnvelope,
 ): Promise<TransactionHandle> {
-  // Combo plans stay on the collateral return route.
-  const path =
-    scope === undefined
-      ? '/v1/wallets/collateral-return/submit'
-      : '/v1/positions/plan/submit';
-  const response = await client.predictions.post(path, {
+  const response = await client.predictions.post('/v1/positions/plan/submit', {
     json: {
       envelope,
       plan_hash: planHash,
