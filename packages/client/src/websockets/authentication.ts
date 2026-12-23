@@ -42,24 +42,16 @@ export type CreateSocketAuthentication = (
   handlers: SocketHandlers,
 ) => SubscriptionAuthentication;
 
-export type SocketAuthenticationFactory = {
-  create: CreateSocketAuthentication;
-  bearer?: BearerSocketSession;
-};
-
 export function bearerSocketAuthentication(
   session: BearerSocketSession,
-): SocketAuthenticationFactory {
-  return {
-    bearer: session,
-    create: (handlers) => new BearerAuthentication({ session, ...handlers }),
-  };
+): CreateSocketAuthentication {
+  return (handlers) => new BearerAuthentication({ session, ...handlers });
 }
 
 export function cookieSocketAuthentication(
   session: CookieSocketSession,
-): SocketAuthenticationFactory {
-  return { create: ({ fail }) => new CookieAuthentication(session, fail) };
+): CreateSocketAuthentication {
+  return ({ fail }) => new CookieAuthentication(session, fail);
 }
 
 // Subscribe before waiting for readiness so a terminal failure during the

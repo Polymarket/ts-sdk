@@ -68,6 +68,7 @@ import {
   bearerSessionRequests,
   createBearerSession,
   createCookieSession,
+  type EstablishedSession,
   restoreBearerSession,
   restoreCookieSession,
 } from './session';
@@ -92,8 +93,8 @@ import {
 } from './websockets';
 import {
   bearerSocketAuthentication,
+  type CreateSocketAuthentication,
   cookieSocketAuthentication,
-  type SocketAuthenticationFactory,
 } from './websockets/authentication';
 
 export type AuthMode = 'bearer' | 'cookie';
@@ -559,7 +560,7 @@ class BaseSecureClient<
 
   /** @internal */
   constructor(config: SecureClientConfig<Mode>) {
-    const { clientConfig, session, sockets, auth, account } = config;
+    const { clientConfig, session, auth, account } = config;
     const {
       sessionEnvironment: environment,
       fetch,
@@ -597,17 +598,22 @@ class BaseSecureClient<
         ? account
         : resolveAccountIdentity(environment, account.signer, wallet);
     }
-    const rfqQuoter = sockets.bearer
-      ? new RfqQuoterWebSocketManager({
-          account: currentAccount,
-          chainId: environment.chainId,
-          session: sockets.bearer,
-          exchange: environment.contracts.exchangeV3,
-          headers: environment.combos.headers,
-          signer: config.signer,
-          url: environment.combos.ws,
-        })
-      : undefined;
+    let createAuthentication: CreateSocketAuthentication;
+    let rfqQuoter: RfqQuoterWebSocketManager | undefined;
+    if (session.isBearer()) {
+      createAuthentication = bearerSocketAuthentication(session);
+      rfqQuoter = new RfqQuoterWebSocketManager({
+        account: currentAccount,
+        chainId: environment.chainId,
+        session,
+        exchange: environment.contracts.exchangeV3,
+        headers: environment.combos.headers,
+        signer: config.signer,
+        url: environment.combos.ws,
+      });
+    } else {
+      createAuthentication = cookieSocketAuthentication(session);
+    }
     super({
       get account() {
         return currentAccount();
@@ -635,7 +641,7 @@ class BaseSecureClient<
         }),
         clobUser: new ClobUserWebSocketManager({
           session,
-          createAuthentication: sockets.create,
+          createAuthentication,
           headers: environment.clob.user.headers,
           url: environment.clob.user.ws,
         }),
@@ -649,7 +655,7 @@ class BaseSecureClient<
           url: environment.sports.ws,
         }),
         realtime: new RealtimeWebSocketManager({
-          createAuthentication: sockets.create,
+          createAuthentication,
           url: environment.realtime.ws,
           headers: environment.realtime.headers,
         }),
@@ -911,16 +917,11 @@ type SecureContext<Mode extends AuthMode> = ClientContext & {
   webSockets: SecureWebSocketManagers;
 };
 
-type EstablishedSession =
-  | ReturnType<typeof createBearerSession>
-  | ReturnType<typeof createCookieSession>;
-
 type SecureClientConfig<Mode extends AuthMode> = {
   clientConfig: ClientConfig;
   account: AccountIdentity;
   auth: ServiceClient;
   session: EstablishedSession & AuthSession<CredentialsFor<Mode>>;
-  sockets: SocketAuthenticationFactory;
   signer: Signer;
 };
 
@@ -1213,7 +1214,6 @@ export async function createSecureClient(
         clientConfig,
         auth,
         session,
-        sockets: cookieSocketAuthentication(session),
         account,
         signer: options.signer,
       }).extend(allActions);
@@ -1315,7 +1315,6 @@ export async function createSecureClient(
         clientConfig,
         auth,
         session,
-        sockets: bearerSocketAuthentication(session),
         account,
         signer: options.signer,
       }).extend(allActions);

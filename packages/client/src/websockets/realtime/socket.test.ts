@@ -30,7 +30,7 @@ describe('price authentication', () => {
     const session = testSession();
     const pool = new SocketPool({
       url: 'wss://example.test/prices',
-      createAuthentication: bearerSocketAuthentication(session).create,
+      createAuthentication: bearerSocketAuthentication(session),
     });
     const pending = Promise.all([
       pool.subscribe({ topic: 'prices.equity', symbol: 'aapl' }),
@@ -118,7 +118,7 @@ describe('price channel lifecycle', () => {
     session = testSession();
     pool = new SocketPool({
       url: 'wss://example.test/prices',
-      createAuthentication: bearerSocketAuthentication(session).create,
+      createAuthentication: bearerSocketAuthentication(session),
     });
   });
   afterEach(async () => {

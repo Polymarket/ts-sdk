@@ -114,7 +114,7 @@ describe('bearer socket boundaries', () => {
     );
     const manager = new ClobUserWebSocketManager({
       session,
-      createAuthentication: bearerSocketAuthentication(session).create,
+      createAuthentication: bearerSocketAuthentication(session),
       url: 'wss://synthetic.invalid/user',
     });
     const handle = await manager.subscribe({ topic: 'user' });
@@ -177,7 +177,7 @@ describe('bearer socket boundaries', () => {
     );
     const manager = new ClobUserWebSocketManager({
       session,
-      createAuthentication: bearerSocketAuthentication(session).create,
+      createAuthentication: bearerSocketAuthentication(session),
       url: 'wss://synthetic.invalid/user',
     });
     const handle = await manager.subscribe({ topic: 'user' });
@@ -224,7 +224,7 @@ describe('bearer socket boundaries', () => {
     );
     const manager = new ClobUserWebSocketManager({
       session,
-      createAuthentication: bearerSocketAuthentication(session).create,
+      createAuthentication: bearerSocketAuthentication(session),
       url: 'wss://synthetic.invalid/user',
     });
     let handle = await manager.subscribe({ topic: 'user' });
@@ -296,7 +296,7 @@ describe('bearer socket boundaries', () => {
     );
     const failed = vi.fn();
     const connection = new PolyboltConnection({
-      createAuthentication: bearerSocketAuthentication(session).create,
+      createAuthentication: bearerSocketAuthentication(session),
       url: 'wss://synthetic.invalid/prices',
     });
     await connection.open({
@@ -367,7 +367,7 @@ it('keeps the CLOB handle across idle expiry after rejected renewal', async () =
   );
   const manager = new ClobUserWebSocketManager({
     session,
-    createAuthentication: bearerSocketAuthentication(session).create,
+    createAuthentication: bearerSocketAuthentication(session),
     url: 'wss://synthetic.invalid/user',
   });
   const handle = await manager.subscribe({ topic: 'user' });
@@ -405,7 +405,7 @@ it('ends CLOB handles when the session ends while the socket is down', async () 
   const session = endingSession();
   const manager = new ClobUserWebSocketManager({
     session,
-    createAuthentication: bearerSocketAuthentication(session).create,
+    createAuthentication: bearerSocketAuthentication(session),
     url: 'wss://synthetic.invalid/user',
   });
   const handle = await manager.subscribe({ topic: 'user' });
@@ -482,7 +482,7 @@ it.each([
   const sessionTimers = vi.getTimerCount();
   const changes = vi.spyOn(session, 'onChange');
   const connection = new PolyboltConnection({
-    createAuthentication: bearerSocketAuthentication(session).create,
+    createAuthentication: bearerSocketAuthentication(session),
     url: 'wss://synthetic.invalid/prices',
   });
   await connection.open({

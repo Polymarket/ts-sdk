@@ -29,10 +29,6 @@ import {
   type RefreshFailed,
   SessionRenewal,
 } from './session-renewal';
-import type {
-  BearerSocketSession,
-  CookieSocketSession,
-} from './websockets/authentication';
 
 type SessionCredentials = BearerCredentials | null;
 type SessionState<Credentials extends SessionCredentials> = {
@@ -90,14 +86,18 @@ export function bearerSessionRequests(
   };
 }
 
+type BearerSession = Session<BearerCredentials>;
+type CookieSession = Session<null>;
+
+/** @internal */
+export type EstablishedSession = BearerSession | CookieSession;
+
 /** @internal */
 export function createBearerSession(
   requests: BearerSessionRequests,
   issued: TokenResponse,
   callbacks?: SessionCallbacks,
-): AuthSession<BearerCredentials> &
-  RequestAuthentication &
-  BearerSocketSession {
+): BearerSession {
   return new Session(
     bearerState(issued),
     new BearerDelivery(requests),
@@ -110,7 +110,7 @@ export function createCookieSession(
   api: ServiceClient,
   issued: SessionMetadata,
   callbacks?: SessionCallbacks,
-): AuthSession<null> & RequestAuthentication & CookieSocketSession {
+): CookieSession {
   return new Session(
     { ...issued, credentials: null },
     new CookieDelivery(api),
@@ -247,6 +247,9 @@ class Session<Credentials extends SessionCredentials>
       callbacks?.onRefreshFailed,
     );
     this.#renewal.schedule(this.#expiresAt);
+  }
+  isBearer(): this is BearerSession {
+    return this.#delivery instanceof BearerDelivery;
   }
   get credentials(): Credentials {
     const credentials = this.#state.credentials;
