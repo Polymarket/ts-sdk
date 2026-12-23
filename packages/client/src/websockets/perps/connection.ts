@@ -12,8 +12,8 @@ type Options = {
   onTerminal?(error: Error): void;
 };
 
-// A retail connection is ready only after its application-level handshake succeeds.
-export class RetailConnection {
+// A Perps connection is ready only after its application-level handshake succeeds.
+export class PerpsConnection {
   readonly #socket = new WebSocketConnection({
     connectTimeoutMs: 10000,
     closeTimeoutMs: 1000,

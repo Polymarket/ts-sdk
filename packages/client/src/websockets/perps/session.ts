@@ -2,7 +2,6 @@ import { EvmAddressSchema } from '@polymarket/bindings';
 import type { PerpsPositionSnapshots } from '@polymarket/bindings/perps';
 import {
   accountPublicationEvents,
-  FetchPerpsInstrumentsResponseSchema,
   type PerpsAccountConfig,
   type PerpsAccountFill,
   type PerpsAccountStats,
@@ -32,6 +31,7 @@ import {
   type PerpsWithdrawal,
 } from '@polymarket/bindings/perps';
 import {
+  PerpsInstrumentScalesSchema,
   PerpsNotificationsResyncFrameSchema,
   PerpsNotificationUpdateEventSchema,
   type PerpsSessionEvent,
@@ -65,6 +65,7 @@ import { parseUserInput } from '../../input';
 import type { Paginated } from '../../pagination';
 import type { Fetch } from '../../request-options';
 import type { ServiceClient } from '../../ServiceClient';
+import type { Signer } from '../../types';
 import { PerpsAccountFeed } from './account-feed';
 import {
   type FetchPerpsAccountConfigRequest,
@@ -142,6 +143,8 @@ import type {
   PausePerpsTwapRequest,
   ResumePerpsTwapRequest,
 } from './actions/twaps';
+import { MarketMakerOrderEntry } from './market-maker-order-entry';
+import type { OrderEntryOptions, PerpsOrderEntry } from './order-entry';
 import {
   armRetailLease,
   createRetailApi,
@@ -150,13 +153,7 @@ import {
 } from './retail-api';
 import type { RetailCredential } from './retail-credentials';
 import { RetailOrderEntry } from './retail-order-entry';
-import {
-  cancelRetailChase,
-  controlRetailTwap,
-  fetchRetailTwaps,
-  startRetailChase,
-  startRetailTwap,
-} from './retail-strategies';
+import { fetchRetailTwaps } from './retail-strategies';
 
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
 export type {
@@ -245,6 +242,8 @@ export type { ApprovePerpsBuilderFeeError };
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
 export type PerpsSessionOptions = {
+  /** @internal Gateway authorization supplied by the parent client. */
+  marketMaker?: MarketMakerOptions;
   /** @internal Owner approval operation supplied by the parent client. */
   approveBuilderFee?: PerpsBuilderFeeApprover;
   /** Builder selector whose saved approval is restored, or previously resolved terms. */
@@ -269,6 +268,7 @@ export type PerpsSessionOptions = {
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
 export type PerpsSessionLifecycleError =
+  | SigningError
   | RateLimitError
   | RequestRejectedError
   | TransportError
@@ -334,15 +334,25 @@ export const PerpsSessionTradingError = makeErrorGuard(
 );
 
 /** @experimental This API may change in a breaking way in any release, including patch releases. */
+export type MarketMakerOptions = {
+  signer: Signer;
+  cancelOnDisconnect: boolean;
+};
+
+/** @experimental This API may change in a breaking way in any release, including patch releases. */
 export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
   /** @experimental This API may change in a breaking way in any release, including patch releases. */
-  readonly credentials: PerpsCredentials;
+  get credentials(): PerpsCredentials {
+    return this.#credential.credentials;
+  }
+  readonly #credential: RetailCredential;
+  readonly #provisioned: boolean;
   readonly #approveBuilderFee: PerpsBuilderFeeApprover | undefined;
   readonly #api: ServiceClient;
   readonly #owner: EvmAddress;
   readonly #onClose: (session: PerpsSession) => void;
   readonly #account: PerpsAccountFeed;
-  readonly #entry: RetailOrderEntry;
+  readonly #entry: PerpsOrderEntry;
   readonly #queue: Pushable<PerpsSessionEvent> = pushable({ objectMode: true });
   #builderAddress: string | undefined;
   #builderAttribution: PerpsBuilderTermsInput | undefined;
@@ -374,18 +384,30 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
       headers: options.headers,
       credential: options.credential,
     });
-    this.credentials = options.credential.credentials;
+    this.#credential = options.credential;
+    this.#provisioned = !!options.marketMaker;
     this.#owner = options.owner;
     this.#onClose = options.onClose;
-    this.#entry = new RetailOrderEntry({
+    const entryOptions: OrderEntryOptions = {
       url: options.orderWs,
       headers: options.headers,
-      writeProof: options.credential.writeProof.bind(options.credential),
       api: this.#api,
       fetchPortfolio: () => this.fetchPortfolio(),
       resolveInstrument: (id) => this.#resolveInstrument(id),
       getBuilderAttribution: () => this.#builderAttribution,
-    });
+    };
+    this.#entry = options.marketMaker
+      ? new MarketMakerOrderEntry(entryOptions, {
+          ...options.marketMaker,
+          credential: options.credential,
+          onTerminal: (error) => {
+            this.#closing ??= this.#shutdown(error);
+          },
+        })
+      : new RetailOrderEntry({
+          ...entryOptions,
+          writeProof: options.credential.writeProof.bind(options.credential),
+        });
     const publish = (event: PerpsSessionEvent) => {
       if (this.closed) return;
       this.#entry.publish(event);
@@ -997,6 +1019,7 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
 
   /**
    * Posts one or more Perps orders and returns queue-entry acknowledgements.
+   * Reconcile orders with status `unknown` before resubmitting them.
    *
    * @remarks
    * This is a low-level method. Most SDK consumers should prefer `placeOrder`.
@@ -1047,6 +1070,7 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
 
   /**
    * Cancels one Perps order and returns the cancel result.
+   * An `unknown` outcome requires reconciliation before retrying.
    *
    * @remarks
    * The SDK retries only `order_in_flight` rejections with bounded exponential
@@ -1073,6 +1097,7 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
 
   /**
    * Cancels one or more Perps orders and returns one result per requested order.
+   * The SDK never retries `unknown` results. Check those orders before retrying.
    *
    * @remarks
    * The SDK retries only orders rejected with `order_in_flight`; terminal
@@ -1119,7 +1144,8 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
 
   /**
    * Arms the auto-cancel switch that cancels all open Perps orders for the
-   * authenticated account at `cancelAt`.
+   * authenticated account at `cancelAt`. Provisioned accounts can instead
+   * call `armAutoCancel({ ttlMs: 10_000 })` to start or refresh a ten-second lease.
    *
    * @remarks
    * The switch is one-shot: once it fires and open orders are cancelled, the
@@ -1151,7 +1177,7 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
    * @experimental This API may change in a breaking way in any release, including patch releases.
    */
   async armAutoCancel(request: ArmPerpsAutoCancelRequest): Promise<void> {
-    await armRetailLease(this.#api, request);
+    await armRetailLease(this.#api, request, this.#provisioned);
   }
 
   /**
@@ -1202,7 +1228,8 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
    * @remarks
    * The batch must contain one to 100 unique instruments. Updates are
    * processed sequentially and are not atomic. Results preserve request
-   * order. Per-instrument rejections, including `internal_error`, are returned
+   * order. Check instruments with status `unknown` before retrying.
+   * Per-instrument rejections, including `internal_error`, are returned
    * as data; `internal_error` may represent an unknown application outcome for
    * that instrument. A whole-request `internal_error` also has an unknown
    * application outcome; reconcile account state before retrying the batch.
@@ -1258,14 +1285,14 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
   async createChase(
     request: CreatePerpsChaseRequest,
   ): Promise<PerpsChaseAccepted> {
-    return await startRetailChase(this.#api, request);
+    return await this.#entry.createChase(request);
   }
   /** End a chase and cancel its resting child; completed fills remain.
    * @throws {@link CancelPerpsChaseError} Thrown on failure.
    * @experimental This API may change in a breaking way in any release, including patch releases.
    */
   async cancelChase(request: CancelPerpsChaseRequest): Promise<void> {
-    return await cancelRetailChase(this.#api, request);
+    return await this.#entry.cancelChase(request);
   }
   /** Fetch all running chases without pagination. Ended chases are absent.
    * @throws {@link FetchPerpsChasesError} Thrown on failure.
@@ -1282,9 +1309,7 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
   async createTwap(
     request: CreatePerpsTwapRequest,
   ): Promise<PerpsTwapAccepted> {
-    return await startRetailTwap(this.#api, request, (id) =>
-      this.#resolveInstrument(id),
-    );
+    return await this.#entry.createTwap(request);
   }
 
   /** Pause a TWAP using this session's credentials.
@@ -1292,7 +1317,7 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
    * @experimental This API may change in a breaking way in any release, including patch releases.
    */
   async pauseTwap(request: PausePerpsTwapRequest): Promise<void> {
-    return await controlRetailTwap(this.#api, request, 'pause');
+    return await this.#entry.controlTwap(request, 'pause');
   }
 
   /** Resume a TWAP using this session's credentials.
@@ -1300,7 +1325,7 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
    * @experimental This API may change in a breaking way in any release, including patch releases.
    */
   async resumeTwap(request: ResumePerpsTwapRequest): Promise<void> {
-    return await controlRetailTwap(this.#api, request, 'resume');
+    return await this.#entry.controlTwap(request, 'resume');
   }
 
   /** Cancel a TWAP using this session's credentials.
@@ -1308,7 +1333,7 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
    * @experimental This API may change in a breaking way in any release, including patch releases.
    */
   async cancelTwap(request: CancelPerpsTwapRequest): Promise<void> {
-    return await controlRetailTwap(this.#api, request, 'cancel');
+    return await this.#entry.controlTwap(request, 'cancel');
   }
 
   /** Fetch all active TWAPs. Ended runs are absent; no pagination.
@@ -1322,10 +1347,10 @@ export class PerpsSession implements AsyncIterable<PerpsSessionEvent> {
   }
   async #resolveInstrument(id: number) {
     const instruments = await this.#api.get('/v1/info/instruments', {
-      schema: FetchPerpsInstrumentsResponseSchema,
+      schema: PerpsInstrumentScalesSchema,
       params: new URLSearchParams({ instrument_id: String(id) }),
     });
-    const instrument = instruments.find((item) => item.id === id);
+    const instrument = instruments.find((item) => item.instrumentId === id);
     if (!instrument)
       throw new UnexpectedResponseError('Unknown Perps instrument.');
     return instrument;

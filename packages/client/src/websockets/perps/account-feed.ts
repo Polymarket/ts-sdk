@@ -13,11 +13,11 @@ import {
 import type { PerpsBuilderFillUpdateEvent } from '@polymarket/bindings/subscriptions';
 import type { z } from 'zod';
 import { RequestRejectedError, UnexpectedResponseError } from '../../errors';
-import { RetailConnection } from './retail-connection';
+import { PerpsConnection } from './connection';
 import type { RetailAccountProof } from './retail-credentials';
 
 export class PerpsAccountFeed {
-  readonly #connection: RetailConnection;
+  readonly #connection: PerpsConnection;
   #requestId = 0;
   #generation?: string;
   #image?: z.output<typeof PerpsAccountPortfolioImageSchema>;
@@ -52,7 +52,7 @@ export class PerpsAccountFeed {
         authorization: options.accountProof(this.#challenge),
       });
     };
-    this.#connection = new RetailConnection({
+    this.#connection = new PerpsConnection({
       url: options.url,
       headers: options.headers,
       protocol: 'matchbox-push-v0-account',

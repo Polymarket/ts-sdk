@@ -12,10 +12,14 @@ import {
   PerpsUint64Schema,
 } from '@polymarket/bindings/perps';
 import {
+  type BigIntString,
   type Ed25519PrivateKey,
+  type Ed25519PublicKey,
   type EvmAddress,
+  type EvmSignature,
   expectEvmAddress,
   expectEvmSignature,
+  type HexString,
   isSameEvmAddress,
 } from '@polymarket/types';
 import * as Ed25519 from 'ox/Ed25519';
@@ -36,6 +40,7 @@ const ORDER_ENTRY = 1;
 const OPEN_ORDERS = 1 << 1;
 const ACCOUNT_READ = 1 << 3;
 const ACCOUNT_RISK = 1 << 6;
+const FORWARDING_SCOPE = (1 << 30) | ORDER_ENTRY | OPEN_ORDERS;
 const TRADING_SCOPE = ORDER_ENTRY | OPEN_ORDERS | ACCOUNT_READ | ACCOUNT_RISK;
 const DEFAULT_CREDENTIAL_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -56,6 +61,10 @@ const credentialExpirySchema = z
     return z.NEVER;
   });
 
+const walletSignatureSchema = z
+  .string()
+  .regex(/^0x[0-9a-fA-F]{130}$/)
+  .transform((value) => expectEvmSignature(value));
 const delegationSchema = z.object({
   accountId: PerpsAccountIdSchema,
   privateKey: z
@@ -65,10 +74,18 @@ const delegationSchema = z.object({
   expiresAt: credentialExpirySchema,
   nonce: PerpsUint64Schema,
   scope: z.number().int().positive().max(0xffffffff),
-  walletSignature: z
-    .string()
-    .regex(/^0x[0-9a-fA-F]{130}$/)
-    .transform((value) => expectEvmSignature(value)),
+  walletSignature: walletSignatureSchema,
+  marketMakerGrant: z
+    .object({
+      gatewayPublicKey: z
+        .string()
+        .regex(/^0x[0-9a-fA-F]{64}$/)
+        .transform((value) => value.toLowerCase() as Ed25519PublicKey),
+      nonce: PerpsUint64Schema,
+      walletSignature: walletSignatureSchema,
+    })
+    .readonly()
+    .optional(),
 });
 const delegationFields = [
   { name: 'accountId', type: 'uint32' },
@@ -98,7 +115,11 @@ function lengthPrefixed(value: string): Uint8Array {
 
 function consent(
   domain: PerpsAuthDomain,
-  fields: Omit<PerpsSessionDelegation, 'walletSignature'>,
+  fields: Pick<
+    PerpsSessionDelegation,
+    'accountId' | 'expiresAt' | 'nonce' | 'scope'
+  >,
+  publicKey: `0x${string}`,
 ): TypedDataPayload {
   return {
     domain,
@@ -109,7 +130,7 @@ function consent(
     },
     message: {
       accountId: fields.accountId,
-      sessionPublicKey: Ed25519.getPublicKey({ privateKey: fields.privateKey }),
+      sessionPublicKey: publicKey,
       expiresAtUnixMs: BigInt(Date.parse(fields.expiresAt)),
       nonce: BigInt(fields.nonce),
       scope: fields.scope,
@@ -143,7 +164,11 @@ type RetailAccountChallenge = z.input<typeof PerpsPushChallengeSchema>;
 export type RetailAccountProof = (challenge: RetailAccountChallenge) => string;
 
 export class RetailCredential {
-  readonly credentials: Readonly<PerpsSessionDelegation>;
+  #credentials: Readonly<PerpsSessionDelegation>;
+  get credentials() {
+    return this.#credentials;
+  }
+  readonly #owner: EvmAddress;
   readonly domain: PerpsAuthDomain;
   readonly digest: `0x${string}`;
   readonly #publicKey: string;
@@ -156,26 +181,130 @@ export class RetailCredential {
       throw new UserInputError('Perps credentials have expired.');
     }
     this.domain = domain;
-    this.credentials = Object.freeze(data);
-    this.#publicKey = Ed25519.getPublicKey({
-      privateKey: data.privateKey,
-    }).slice(2);
-    this.digest = TypedData.getSignPayload(consent(domain, data));
+    this.#credentials = Object.freeze(data);
+    this.#owner = owner;
+    const publicKey = Ed25519.getPublicKey({ privateKey: data.privateKey });
+    this.#publicKey = publicKey.slice(2);
+    this.digest = TypedData.getSignPayload(consent(domain, data, publicKey));
+    this.#checkOwner(this.digest, data.walletSignature);
+    if (data.marketMakerGrant)
+      this.#checkOwner(
+        this.#forwardingDigest(data.marketMakerGrant),
+        data.marketMakerGrant.walletSignature,
+      );
+  }
+
+  #checkOwner(payload: HexString, walletSignature: EvmSignature) {
     let recovered: EvmAddress;
     try {
       recovered = expectEvmAddress(
         Secp256k1.recoverAddress({
-          payload: this.digest,
-          signature: Signature.fromHex(data.walletSignature),
+          payload,
+          signature: Signature.fromHex(walletSignature),
         }),
       );
     } catch {
       throw new UserInputError('Invalid Perps delegation signature.');
     }
-    if (!isSameEvmAddress(owner, recovered))
+    if (!isSameEvmAddress(this.#owner, recovered))
       throw new UserInputError(
         'Perps credentials do not match this wallet and deployment.',
       );
+  }
+
+  #forwardingDigest(grant: {
+    gatewayPublicKey: Ed25519PublicKey;
+    nonce: BigIntString;
+  }) {
+    return TypedData.getSignPayload(
+      consent(
+        this.domain,
+        { ...this.credentials, scope: FORWARDING_SCOPE, nonce: grant.nonce },
+        grant.gatewayPublicKey,
+      ),
+    );
+  }
+
+  /** @internal */
+  async marketMakerHello(
+    challenge: string,
+    keys: string[] | undefined,
+    cancelOnDisconnect: boolean,
+    signer?: Signer,
+  ) {
+    const data = this.credentials;
+    let grant = data.marketMakerGrant;
+    if (Date.now() >= this.#expiresAtUnixMs)
+      throw new UserInputError('Perps credentials have expired.');
+    if (keys?.includes(this.#publicKey))
+      throw new UserInputError(
+        'The gateway must use a different key from the caller.',
+      );
+    if (!grant) {
+      const key = keys?.[0];
+      if (!key || !signer)
+        throw new UserInputError('Missing market-maker gateway authorization.');
+      const gatewayPublicKey = `0x${key}` as Ed25519PublicKey;
+      const fields = {
+        ...data,
+        scope: FORWARDING_SCOPE,
+        nonce: nonce().toString() as BigIntString,
+      };
+      const walletSignature = await authorize(
+        signer,
+        consent(this.domain, fields, gatewayPublicKey),
+      );
+      grant = Object.freeze({
+        gatewayPublicKey,
+        nonce: fields.nonce,
+        walletSignature,
+      });
+      this.#checkOwner(this.#forwardingDigest(grant), walletSignature);
+      this.#credentials = Object.freeze({ ...data, marketMakerGrant: grant });
+    }
+    const key = grant.gatewayPublicKey.slice(2);
+    if (key === this.#publicKey || (keys && !keys.includes(key)))
+      throw new UserInputError(
+        'The saved market-maker grant does not match this gateway.',
+      );
+    const account = new Uint8Array(4);
+    new DataView(account.buffer).setUint32(0, data.accountId, true);
+    const payload = concatBytes(
+      utf8ToBytes('matchbox/ws-mm/hello/v1\0'),
+      hexToBytes(challenge),
+      account,
+      Uint8Array.of(Number(cancelOnDisconnect)),
+      hexToBytes(this.digest.slice(2)),
+      hexToBytes(this.#forwardingDigest(grant).slice(2)),
+    );
+    const signature = Ed25519.sign({
+      privateKey: data.privateKey,
+      payload,
+      as: 'Hex',
+    });
+    // The gateway requires unquoted uint64 nonces, including values above 2^53.
+    const raw = JSON as JSON & { rawJSON(value: string): unknown };
+    const delegation = (
+      publicKey: string,
+      scope: number,
+      proof: Pick<PerpsSessionDelegation, 'nonce' | 'walletSignature'>,
+    ) => ({
+      account_id: data.accountId,
+      session_public_key: publicKey,
+      expires_at_unix_ms: this.#expiresAtUnixMs,
+      nonce: raw.rawJSON(proof.nonce),
+      scope,
+      wallet_signature: proof.walletSignature.slice(2).toLowerCase(),
+    });
+    return {
+      type: 'hello',
+      version: 1,
+      account_id: data.accountId,
+      caller_delegation: delegation(this.#publicKey, data.scope, data),
+      delegation: delegation(key, FORWARDING_SCOPE, grant),
+      signature: signature.slice(2),
+      features: { cancel_on_disconnect: cancelOnDisconnect },
+    };
   }
 
   authorization(
@@ -292,7 +421,14 @@ export async function openRetailCredential(
     nonce: `${nonce()}`,
     scope: TRADING_SCOPE,
   };
-  const walletSignature = await authorize(signer, consent(domain, fields));
+  const walletSignature = await authorize(
+    signer,
+    consent(
+      domain,
+      fields,
+      Ed25519.getPublicKey({ privateKey: fields.privateKey }),
+    ),
+  );
   return new RetailCredential({ ...fields, walletSignature }, domain, owner);
 }
 

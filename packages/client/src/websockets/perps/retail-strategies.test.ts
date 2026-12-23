@@ -12,6 +12,7 @@ import { expect, it, vi } from 'vitest';
 import {
   PerpsPartialProtectionError,
   RequestRejectedError,
+  TransportError,
   UserInputError,
 } from '../../errors';
 import { createRetailApi } from './retail-api';
@@ -108,7 +109,8 @@ it.each([
   'takeProfit',
   'stopLoss',
   'both',
-])('retains trailing protection receipts when %s rejected', async (rejected) => {
+  'unknown',
+])('handles trailing protection receipts for %s', async (rejected) => {
   const refusal = {
     status: 'business_rejected',
     reject_label: 'invalid_price',
@@ -161,6 +163,10 @@ it.each([
               : { status: 'accepted', order_id: '9007199254740994' },
         },
       ];
+      if (rejected === 'unknown')
+        return Response.json({
+          results: [results[0], { index: 1, error: 'outcome_unknown' }],
+        });
       return Response.json({
         results: rejected === 'takeProfit' ? results.reverse() : results,
       });
@@ -210,6 +216,16 @@ it.each([
     }),
     async () => ({ quantityDecimals: 6, priceDecimals: 2 }),
   );
+  if (rejected === 'unknown') {
+    await expect(placement).rejects.toBeInstanceOf(TransportError);
+    await expect(placement).rejects.toMatchObject({
+      cause: [
+        { status: 'ok', orderId: '9007199254740993' },
+        { status: 'unknown' },
+      ],
+    });
+    return;
+  }
   if (rejected === 'both') {
     await expect(placement).rejects.toBeInstanceOf(RequestRejectedError);
     return;

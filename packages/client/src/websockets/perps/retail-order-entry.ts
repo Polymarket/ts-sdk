@@ -1,185 +1,74 @@
-import type {
-  PerpsCancelOrderResult,
-  PerpsInstrument,
-  PerpsPortfolio,
-  PerpsPostOrderAck,
-} from '@polymarket/bindings/perps';
-import type { PerpsSessionEvent } from '@polymarket/bindings/subscriptions';
-import { setNonBlockingTimeout } from '@polymarket/types';
 import type { z } from 'zod';
+import type {
+  CancelPerpsChaseRequest,
+  CreatePerpsChaseRequest,
+} from './actions/chases';
 import {
-  TimeoutError,
-  TransportError,
-  UnexpectedResponseError,
-  UserInputError,
-} from '../../errors';
-import type { ServiceClient } from '../../ServiceClient';
-import type { PerpsBuilderTermsInput } from './actions/builder-terms';
-import {
-  type CancelAllPerpsOrdersRequest,
-  type CancelPerpsOrdersRequest,
-  cancelAllOrders,
-  cancelPerpsOrders,
   type PerpsCommandRequest,
-  type PlacePerpsOrderRequest,
-  type PlacePerpsOrderRequestWithOptions,
-  type PlacePerpsOrderResult,
-  type PlacePerpsOrderWithTpSlRequest,
-  type PlacePerpsOrderWithTpSlResult,
   type PlacePerpsPositionTpSlRequest,
-  type PlacePerpsPositionTpSlResult,
-  type PostPerpsOrdersRequest,
-  placePerpsOrder,
-  placePerpsPositionTpSl,
-  postPerpsOrders,
   toPerpsCommandBodyOp,
 } from './actions/trading';
+import type {
+  CreatePerpsTwapRequest,
+  PausePerpsTwapRequest,
+} from './actions/twaps';
+import { type OrderEntryOptions, PerpsOrderEntry } from './order-entry';
 import { RetailOrderSocket } from './order-socket';
 import type { RetailWriteProof } from './retail-credentials';
-import { placeRetailTrailingStop } from './retail-strategies';
+import {
+  cancelRetailChase,
+  controlRetailTwap,
+  placeRetailTrailingStop,
+  startRetailChase,
+  startRetailTwap,
+} from './retail-strategies';
 
-export interface PerpsOrderEntry {
-  placeOrder(
-    request: PlacePerpsOrderWithTpSlRequest,
-  ): Promise<PlacePerpsOrderWithTpSlResult>;
-  placeOrder(request: PlacePerpsOrderRequest): Promise<PlacePerpsOrderResult>;
-  postOrders(request: PostPerpsOrdersRequest): Promise<PerpsPostOrderAck[]>;
-  placePositionTpSl(
-    request: PlacePerpsPositionTpSlRequest,
-  ): Promise<PlacePerpsPositionTpSlResult>;
-  cancelOrders(
-    request: CancelPerpsOrdersRequest,
-  ): Promise<PerpsCancelOrderResult[]>;
-  cancelAllOrders(request?: CancelAllPerpsOrdersRequest): Promise<void>;
-}
-
-type Listener = {
-  event(event: PerpsSessionEvent): void;
-  closed(error: Error): void;
-};
-type Options = {
-  url: string;
-  headers?: Record<string, string>;
-  writeProof: RetailWriteProof;
-  api: ServiceClient;
-  resolveInstrument(
-    id: number,
-  ): Promise<Pick<PerpsInstrument, 'priceDecimals' | 'quantityDecimals'>>;
-  fetchPortfolio(): Promise<PerpsPortfolio>;
-  getBuilderAttribution(): PerpsBuilderTermsInput | undefined;
-};
-
-export class RetailOrderEntry implements PerpsOrderEntry {
+export class RetailOrderEntry extends PerpsOrderEntry {
   readonly #socket: RetailOrderSocket;
-  readonly #listeners = new Set<Listener>();
-  constructor(private readonly options: Options) {
+  constructor(options: OrderEntryOptions & { writeProof: RetailWriteProof }) {
+    super(options);
     this.#socket = new RetailOrderSocket(options);
   }
-  connect(): Promise<void> {
-    return this.#socket.connect();
+  createTwap(request: CreatePerpsTwapRequest) {
+    return startRetailTwap(
+      this.options.api,
+      request,
+      this.options.resolveInstrument,
+    );
   }
-  async close(): Promise<void> {
-    for (const listener of this.#listeners)
-      listener.closed(new TransportError('Perps session closed.'));
-    this.#listeners.clear();
-    await this.#socket.close();
+  createChase(request: CreatePerpsChaseRequest) {
+    return startRetailChase(this.options.api, request);
   }
-  publish(event: PerpsSessionEvent): void {
-    for (const listener of this.#listeners) listener.event(event);
+  cancelChase(request: CancelPerpsChaseRequest) {
+    return cancelRetailChase(this.options.api, request);
   }
-  fetchPortfolio(): Promise<PerpsPortfolio> {
-    return this.options.fetchPortfolio();
+  controlTwap(
+    request: PausePerpsTwapRequest,
+    action: 'pause' | 'resume' | 'cancel',
+  ) {
+    return controlRetailTwap(this.options.api, request, action);
   }
-  get builderAttribution() {
-    return this.options.getBuilderAttribution();
-  }
-  placeOrder(
-    request: PlacePerpsOrderWithTpSlRequest,
-  ): Promise<PlacePerpsOrderWithTpSlResult>;
-  placeOrder(request: PlacePerpsOrderRequest): Promise<PlacePerpsOrderResult>;
-  placeOrder(
-    request: PlacePerpsOrderRequestWithOptions,
-  ): Promise<PlacePerpsOrderResult | PlacePerpsOrderWithTpSlResult>;
-  placeOrder(
-    request: PlacePerpsOrderRequestWithOptions,
-  ): Promise<PlacePerpsOrderResult | PlacePerpsOrderWithTpSlResult> {
-    return placePerpsOrder(this, request);
-  }
-  postOrders(request: PostPerpsOrdersRequest) {
-    return postPerpsOrders(this, request);
-  }
-  placePositionTpSl(request: PlacePerpsPositionTpSlRequest) {
-    if (this.builderAttribution)
-      throw new UserInputError(
-        'Retail position protection cannot carry builder attribution.',
-      );
-    if (request.stopLoss?.trailingBps !== undefined)
+  override placePositionTpSl(request: PlacePerpsPositionTpSlRequest) {
+    if (!this.builderAttribution && request.stopLoss?.trailingBps !== undefined)
       return placeRetailTrailingStop(
         this.options.api,
         request,
         this.options.fetchPortfolio,
         this.options.resolveInstrument,
       );
-    return placePerpsPositionTpSl(this, request);
+    return super.placePositionTpSl(request);
   }
-  cancelOrders(request: CancelPerpsOrdersRequest) {
-    return cancelPerpsOrders(this, request);
+  connect() {
+    return this.#socket.connect();
   }
-  cancelAllOrders(request?: CancelAllPerpsOrdersRequest) {
-    return cancelAllOrders(this, request);
+  protected closeSocket() {
+    return this.#socket.close();
   }
-
-  executeCommand<T>(
-    request: PerpsCommandRequest,
-    schema: z.ZodType<T>,
-  ): Promise<T> {
+  executeCommand<T>(request: PerpsCommandRequest, schema: z.ZodType<T>) {
     return this.#socket.post(
       toPerpsCommandBodyOp(request.op),
       schema,
       request.expiresAt,
     );
-  }
-  async executeCommandWithEvent<TResponse, TEvent extends PerpsSessionEvent>(
-    request: PerpsCommandRequest,
-    schema: z.ZodType<TResponse>,
-    predicate: (event: PerpsSessionEvent) => event is TEvent,
-    matchesReceipt: (receipt: TResponse, event: TEvent) => boolean,
-  ): Promise<readonly [TResponse, TEvent]> {
-    const received = Promise.withResolvers<TEvent>();
-    // Observe early account-side failure while the order receipt is in flight.
-    void received.promise.catch(() => undefined);
-    const early: TEvent[] = [];
-    let matches: ((event: TEvent) => boolean) | undefined;
-    const listener: Listener = {
-      closed: received.reject,
-      event: (event) => {
-        if (!predicate(event)) return;
-        if (matches) {
-          if (matches(event)) received.resolve(event);
-        } else if (early.length < 128) early.push(event);
-        else
-          received.reject(
-            new UnexpectedResponseError(
-              'Too many matching account updates preceded the placement receipt.',
-            ),
-          );
-      },
-    };
-    this.#listeners.add(listener);
-    let timer: ReturnType<typeof setNonBlockingTimeout> | undefined;
-    try {
-      const receipt = await this.executeCommand(request, schema);
-      matches = (event) => matchesReceipt(receipt, event);
-      const match = early.find(matches);
-      if (match) received.resolve(match);
-      timer = setNonBlockingTimeout(
-        () => received.reject(new TimeoutError('Perps event wait timed out.')),
-        2000,
-      );
-      return [receipt, await received.promise];
-    } finally {
-      clearTimeout(timer);
-      this.#listeners.delete(listener);
-    }
   }
 }

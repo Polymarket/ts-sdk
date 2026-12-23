@@ -10,14 +10,14 @@ import {
   TransportError,
   UnexpectedResponseError,
 } from '../../errors';
-import { RetailConnection } from './retail-connection';
+import { PerpsConnection } from './connection';
 import type { RetailWriteProof } from './retail-credentials';
 
 type Pending = { resolve(value: unknown): void; reject(error: Error): void };
 type Operation = { type: string; args?: unknown; grp?: unknown };
 
 export class RetailOrderSocket {
-  readonly #connection: RetailConnection;
+  readonly #connection: PerpsConnection;
   readonly #pending = new Map<number, Pending>();
   #nextId = 0;
   readonly #proof: RetailWriteProof;
@@ -27,7 +27,7 @@ export class RetailOrderSocket {
     writeProof: RetailWriteProof;
   }) {
     this.#proof = options.writeProof;
-    this.#connection = new RetailConnection({
+    this.#connection = new PerpsConnection({
       url: options.url,
       headers: options.headers,
       onOpen: async () => {

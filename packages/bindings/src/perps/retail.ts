@@ -61,6 +61,8 @@ export const PerpsRetailTriggerOutcomesSchema =
           });
           return z.NEVER;
         }
+        if (item.error === 'outcome_unknown')
+          return { status: 'unknown' as const };
         const outcome = item.terminal ?? item;
         if (item.error || outcome.status !== 'accepted')
           return {

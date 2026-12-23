@@ -4,7 +4,7 @@ import { TransportError, UserInputError } from '../../errors';
 import type { Fetch } from '../../request-options';
 import type { PerpsBuilderTermsInput } from './actions/builder-terms';
 import type { RetailCredential } from './retail-credentials';
-import { PerpsSession } from './session';
+import { type MarketMakerOptions, PerpsSession } from './session';
 
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
@@ -56,6 +56,7 @@ export class PerpsSessionManager {
     builderAttribution?: string | PerpsBuilderTermsInput,
     approveBuilderFee?: PerpsBuilderFeeApprover,
     includeBuilderFills?: boolean,
+    marketMaker?: MarketMakerOptions,
   ): Promise<PerpsSession> {
     if (this.#hasShutdown) {
       return Promise.reject(
@@ -65,7 +66,7 @@ export class PerpsSessionManager {
 
     if (!this.#orderWs) {
       return Promise.reject(
-        new UserInputError('Configure perps.orderWs to open a retail session.'),
+        new UserInputError('Configure perps.orderWs to open a Perps session.'),
       );
     }
 
@@ -73,6 +74,7 @@ export class PerpsSessionManager {
       builderAttribution,
       approveBuilderFee,
       includeBuilderFills,
+      marketMaker,
       credential,
       fetch: this.#fetch,
       headers: this.#headers,

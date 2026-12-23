@@ -43,6 +43,7 @@ import type {
   PerpsLiquidationMethod,
   PerpsPositionDeleveragedNotification,
   PerpsPositionSnapshots,
+  PerpsPostOrderAck,
   PerpsSession,
   PerpsSessionAccountError,
   PerpsSessionEvent,
@@ -121,8 +122,19 @@ describe('cancellable public Perps read types', () => {
 
 declare const batchLeverageClient: SecurePerpsActions;
 
-describe('batch leverage session contract', () => {
-  it('returns ordered success and rejection models through the public session', async () => {
+describe('batch session contract', () => {
+  it('distinguishes uncertain order results from rejections', () => {
+    function check(place: PerpsPostOrderAck, cancel: PerpsCancelOrderResult) {
+      expectTypeOf(place.status).toEqualTypeOf<'ok' | 'err' | 'unknown'>();
+      expectTypeOf(cancel.status).toEqualTypeOf<'ok' | 'err' | 'unknown'>();
+      if (place.status === 'unknown')
+        expectTypeOf(place.clientOrderId).toMatchTypeOf<string | undefined>();
+      if (cancel.status === 'unknown')
+        expectTypeOf(cancel.orderId).toMatchTypeOf<string | undefined>();
+    }
+    expectTypeOf(check).toBeFunction();
+  });
+  it('narrows all three leverage results through the public session', async () => {
     const session = await batchLeverageClient.openPerpsSession();
     const results = await session.updateLeverages({
       updates: [
@@ -135,8 +147,11 @@ describe('batch leverage session contract', () => {
       if (result.status === 'ok') {
         expectTypeOf(result.leverage).toEqualTypeOf<number>();
         expectTypeOf(result.crossMargin).toEqualTypeOf<boolean>();
-      } else {
+      } else if (result.status === 'err') {
         expectTypeOf(result.error).toEqualTypeOf<string>();
+      } else {
+        expectTypeOf(result.status).toEqualTypeOf<'unknown'>();
+        expectTypeOf(result.instrumentId).toMatchTypeOf<number>();
       }
     }
   });

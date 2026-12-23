@@ -333,7 +333,23 @@ const PerpsTpSlPairSchema = z.union([
 
 /** @internal */
 export type PerpsCommandRequest = {
-  op: PerpsSignedOp;
+  batch?: boolean;
+  op:
+    | readonly ['createOrders', readonly RawPerpsOrderInput[], PerpsTpSlScope?]
+    | readonly [
+        'cancelOrders' | 'cancelOrdersCOID',
+        ReadonlyArray<
+          | { iid: PerpsInstrumentId; oid: PerpsOrderId }
+          | { iid: PerpsInstrumentId; coid: PerpsClientOrderId }
+        >,
+      ]
+    | readonly ['cancelAll', readonly PerpsInstrumentId[]]
+    | readonly ['updateLeverage', readonly [PerpsInstrumentId, number, boolean]]
+    | readonly [
+        'updateLeverages',
+        ReadonlyArray<readonly [number, number, boolean]>,
+      ]
+    | readonly ['updateMargin', readonly [PerpsInstrumentId, string]];
   expiresAt?: number;
 };
 
@@ -386,6 +402,7 @@ export async function postPerpsOrders(
   const builderAttribution = client.builderAttribution;
   const results = await client.executeCommand(
     {
+      batch: true,
       op: [
         'createOrders',
         params.orders.map((order) =>
@@ -982,6 +999,7 @@ export async function placePerpsPositionTpSl(
 }
 
 type ProtectionOutcome =
+  | { status: 'unknown' }
   | { status: 'ok'; orderId: PerpsOrderId }
   | { status: 'err'; error: string };
 
@@ -1002,6 +1020,11 @@ export function positionProtectionResult(
   let rejection: { leg: 'takeProfit' | 'stopLoss'; reason: string } | undefined;
   for (const [index, outcome] of outcomes.entries()) {
     const leg = expectPresent(legs[index]);
+    if (outcome.status === 'unknown')
+      throw new TransportError(
+        'Position protection outcome unknown. Reconcile open orders before retrying.',
+        { cause: outcomes },
+      );
     if (outcome.status === 'ok') tpSl[leg] = { orderId: outcome.orderId };
     else rejection ??= { leg, reason: outcome.error };
   }
@@ -1369,15 +1392,23 @@ export async function cancelAllOrders(
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
  */
-export type ArmPerpsAutoCancelRequest = {
-  /**
-   * Unix timestamp in milliseconds at which all open orders are cancelled.
-   * Must be at least five seconds in the future.
-   */
-  cancelAt: number;
-  /** Optional command expiration timestamp in milliseconds. */
-  expiresAt?: number;
-};
+export type ArmPerpsAutoCancelRequest =
+  | {
+      /**
+       * Unix timestamp in milliseconds at which all open orders are cancelled.
+       * Must be at least five seconds in the future.
+       */
+      cancelAt: number;
+      ttlMs?: never;
+      expiresAt?: number;
+    }
+  | {
+      /** Refresh a provisioned account's relative lease for 1,000 to 60,000 milliseconds. */
+      ttlMs: number;
+      cancelAt?: never;
+      /** Optional command expiration timestamp in milliseconds. */
+      expiresAt?: number;
+    };
 
 /**
  * @experimental This API may change in a breaking way in any release, including patch releases.
@@ -1532,7 +1563,8 @@ export const UpdatePerpsLeveragesError = makeErrorGuard(
  *
  * @remarks
  * Updates are processed sequentially and are not atomic. Results preserve
- * request order. Per-instrument rejections, including `internal_error`, are
+ * request order. Reconcile any `unknown` items before retrying.
+ * Per-instrument rejections, including `internal_error`, are
  * returned as data; `internal_error` may represent an unknown application
  * outcome for that instrument. A whole-request `internal_error` also has an
  * unknown application outcome; reconcile account state before retrying the
@@ -1685,7 +1717,7 @@ function decimalSign(value: string): -1 | 0 | 1 {
   return trimmed.startsWith('-') ? -1 : 1;
 }
 
-type RawPerpsOrderInput = readonly [
+export type RawPerpsOrderInput = readonly [
   PerpsInstrumentId,
   boolean,
   string | undefined,
