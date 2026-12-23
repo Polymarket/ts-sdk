@@ -93,6 +93,8 @@ class CookieAuthentication implements SubscriptionAuthentication {
   }
 }
 
+const SOCKET_EXPIRY_GRACE_MS = 30_000;
+
 /** Tracks the last acknowledged token independently of the HTTP session. @internal */
 export class BearerAuthentication implements SubscriptionAuthentication {
   readonly #options: BearerAuthenticationOptions;
@@ -153,7 +155,7 @@ export class BearerAuthentication implements SubscriptionAuthentication {
       });
     }
     clearTimeout(this.#deadline);
-    const delay = expiresAt + 30_000 - Date.now();
+    const delay = expiresAt + SOCKET_EXPIRY_GRACE_MS - Date.now();
     this.#deadline = setNonBlockingTimeout(
       () => this.#options.expired(),
       Math.min(2_147_483_647, Math.max(0, delay)),
