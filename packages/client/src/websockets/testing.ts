@@ -145,3 +145,80 @@ export function testSession(): ReturnType<typeof createBearerSession> {
     },
   );
 }
+
+type SentSubscription = {
+  channel: string;
+  filter: { symbol: string; window_seconds?: number; provider?: string };
+};
+type SentOperation = {
+  op: string;
+  rid: string;
+  subscriptions?: SentSubscription[];
+};
+
+// Controlled WebSocket boundary: real pool, session, request encoding and
+// acknowledgement parsing run together without a metered connection.
+export class TestWebSocket extends EventTarget {
+  static OPEN = 1;
+  static CLOSING = 2;
+  static CLOSED = 3;
+  static connections: TestWebSocket[] = [];
+  static servedProvider: (
+    subscription: SentSubscription,
+  ) => string | undefined = () => undefined;
+  readyState = 0;
+  readonly operations: SentOperation[] = [];
+  readonly frames: Record<string, unknown>[] = [];
+
+  constructor() {
+    super();
+    TestWebSocket.connections.push(this);
+    queueMicrotask(() => {
+      this.readyState = TestWebSocket.OPEN;
+      this.dispatchEvent(new Event('open'));
+    });
+  }
+
+  send(data: string): void {
+    if (data === 'PING') {
+      this.dispatchEvent(new MessageEvent('message', { data: 'PONG' }));
+      return;
+    }
+    const frame = JSON.parse(data) as SentOperation & Record<string, unknown>;
+    const { op, rid, subscriptions } = frame;
+    this.frames.push(frame);
+    this.operations.push({ op, rid, subscriptions });
+    if (op === 'auth' || op === 'ping') {
+      this.receive({ op: op === 'auth' ? 'authed' : 'pong', rid });
+      return;
+    }
+    for (const subscription of subscriptions ?? [])
+      this.receive({
+        op: op === 'subscribe' ? 'subscribed' : 'unsubscribed',
+        rid,
+        channel: subscription.channel,
+        provider:
+          op === 'subscribe'
+            ? TestWebSocket.servedProvider(subscription)
+            : undefined,
+      });
+  }
+
+  receive(frame: object): void {
+    this.dispatchEvent(
+      new MessageEvent('message', { data: JSON.stringify(frame) }),
+    );
+  }
+
+  disconnect(): void {
+    this.readyState = TestWebSocket.CLOSED;
+    this.dispatchEvent(
+      new CloseEvent('close', { code: 4002, reason: 'Slow consumer.' }),
+    );
+  }
+
+  close(): void {
+    this.readyState = TestWebSocket.CLOSED;
+    this.dispatchEvent(new Event('close'));
+  }
+}

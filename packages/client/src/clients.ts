@@ -90,6 +90,11 @@ import {
   type SecureWebSocketManagers,
   SportsWebSocketManager,
 } from './websockets';
+import {
+  bearerSocketAuthentication,
+  type CreateSocketAuthentication,
+  cookieSocketAuthentication,
+} from './websockets/authentication';
 
 export type AuthMode = 'bearer' | 'cookie';
 const AuthModeSchema = z.enum(['bearer', 'cookie']).default('bearer');
@@ -340,11 +345,12 @@ class BasePublicClient<
   Mode extends AuthMode = AuthMode,
 > extends AbstractClient<ClientContext> {
   readonly #authMode: AuthMode;
-  readonly #config: ClientConfig;
+
   /** @internal Application-key adapter for public requests and session creation. */
   get apiKey(): ApiKeyAuthorization | undefined {
-    return this.#config.apiKey;
+    return this.context.apiKey;
   }
+
   constructor(config: ClientConfig) {
     super({
       apiKey: config.apiKey,
@@ -376,7 +382,6 @@ class BasePublicClient<
         }),
       },
     });
-    this.#config = config;
     this.#authMode = parseUserInput(config.authMode, AuthModeSchema);
     if (this.#authMode === 'cookie')
       Object.assign(this, {
@@ -480,32 +485,6 @@ class BasePublicClient<
     );
     return { accessToken, refreshToken } as CredentialsFor<Mode>;
   }
-
-  /** Constructs a client after its authentication workflow has resolved. @internal */
-  createAuthenticatedClient(
-    session: ReturnType<typeof createBearerSession>,
-    auth: ServiceClient,
-    account: AccountIdentity,
-    signer: Signer,
-  ): SecureClient<TPublicActions, TSecureActions> {
-    const client = new BaseSecureClient<
-      TPublicActions,
-      TSecureActions,
-      'bearer'
-    >({
-      clientConfig: this.#config,
-      account,
-      session,
-      auth,
-      signer,
-    });
-
-    for (const decorator of this.decorators) {
-      client.extend(decorator);
-    }
-
-    return client as SecureClient<TPublicActions, TSecureActions>;
-  }
 }
 
 export type EndAuthenticationError =
@@ -555,10 +534,7 @@ class BaseSecureClient<
 > extends AbstractClient<SecureContext<Mode>> {
   #hasEndedAuthentication = false;
   readonly #clientConfig: ClientConfig;
-  readonly #privateSockets?: Pick<
-    SecureWebSocketManagers,
-    'realtime' | 'clobUser' | 'rfqQuoter'
-  >;
+  readonly #rfqQuoter?: RfqQuoterWebSocketManager;
   #binding = false;
   #endingAuthentication:
     | Promise<PublicClient<TPublicActions, TSecureActions, Mode>>
@@ -621,35 +597,21 @@ class BaseSecureClient<
         ? account
         : resolveAccountIdentity(environment, account.signer, wallet);
     }
-    const privateSockets = supportsPrivateSockets(session)
-      ? {
-          realtime: new RealtimeWebSocketManager({
-            url: environment.realtime.ws,
-            headers: environment.realtime.headers,
-            session,
-          }),
-          clobUser: new ClobUserWebSocketManager({
-            session,
-            headers: environment.clob.user.headers,
-            url: environment.clob.user.ws,
-          }),
-          rfqQuoter: new RfqQuoterWebSocketManager({
-            account: currentAccount,
-            chainId: environment.chainId,
-            session,
-            exchange: environment.contracts.exchangeV3,
-            headers: environment.combos.headers,
-            signer: config.signer,
-            url: environment.combos.ws,
-          }),
-        }
-      : undefined;
-    function requireBearerSockets() {
-      if (privateSockets === undefined)
-        throw new UserInputError(
-          'Private subscriptions require bearer credentials on this SDK version.',
-        );
-      return privateSockets;
+    let createAuthentication: CreateSocketAuthentication;
+    let rfqQuoter: RfqQuoterWebSocketManager | undefined;
+    if (session.isBearer()) {
+      createAuthentication = bearerSocketAuthentication(session);
+      rfqQuoter = new RfqQuoterWebSocketManager({
+        account: currentAccount,
+        chainId: environment.chainId,
+        session,
+        exchange: environment.contracts.exchangeV3,
+        headers: environment.combos.headers,
+        signer: config.signer,
+        url: environment.combos.ws,
+      });
+    } else {
+      createAuthentication = cookieSocketAuthentication(session);
     }
     super({
       get account() {
@@ -676,19 +638,27 @@ class BaseSecureClient<
           headers: environment.clob.market.headers,
           url: environment.clob.market.ws,
         }),
-        get clobUser() {
-          return requireBearerSockets().clobUser;
-        },
+        clobUser: new ClobUserWebSocketManager({
+          session,
+          createAuthentication,
+          headers: environment.clob.user.headers,
+          url: environment.clob.user.ws,
+        }),
         get rfqQuoter() {
-          return requireBearerSockets().rfqQuoter;
+          if (rfqQuoter === undefined)
+            throw new UserInputError('Quoting requires bearer credentials.');
+          return rfqQuoter;
         },
         sports: new SportsWebSocketManager({
           headers: environment.sports.headers,
           url: environment.sports.ws,
         }),
-        get realtime() {
-          return requireBearerSockets().realtime;
-        },
+        realtime: new RealtimeWebSocketManager({
+          session,
+          createAuthentication,
+          url: environment.realtime.ws,
+          headers: environment.realtime.headers,
+        }),
         perpsSubscriptions: new PerpsSubscriptionManager({
           headers: environment.perps.headers,
           url: environment.perps.ws,
@@ -703,7 +673,7 @@ class BaseSecureClient<
       },
     });
     this.#clientConfig = clientConfig;
-    this.#privateSockets = privateSockets;
+    this.#rfqQuoter = rfqQuoter;
   }
 
   override get predictions(): AuthenticatedServiceClient {
@@ -821,10 +791,10 @@ class BaseSecureClient<
   async closeSubscriptions(): Promise<void> {
     await Promise.allSettled([
       this.webSockets.clobMarket.close(),
-      this.#privateSockets?.realtime.close(),
+      this.webSockets.realtime.close(),
       this.webSockets.sports.close(),
       this.webSockets.perpsSubscriptions.close(),
-      this.#privateSockets?.clobUser.close(),
+      this.webSockets.clobUser.close(),
     ]).then(() => undefined);
   }
 
@@ -915,7 +885,7 @@ class BaseSecureClient<
     const closingResources = Promise.allSettled([
       this.closeSubscriptions(),
       this.webSockets.perpsSession.shutdown(),
-      this.#privateSockets?.rfqQuoter.shutdown(),
+      this.#rfqQuoter?.shutdown(),
     ]);
     const { session } = this.context;
     this.endAuthenticationLifecycle();
@@ -947,21 +917,11 @@ type SecureContext<Mode extends AuthMode> = ClientContext & {
   webSockets: SecureWebSocketManagers;
 };
 
-type EstablishedSession =
-  | ReturnType<typeof createBearerSession>
-  | ReturnType<typeof createCookieSession>;
-
-function supportsPrivateSockets(
-  session: EstablishedSession,
-): session is ReturnType<typeof createBearerSession> {
-  return session.credentials !== null;
-}
-
 type SecureClientConfig<Mode extends AuthMode> = {
   clientConfig: ClientConfig;
   account: AccountIdentity;
   auth: ServiceClient;
-  session: EstablishedSession & AuthSession<CredentialsFor<Mode>>;
+  session: AuthSession<CredentialsFor<Mode>>;
   signer: Signer;
 };
 
@@ -1222,12 +1182,12 @@ export async function createSecureClient(
   const signerAddress = parseUserInput(address, EvmAddressSchema);
   const authMode = parseUserInput(options.authMode, AuthModeSchema);
   const clientConfig = clientConfigFrom(options);
+  const environment = clientConfig.sessionEnvironment;
+  const auth = createAuthService(clientConfig, 'session');
   const walletSetup = params.walletSetup ?? true;
   if (authMode === 'cookie') {
     if (params.credentials !== undefined || params.nonce !== undefined)
       throw new UserInputError('A cookie session uses browser credentials.');
-    const environment = clientConfig.sessionEnvironment;
-    const auth = createAuthService(clientConfig, 'session');
     const metadata = await restoreCookieSession(auth, signerAddress);
     assertRequestedWallet(metadata.identity.wallet);
     const wallet =
@@ -1242,33 +1202,30 @@ export async function createSecureClient(
       throw new UnexpectedResponseError(
         'The wallet type does not match the session wallet.',
       );
-    const secure = new BaseSecureClient<
-      PublicActions,
-      SecureActions<'cookie'>,
-      'cookie'
-    >({
-      clientConfig,
-      auth,
-      session: createCookieSession(auth, metadata, {
-        onRefreshFailed: params.onRefreshFailed,
-      }),
-      account,
-      signer: options.signer,
+    const session = createCookieSession(auth, metadata, {
+      onRefreshFailed: params.onRefreshFailed,
     });
-    const decorated = secure.extend(allActions);
     try {
-      if (walletSetup) await setupRestoredWallet(decorated);
-      assertRequestedWallet(secure.session.identity.wallet);
+      const secureClient = new BaseSecureClient<
+        PublicActions,
+        SecureActions<'cookie'>,
+        'cookie'
+      >({
+        clientConfig,
+        auth,
+        session,
+        account,
+        signer: options.signer,
+      }).extend(allActions);
+      if (walletSetup) await setupRestoredWallet(secureClient);
+      assertRequestedWallet(session.identity.wallet);
+      return secureClient;
     } catch (error) {
-      secure.closeAuthenticationSession();
+      session.close();
       throw error;
     }
-    return decorated;
   }
-  const client = new BasePublicClient<ClientActions, ClientActions, 'bearer'>(
-    clientConfig,
-  ).extend(allActions);
-  const auth = createAuthService(clientConfig, 'session');
+
   let wallet: EvmAddress;
   let account: AccountIdentity;
   let issued: TokenResponse;
@@ -1284,17 +1241,19 @@ export async function createSecureClient(
     wallet =
       issued.identity.wallet ??
       params.wallet ??
-      defaultDepositWallet(client.environment, signerAddress);
-    account = resolveAccountIdentity(client.environment, signerAddress, wallet);
+      defaultDepositWallet(environment, signerAddress);
+    account = resolveAccountIdentity(environment, signerAddress, wallet);
   } else {
+    const client = new BasePublicClient<ClientActions, ClientActions, 'bearer'>(
+      clientConfig,
+    ).extend(allActions);
     // Without wallet setup, a new session carries only a wallet the caller names.
     const requested = walletSetup
       ? await resolveRequestedWallet(client, options, signerAddress)
       : params.wallet;
-    wallet =
-      requested ?? defaultDepositWallet(client.environment, signerAddress);
+    wallet = requested ?? defaultDepositWallet(environment, signerAddress);
     // Validate supported wallet identity before authentication has any side effects.
-    account = resolveAccountIdentity(client.environment, signerAddress, wallet);
+    account = resolveAccountIdentity(environment, signerAddress, wallet);
     issued =
       params.credentials !== undefined && 'key' in params.credentials
         ? await issueMigratedSession(
@@ -1320,11 +1279,7 @@ export async function createSecureClient(
       requested === undefined ? issued.identity.wallet : undefined;
     if (issuedWallet !== undefined) {
       wallet = issuedWallet;
-      account = resolveAccountIdentity(
-        client.environment,
-        signerAddress,
-        wallet,
-      );
+      account = resolveAccountIdentity(environment, signerAddress, wallet);
     }
   }
   let secureClient: SecureClient<PublicActions, SecureActions> | undefined;
@@ -1352,12 +1307,17 @@ export async function createSecureClient(
       onRefreshFailed: params.onRefreshFailed,
     });
     try {
-      secureClient = client.createAuthenticatedClient(
-        session,
+      secureClient = new BaseSecureClient<
+        PublicActions,
+        SecureActions<'bearer'>,
+        'bearer'
+      >({
+        clientConfig,
         auth,
+        session,
         account,
-        options.signer,
-      );
+        signer: options.signer,
+      }).extend(allActions);
     } catch (error) {
       session.close();
       throw error;

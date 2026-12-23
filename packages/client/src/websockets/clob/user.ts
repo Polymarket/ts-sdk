@@ -1,5 +1,5 @@
 import {
-  type BearerCredentials,
+  type IssuedIdentity,
   SocketAuthResponseSchema,
 } from '@polymarket/bindings';
 import {
@@ -16,8 +16,11 @@ import type {
   UserSubscription,
 } from '../../actions/subscriptions';
 import { RequestRejectedError, TransportError } from '../../errors';
-import type { BearerSocketSession } from '../authentication';
-import { SocketAuthentication } from '../authentication';
+import type {
+  CreateSocketAuthentication,
+  SessionChanges,
+  SubscriptionAuthentication,
+} from '../authentication';
 import { createSubscriptionHandle } from '../handle';
 import { ClobWebSocketHeartbeat } from '../heartbeat';
 import {
@@ -39,8 +42,13 @@ import {
   userMatcherFor,
 } from './protocol';
 
+type WalletSession = SessionChanges & {
+  readonly identity: IssuedIdentity;
+};
+
 export type ClobUserWebSocketManagerOptions = {
-  session: BearerSocketSession;
+  session: WalletSession;
+  createAuthentication: CreateSocketAuthentication;
   headers?: Record<string, string>;
   url: string;
 };
@@ -48,11 +56,11 @@ export type ClobUserWebSocketManagerOptions = {
 export class ClobUserWebSocketManager
   implements WebSocketSubscriptionManager<UserSubscription, UserEvent>
 {
-  readonly #authentication: SocketAuthentication;
+  readonly #authentication: SubscriptionAuthentication;
   #auth: { resolve: () => void; reject: (error: Error) => void } | undefined;
   #authUnavailable = 0;
   readonly #headers: Record<string, string> | undefined;
-  readonly #session: BearerSocketSession;
+  readonly #session: WalletSession;
   readonly #url: string;
   // The wallet that the open subscriptions receive events for.
   #wallet: EvmAddress | undefined;
@@ -68,9 +76,8 @@ export class ClobUserWebSocketManager
   >({ deriveServerState: deriveUserServerSubscription });
 
   constructor(options: ClobUserWebSocketManagerOptions) {
-    this.#authentication = new SocketAuthentication({
-      session: options.session,
-      authenticate: (token) => this.#renew(token),
+    this.#authentication = options.createAuthentication({
+      authenticate: (token) => this.#reauthenticate(token),
       expired: () => {
         this.#authentication.stop();
         this.#auth?.reject(new TransportError('User connection expired.'));
@@ -84,10 +91,7 @@ export class ClobUserWebSocketManager
     this.#headers = options.headers;
     this.#session = options.session;
     this.#url = options.url;
-    // This listener precedes the socket's renewal listener. Ending the
-    // subscriptions removes that listener before it sends the token of
-    // another wallet.
-    options.session.onChange(() => this.#followWallet());
+    options.session.onChange(() => this.#onSessionChange());
   }
 
   async subscribe(
@@ -110,20 +114,23 @@ export class ClobUserWebSocketManager
    * wallet. A bind to another wallet ends them, so that the events of the
    * new wallet do not reach them.
    */
-  #followWallet(): void {
+  #onSessionChange(): void {
     if (!this.#subscriptions.hasActiveSubscriptions()) return;
     const { wallet } = this.#session.identity;
-    if (this.#wallet === undefined) {
-      this.#wallet = wallet;
+    if (
+      this.#wallet !== undefined &&
+      (wallet === undefined || !isSameEvmAddress(wallet, this.#wallet))
+    ) {
+      this.#subscriptions.endAll(
+        new TransportError(
+          'The wallet binding changed. Subscribe again to receive the events of the new wallet.',
+        ),
+      );
+      void this.close();
       return;
     }
-    if (wallet !== undefined && isSameEvmAddress(wallet, this.#wallet)) return;
-    this.#subscriptions.endAll(
-      new TransportError(
-        'The wallet binding changed. Subscribe again to receive the events of the new wallet.',
-      ),
-    );
-    void this.close();
+    this.#wallet = wallet;
+    this.#authentication.reauthenticate();
   }
 
   async #registerSubscriber(
@@ -163,22 +170,24 @@ export class ClobUserWebSocketManager
   }
 
   async close(): Promise<void> {
-    if (this.#closing === undefined) {
-      this.#closing = this.#shutdown().finally(() => {
-        this.#closing = undefined;
-      });
+    // A new subscription can open a socket while the previous one is closing.
+    const closing = this.#shutdown(this.#closing);
+    this.#closing = closing;
+    try {
+      await closing;
+    } finally {
+      if (this.#closing === closing) this.#closing = undefined;
     }
-    await this.#closing;
   }
 
-  async #shutdown(): Promise<void> {
+  async #shutdown(previous?: Promise<void>): Promise<void> {
     this.#authUnavailable = 0;
     this.#authentication.stop();
     this.#auth?.reject(new TransportError('User connection closed.'));
     this.#reconnectScheduler.stop();
     this.#subscriptions.endAll();
 
-    await this.#connection.close();
+    await Promise.all([previous, this.#connection.close()]);
   }
 
   #connect(): Promise<WebSocketConnectionResult> {
@@ -201,17 +210,20 @@ export class ClobUserWebSocketManager
       },
       onError: () => this.#onConnectionError(),
       onMessage: (message) => this.#onConnectionMessage(message),
-      onOpen: (credentials) => this.#onConnectionOpen(credentials),
+      onOpen: () => this.#onConnectionOpen(),
       prepare: () => this.#authentication.prepare(),
       headers: this.#headers,
       url: this.#url,
     });
   }
 
-  #onConnectionOpen(credentials: BearerCredentials): void {
+  #onConnectionOpen(): void {
     this.#reconnectScheduler.resetBackoff();
-    this.#sendInitialSubscription(credentials.accessToken);
-    this.#authentication.accepted(credentials.accessToken);
+    this.#authentication.subscribe((token) => {
+      this.#connection.send(
+        buildUserSubscribeMessage(this.#subscriptions.serverState(), token),
+      );
+    });
   }
 
   #onConnectionMessage(message: unknown): void {
@@ -248,13 +260,7 @@ export class ClobUserWebSocketManager
     // Keep iterators alive here so the close path can reconnect active handles.
   }
 
-  #sendInitialSubscription(accessToken: string): void {
-    this.#connection.send(
-      buildUserSubscribeMessage(this.#subscriptions.serverState(), accessToken),
-    );
-  }
-
-  async #renew(accessToken: string): Promise<void> {
+  async #reauthenticate(accessToken: string): Promise<void> {
     const { promise, resolve, reject } = Promise.withResolvers<void>();
     this.#auth = { resolve, reject };
     const timer = setNonBlockingTimeout(

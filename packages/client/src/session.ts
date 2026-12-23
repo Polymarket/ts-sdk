@@ -29,7 +29,6 @@ import {
   type RefreshFailed,
   SessionRenewal,
 } from './session-renewal';
-import type { BearerSocketSession } from './websockets/authentication';
 
 type SessionCredentials = BearerCredentials | null;
 type SessionState<Credentials extends SessionCredentials> = {
@@ -41,15 +40,6 @@ type SessionCallbacks = {
   onCredentialsChanged?: CredentialsChanged;
   onRefreshFailed?: RefreshFailed;
 };
-
-/** Session lifecycle owned by SecureClient. @internal */
-export interface AuthSession<Credentials extends SessionCredentials> {
-  readonly credentials: Credentials;
-  readonly identity: IssuedIdentity;
-  bind(wallet: EvmAddress): Promise<void>;
-  logout(): Promise<void>;
-  close(): void;
-}
 
 type BearerSessionRequests = {
   refresh(refreshToken: string, signal?: AbortSignal): Promise<TokenResponse>;
@@ -87,14 +77,20 @@ export function bearerSessionRequests(
   };
 }
 
+type BearerSession = Session<BearerCredentials>;
+type CookieSession = Session<null>;
+
+/** @internal */
+export type AuthSession<
+  Credentials extends SessionCredentials = SessionCredentials,
+> = (BearerSession | CookieSession) & { readonly credentials: Credentials };
+
 /** @internal */
 export function createBearerSession(
   requests: BearerSessionRequests,
   issued: TokenResponse,
   callbacks?: SessionCallbacks,
-): AuthSession<BearerCredentials> &
-  RequestAuthentication &
-  BearerSocketSession {
+): BearerSession {
   return new Session(
     bearerState(issued),
     new BearerDelivery(requests),
@@ -107,7 +103,7 @@ export function createCookieSession(
   api: ServiceClient,
   issued: SessionMetadata,
   callbacks?: SessionCallbacks,
-): AuthSession<null> & RequestAuthentication {
+): CookieSession {
   return new Session(
     { ...issued, credentials: null },
     new CookieDelivery(api),
@@ -217,7 +213,7 @@ interface SessionDelivery<Credentials extends SessionCredentials> {
 }
 
 class Session<Credentials extends SessionCredentials>
-  implements AuthSession<Credentials>, RequestAuthentication
+  implements RequestAuthentication
 {
   readonly #delivery: SessionDelivery<Credentials>;
   readonly #callbacks?: SessionCallbacks;
@@ -245,6 +241,9 @@ class Session<Credentials extends SessionCredentials>
     );
     this.#renewal.schedule(this.#expiresAt);
   }
+  isBearer(): this is BearerSession {
+    return this.#delivery instanceof BearerDelivery;
+  }
   get credentials(): Credentials {
     const credentials = this.#state.credentials;
     return credentials === null ? credentials : { ...credentials };
@@ -267,10 +266,10 @@ class Session<Credentials extends SessionCredentials>
   }
 
   async prepare(signal?: AbortSignal): Promise<Prepared> {
-    await this.#ready(signal);
+    await this.ready(signal);
     return this.#delivery.prepare(this.#state.credentials);
   }
-  async #ready(signal?: AbortSignal): Promise<void> {
+  async ready(signal?: AbortSignal): Promise<void> {
     this.#renewal.assertActive();
     const remaining = this.#expiresAt - Date.now();
     // A renewal in flight may be replacing a token the server already rejected.
@@ -316,7 +315,7 @@ class Session<Credentials extends SessionCredentials>
   }
   async bind(wallet: EvmAddress): Promise<void> {
     do {
-      await this.#ready();
+      await this.ready();
     } while (this.#refreshing !== undefined);
     // Publish the bind before its request, so that a renewal requested from
     // now on waits for it.
@@ -328,7 +327,7 @@ class Session<Credentials extends SessionCredentials>
       // `ready()` waits for a renewal in flight. A bind that timed out
       // started one, so the metadata then names the wallet that the server
       // reports when the bind throws.
-      await this.#ready().catch(() => undefined);
+      await this.ready().catch(() => undefined);
       throw error;
     } finally {
       if (this.#binding === binding) this.#binding = undefined;

@@ -153,20 +153,15 @@ function buildMarketUnsubscribeUpdate(assetsIds: readonly string[]): unknown {
 
 export function buildUserSubscribeMessage(
   subscription: UserServerSubscription,
-  accessToken: string,
+  accessToken?: string,
 ): unknown {
-  const message: {
-    auth: { accessToken: string };
-    markets?: string[];
-    type: 'user';
-  } = {
-    auth: { accessToken },
+  return {
     type: 'user',
+    ...(accessToken === undefined ? {} : { auth: { accessToken } }),
+    ...(subscription.includeAllMarkets
+      ? {}
+      : { markets: subscription.markets }),
   };
-  if (!subscription.includeAllMarkets) {
-    message.markets = subscription.markets;
-  }
-  return message;
 }
 
 function buildUserSubscribeUpdate(markets: readonly string[]): unknown {

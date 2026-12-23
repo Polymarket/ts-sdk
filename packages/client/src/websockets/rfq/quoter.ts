@@ -29,8 +29,11 @@ import {
 } from '../../errors';
 import type { Signer } from '../../types';
 import type { AccountIdentity } from '../../wallet';
-import type { BearerSocketSession } from '../authentication';
-import { SocketAuthentication } from '../authentication';
+import {
+  BearerAuthentication,
+  type BearerSocketSession,
+  type SessionChanges,
+} from '../authentication';
 import {
   ReconnectScheduler,
   type WebSocketCloseInfo,
@@ -57,11 +60,13 @@ import { createRfqQuote, parseRfqQuoteResponse } from './quote';
 const AUTH_TIMEOUT_MS = 30_000;
 const ACK_TIMEOUT_MS = 30_000;
 
+type QuoterSession = BearerSocketSession & SessionChanges;
+
 export type RfqQuoterWebSocketManagerOptions = {
   /** Returns the current account, which can change when the session is bound to a wallet. */
   account: () => AccountIdentity;
   chainId: number;
-  session: BearerSocketSession;
+  session: QuoterSession;
   exchange: EvmAddress;
   headers?: Record<string, string>;
   signer: Signer;
@@ -71,7 +76,7 @@ export type RfqQuoterWebSocketManagerOptions = {
 export class RfqQuoterWebSocketManager {
   readonly #account: () => AccountIdentity;
   readonly #chainId: number;
-  readonly #sessionAuth: BearerSocketSession;
+  readonly #sessionAuth: QuoterSession;
   readonly #exchange: EvmAddress;
   readonly #headers: Record<string, string> | undefined;
   readonly #signer: Signer;
@@ -171,7 +176,7 @@ export class RfqQuoterWebSocketManager {
 type RfqWebSocketSessionConfig = {
   account: () => AccountIdentity;
   chainId: number;
-  session: BearerSocketSession;
+  session: QuoterSession;
   exchange: EvmAddress;
   headers?: Record<string, string>;
   onClose: () => void;
@@ -196,7 +201,9 @@ class RfqWebSocketSession implements RfqSession, RfqEventController {
   readonly #pending = new PendingResponses(ACK_TIMEOUT_MS);
   #closing: Promise<void> | undefined;
   #auth: PendingResponse<void> | undefined;
-  readonly #authentication: SocketAuthentication;
+  readonly #authentication: BearerAuthentication;
+  readonly #session: SessionChanges;
+  #unlisten?: () => void;
   #authenticated = false;
   #authToken: string | undefined;
 
@@ -206,13 +213,14 @@ class RfqWebSocketSession implements RfqSession, RfqEventController {
     this.#exchange = options.exchange;
     this.#headers = options.headers;
     this.#onClose = options.onClose;
+    this.#session = options.session;
     this.#signer = options.signer;
     this.#url = options.url;
-    this.#authentication = new SocketAuthentication({
+    this.#authentication = new BearerAuthentication({
       session: options.session,
-      authenticate: (token) => this.#renew(token),
+      authenticate: (token) => this.#reauthenticate(token),
       expired: () => {
-        this.#authentication.stop();
+        this.#stopAuthentication();
         void this.#connection.close().then(() =>
           this.#handleConnectionLost({
             code: 1008,
@@ -252,20 +260,34 @@ class RfqWebSocketSession implements RfqSession, RfqEventController {
       if (this.closed || !this.#authenticated)
         throw new TransportError('RFQ authentication was cancelled.');
       this.#reconnect.resetBackoff();
-      if (this.#authToken !== undefined)
-        this.#authentication.accepted(this.#authToken);
     } catch (error) {
-      // A rejected token ends the session. An unavailable authenticator is retried on reconnect.
       if (
         error instanceof RequestRejectedError &&
         error.code !== 'auth_unavailable'
-      )
+      ) {
         void this.#fail(error);
+      } else {
+        // A retry needs a fresh socket so onOpen sends the auth frame again.
+        this.#stopAuthentication();
+        await this.#connection.close();
+      }
       throw error;
     } finally {
       clearTimeout(authTimeout);
       this.#auth = undefined;
     }
+    if (this.#authToken !== undefined) {
+      this.#unlisten ??= this.#session.onChange(() =>
+        this.#authentication.reauthenticate(),
+      );
+      this.#authentication.accepted(this.#authToken);
+    }
+  }
+
+  #stopAuthentication(): void {
+    this.#unlisten?.();
+    this.#unlisten = undefined;
+    this.#authentication.stop();
   }
 
   #assertAuthorized(): void {
@@ -283,7 +305,7 @@ class RfqWebSocketSession implements RfqSession, RfqEventController {
   async close(): Promise<void> {
     this.#authenticated = false;
     this.#reconnect.stop();
-    this.#authentication.stop();
+    this.#stopAuthentication();
     if (this.#closing === undefined) {
       this.#closing = this.#shutdown();
     }
@@ -312,7 +334,7 @@ class RfqWebSocketSession implements RfqSession, RfqEventController {
   async #shutdownWithError(error: Error): Promise<void> {
     this.#authenticated = false;
     this.#reconnect.stop();
-    this.#authentication.stop();
+    this.#stopAuthentication();
     this.#failPending(error);
     this.#queue.end(error);
     await this.#connection.close();
@@ -325,14 +347,14 @@ class RfqWebSocketSession implements RfqSession, RfqEventController {
   }
 
   #sendAuthMessage(): void {
-    this.#authToken = this.#authentication.handshakeCredentials().accessToken;
+    this.#authToken = this.#authentication.handshakeToken();
     this.#connection.send({
       type: 'auth',
       auth: { accessToken: this.#authToken },
     });
   }
 
-  async #renew(accessToken: string): Promise<void> {
+  async #reauthenticate(accessToken: string): Promise<void> {
     const auth = createPending<void>();
     this.#auth = auth;
     const timer = setNonBlockingTimeout(
@@ -411,7 +433,7 @@ class RfqWebSocketSession implements RfqSession, RfqEventController {
   }
 
   #handleConnectionLost(info: WebSocketCloseInfo): void {
-    this.#authentication.stop();
+    this.#stopAuthentication();
     this.#authenticated = false;
     const error = new ConnectionLostError('RFQ quoter connection lost.', {
       code: info.code,
