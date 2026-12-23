@@ -185,7 +185,7 @@ describe('Account', () => {
       const secureClient = await createSecureClient({
         environment,
         signer: randomEoaSigner,
-        walletSetup: false,
+        wallet: await randomEoaSigner.getAddress(),
       });
 
       try {

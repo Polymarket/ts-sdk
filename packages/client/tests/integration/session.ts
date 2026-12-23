@@ -1,10 +1,21 @@
 import {
+  type BearerSecureClientOptions,
+  createSecureClient,
   type EnvironmentConfig,
   RequestRejectedError,
   type SecureClient,
   type Signer,
 } from '@polymarket/client';
 import { expect, type MockInstance, onTestFinished } from 'vitest';
+
+export async function createSignerOnlyClient(
+  options: BearerSecureClientOptions,
+): Promise<SecureClient> {
+  const client = await createSecureClient({ ...options, walletSetup: false });
+  endAuthenticationAfterTest(client);
+  expect(walletClaim(client.credentials.accessToken)).toBeUndefined();
+  return client;
+}
 
 /** Stops each client's renewal timer even when the clients share a session. */
 export function endAuthenticationAfterTest(client: SecureClient): void {
