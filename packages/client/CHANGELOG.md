@@ -1,5 +1,12 @@
 # @polymarket/client
 
+## 1.0.0-next.5
+
+### Patch Changes
+
+- Use the position planning and submission routes for Combo collateral returns in `planCollateralReturn()` and `executePlan()`.
+- 8c7a4a9: Keep user and price subscriptions open across session refreshes and wait for any pending refresh before reconnecting.
+
 ## 1.0.0-next.4
 
 ### Minor Changes
