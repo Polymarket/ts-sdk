@@ -6,7 +6,6 @@ import {
   CollateralReturnKnownOperationKind,
   CollateralReturnScope,
   createSecureClient,
-  production,
   RequestRejectedError,
   UserInputError,
   WalletType,
@@ -35,19 +34,8 @@ describe('Collateral return', () => {
   });
 
   it('plans directional return and a budgeted split for the same wallet', async ({
-    environment,
     secureClientWithDepositWallet: client,
-    skip,
   }) => {
-    if (
-      environment.combos.collateralReturn.rest ===
-      production.combos.collateralReturn.rest
-    ) {
-      return skip(
-        'Requires an explicitly configured staging collateral return endpoint',
-      );
-    }
-
     const plan = await client.planCollateralReturn({
       scope: 'directional',
     });
@@ -55,12 +43,7 @@ describe('Collateral return', () => {
     expect(plan.wallet.toLowerCase()).toBe(client.account.wallet.toLowerCase());
     expect(plan.routerCalls).toHaveLength(plan.operationCount);
 
-    // Any condition of the event scopes the plan: use threshold line 1.
-    const eventId = process.env.POLYMARKET_DCR_EVENT_ID?.slice(0, 60);
-    const split = await client.planDirectionalSplit({
-      maxSpend: 1,
-      conditionId: eventId === undefined ? undefined : `${eventId}8001`,
-    });
+    const split = await client.planDirectionalSplit({ maxSpend: 1 });
     expect(split.scope).toBe(CollateralReturnScope.DirectionalSplit);
     expect(split.routerCalls).toHaveLength(split.operationCount);
     expect(Number(split.requiredPusdInput)).toBeGreaterThanOrEqual(0);
