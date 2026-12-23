@@ -16,7 +16,6 @@ import {
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { login, migrateCredentials } from './actions/identity';
 import {
-  BasePublicClient,
   BaseSecureClient,
   CreateSecureClientError,
   createPublicClient,
@@ -1562,32 +1561,42 @@ describe('failed secure-client creation owns newly issued sessions', () => {
     expect(changed).not.toHaveBeenCalled();
   });
 
-  it('revokes a session when secure-client construction throws and preserves the original error', async () => {
+  it.each([
+    'migrated',
+    'restored',
+    'cookie',
+  ])('stops renewal for a %s session when client setup fails and only revokes newly issued credentials', async (mode) => {
+    vi.useFakeTimers();
     const failure = new Error('construction failed');
-    vi.spyOn(
-      BasePublicClient.prototype,
-      'createAuthenticatedClient',
-    ).mockImplementation(() => {
-      throw failure;
-    });
+    vi.spyOn(BaseSecureClient.prototype, 'extend').mockImplementationOnce(
+      () => {
+        throw failure;
+      },
+    );
     const paths: string[] = [];
     const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
       const request = new Request(input, init);
-      paths.push(new URL(request.url).pathname);
-      return request.url.endsWith('/logout')
-        ? new Response(null, { status: 204 })
-        : Response.json(tokens());
+      const path = new URL(request.url).pathname;
+      paths.push(path);
+      if (path.endsWith('/session')) return sessionMetadata(tokens());
+      if (path.endsWith('/logout')) return new Response(null, { status: 204 });
+      return Response.json(tokens());
     });
+    const options = { environment, fetch, signer: signer(), wallet: address };
     await expect(
-      createSecureClient({
-        environment,
-        fetch,
-        signer: signer(),
-        wallet: address,
-        credentials: l2Credentials,
-      }),
+      mode === 'cookie'
+        ? createSecureClient({ ...options, authMode: 'cookie' })
+        : createSecureClient({
+            ...options,
+            credentials: mode === 'migrated' ? l2Credentials : saved(tokens()),
+          }),
     ).rejects.toBe(failure);
-    expect(paths).toEqual(['/v1/auth/migrate', '/v1/auth/logout']);
+    expect(paths).toEqual(
+      mode === 'migrated'
+        ? ['/v1/auth/migrate', '/v1/auth/logout']
+        : ['/v1/auth/session'],
+    );
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it.each([

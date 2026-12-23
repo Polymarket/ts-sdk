@@ -345,11 +345,12 @@ class BasePublicClient<
   Mode extends AuthMode = AuthMode,
 > extends AbstractClient<ClientContext> {
   readonly #authMode: AuthMode;
-  readonly #config: ClientConfig;
+
   /** @internal Application-key adapter for public requests and session creation. */
   get apiKey(): ApiKeyAuthorization | undefined {
-    return this.#config.apiKey;
+    return this.context.apiKey;
   }
+
   constructor(config: ClientConfig) {
     super({
       apiKey: config.apiKey,
@@ -381,7 +382,6 @@ class BasePublicClient<
         }),
       },
     });
-    this.#config = config;
     this.#authMode = parseUserInput(config.authMode, AuthModeSchema);
     if (this.#authMode === 'cookie')
       Object.assign(this, {
@@ -484,33 +484,6 @@ class BasePublicClient<
       TokenResponseSchema,
     );
     return { accessToken, refreshToken } as CredentialsFor<Mode>;
-  }
-
-  /** Constructs a client after its authentication workflow has resolved. @internal */
-  createAuthenticatedClient(
-    session: ReturnType<typeof createBearerSession>,
-    auth: ServiceClient,
-    account: AccountIdentity,
-    signer: Signer,
-  ): SecureClient<TPublicActions, TSecureActions> {
-    const client = new BaseSecureClient<
-      TPublicActions,
-      TSecureActions,
-      'bearer'
-    >({
-      clientConfig: this.#config,
-      account,
-      session,
-      sockets: bearerSocketAuthentication(session),
-      auth,
-      signer,
-    });
-
-    for (const decorator of this.decorators) {
-      client.extend(decorator);
-    }
-
-    return client as SecureClient<TPublicActions, TSecureActions>;
   }
 }
 
@@ -1208,12 +1181,12 @@ export async function createSecureClient(
   const signerAddress = parseUserInput(address, EvmAddressSchema);
   const authMode = parseUserInput(options.authMode, AuthModeSchema);
   const clientConfig = clientConfigFrom(options);
+  const environment = clientConfig.sessionEnvironment;
+  const auth = createAuthService(clientConfig, 'session');
   const walletSetup = params.walletSetup ?? true;
   if (authMode === 'cookie') {
     if (params.credentials !== undefined || params.nonce !== undefined)
       throw new UserInputError('A cookie session uses browser credentials.');
-    const environment = clientConfig.sessionEnvironment;
-    const auth = createAuthService(clientConfig, 'session');
     const metadata = await restoreCookieSession(auth, signerAddress);
     assertRequestedWallet(metadata.identity.wallet);
     const wallet =
@@ -1231,32 +1204,28 @@ export async function createSecureClient(
     const session = createCookieSession(auth, metadata, {
       onRefreshFailed: params.onRefreshFailed,
     });
-    const secure = new BaseSecureClient<
-      PublicActions,
-      SecureActions<'cookie'>,
-      'cookie'
-    >({
-      clientConfig,
-      auth,
-      session,
-      sockets: cookieSocketAuthentication(session),
-      account,
-      signer: options.signer,
-    });
-    const decorated = secure.extend(allActions);
     try {
-      if (walletSetup) await setupRestoredWallet(decorated);
-      assertRequestedWallet(secure.session.identity.wallet);
+      const secureClient = new BaseSecureClient<
+        PublicActions,
+        SecureActions<'cookie'>,
+        'cookie'
+      >({
+        clientConfig,
+        auth,
+        session,
+        sockets: cookieSocketAuthentication(session),
+        account,
+        signer: options.signer,
+      }).extend(allActions);
+      if (walletSetup) await setupRestoredWallet(secureClient);
+      assertRequestedWallet(session.identity.wallet);
+      return secureClient;
     } catch (error) {
-      secure.closeAuthenticationSession();
+      session.close();
       throw error;
     }
-    return decorated;
   }
-  const client = new BasePublicClient<ClientActions, ClientActions, 'bearer'>(
-    clientConfig,
-  ).extend(allActions);
-  const auth = createAuthService(clientConfig, 'session');
+
   let wallet: EvmAddress;
   let account: AccountIdentity;
   let issued: TokenResponse;
@@ -1272,17 +1241,19 @@ export async function createSecureClient(
     wallet =
       issued.identity.wallet ??
       params.wallet ??
-      defaultDepositWallet(client.environment, signerAddress);
-    account = resolveAccountIdentity(client.environment, signerAddress, wallet);
+      defaultDepositWallet(environment, signerAddress);
+    account = resolveAccountIdentity(environment, signerAddress, wallet);
   } else {
+    const client = new BasePublicClient<ClientActions, ClientActions, 'bearer'>(
+      clientConfig,
+    ).extend(allActions);
     // Without wallet setup, a new session carries only a wallet the caller names.
     const requested = walletSetup
       ? await resolveRequestedWallet(client, options, signerAddress)
       : params.wallet;
-    wallet =
-      requested ?? defaultDepositWallet(client.environment, signerAddress);
+    wallet = requested ?? defaultDepositWallet(environment, signerAddress);
     // Validate supported wallet identity before authentication has any side effects.
-    account = resolveAccountIdentity(client.environment, signerAddress, wallet);
+    account = resolveAccountIdentity(environment, signerAddress, wallet);
     issued =
       params.credentials !== undefined && 'key' in params.credentials
         ? await issueMigratedSession(
@@ -1308,11 +1279,7 @@ export async function createSecureClient(
       requested === undefined ? issued.identity.wallet : undefined;
     if (issuedWallet !== undefined) {
       wallet = issuedWallet;
-      account = resolveAccountIdentity(
-        client.environment,
-        signerAddress,
-        wallet,
-      );
+      account = resolveAccountIdentity(environment, signerAddress, wallet);
     }
   }
   let secureClient: SecureClient<PublicActions, SecureActions> | undefined;
@@ -1340,12 +1307,18 @@ export async function createSecureClient(
       onRefreshFailed: params.onRefreshFailed,
     });
     try {
-      secureClient = client.createAuthenticatedClient(
-        session,
+      secureClient = new BaseSecureClient<
+        PublicActions,
+        SecureActions<'bearer'>,
+        'bearer'
+      >({
+        clientConfig,
         auth,
+        session,
+        sockets: bearerSocketAuthentication(session),
         account,
-        options.signer,
-      );
+        signer: options.signer,
+      }).extend(allActions);
     } catch (error) {
       session.close();
       throw error;
