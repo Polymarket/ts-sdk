@@ -22,7 +22,7 @@ export type CookieSocketSession = SessionLifecycle & {
 type SocketHandlers = {
   authenticate: (accessToken: string) => Promise<void>;
   fail: (error: Error) => void;
-  /** Called when the last acknowledged token expires without a successful renewal. */
+  /** Called when the socket reaches its deadline without successful reauthentication. */
   expired: () => void;
 };
 
@@ -105,7 +105,7 @@ export class BearerAuthentication implements SubscriptionAuthentication {
   #unfail: (() => void) | undefined;
   #handshakeExpiresAt: number | undefined;
   #pending: { accessToken: string; expiresAt: number } | undefined;
-  #renewing = false;
+  #reauthenticating = false;
 
   constructor(options: BearerAuthenticationOptions) {
     this.#options = options;
@@ -149,7 +149,7 @@ export class BearerAuthentication implements SubscriptionAuthentication {
           accessToken,
           expiresAt: this.#options.session.expiresAt,
         };
-        void this.#renew();
+        void this.#reauthenticate();
       });
     }
     clearTimeout(this.#deadline);
@@ -158,20 +158,20 @@ export class BearerAuthentication implements SubscriptionAuthentication {
       () => this.#options.expired(),
       Math.min(2_147_483_647, Math.max(0, delay)),
     );
-    // A refresh can complete while an initial/renewal acknowledgement is pending.
+    // The session can refresh while the socket waits for an acknowledgement.
     const current = this.#options.session.credentials.accessToken;
     if (current !== token) {
       this.#pending = {
         accessToken: current,
         expiresAt: this.#options.session.expiresAt,
       };
-      void this.#renew();
+      void this.#reauthenticate();
     }
   }
 
-  async #renew(): Promise<void> {
-    if (!this.#active || this.#renewing) return;
-    this.#renewing = true;
+  async #reauthenticate(): Promise<void> {
+    if (!this.#active || this.#reauthenticating) return;
+    this.#reauthenticating = true;
     const generation = this.#generation;
     try {
       while (
@@ -203,7 +203,7 @@ export class BearerAuthentication implements SubscriptionAuthentication {
         }
       }
     } finally {
-      this.#renewing = false;
+      this.#reauthenticating = false;
     }
   }
 

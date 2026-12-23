@@ -210,7 +210,7 @@ class RfqWebSocketSession implements RfqSession, RfqEventController {
     this.#url = options.url;
     this.#authentication = new BearerAuthentication({
       session: options.session,
-      authenticate: (token) => this.#renew(token),
+      authenticate: (token) => this.#reauthenticate(token),
       expired: () => {
         this.#authentication.stop();
         void this.#connection.close().then(() =>
@@ -332,7 +332,7 @@ class RfqWebSocketSession implements RfqSession, RfqEventController {
     });
   }
 
-  async #renew(accessToken: string): Promise<void> {
+  async #reauthenticate(accessToken: string): Promise<void> {
     const auth = createPending<void>();
     this.#auth = auth;
     const timer = setNonBlockingTimeout(

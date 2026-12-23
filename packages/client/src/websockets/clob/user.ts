@@ -77,7 +77,7 @@ export class ClobUserWebSocketManager
 
   constructor(options: ClobUserWebSocketManagerOptions) {
     this.#authentication = options.createAuthentication({
-      authenticate: (token) => this.#renew(token),
+      authenticate: (token) => this.#reauthenticate(token),
       expired: () => {
         this.#authentication.stop();
         this.#auth?.reject(new TransportError('User connection expired.'));
@@ -91,9 +91,8 @@ export class ClobUserWebSocketManager
     this.#headers = options.headers;
     this.#session = options.session;
     this.#url = options.url;
-    // This listener precedes the socket's renewal listener. Ending the
-    // subscriptions removes that listener before it sends the token of
-    // another wallet.
+    // Check the wallet before reauthentication so a wallet switch closes
+    // the old stream before it can send the new wallet's token.
     options.session.onChange(() => this.#followWallet());
   }
 
@@ -258,7 +257,7 @@ export class ClobUserWebSocketManager
     // Keep iterators alive here so the close path can reconnect active handles.
   }
 
-  async #renew(accessToken: string): Promise<void> {
+  async #reauthenticate(accessToken: string): Promise<void> {
     const { promise, resolve, reject } = Promise.withResolvers<void>();
     this.#auth = { resolve, reject };
     const timer = setNonBlockingTimeout(
