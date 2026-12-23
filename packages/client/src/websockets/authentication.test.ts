@@ -42,6 +42,8 @@ describe('acknowledged socket lifecycle', () => {
     await socket.prepare();
     socket.accepted(original.accessToken);
     await session.refresh();
+    expect(authenticate).not.toHaveBeenCalled();
+    socket.reauthenticate();
     expect(authenticate).toHaveBeenCalledExactlyOnceWith(
       replacement.accessToken,
     );
@@ -84,7 +86,9 @@ describe('acknowledged socket lifecycle', () => {
     await socket.prepare();
     socket.accepted(original.accessToken);
     await session.refresh();
+    socket.reauthenticate();
     await session.refresh();
+    socket.reauthenticate();
     first.reject(new RequestRejectedError('invalid renewal', { status: 401 }));
     await vi.advanceTimersByTimeAsync(0);
     expect(authenticate).toHaveBeenLastCalledWith(
@@ -124,7 +128,9 @@ describe('acknowledged socket lifecycle', () => {
     await socket.prepare();
     socket.accepted(original.accessToken);
     await session.refresh();
+    socket.reauthenticate();
     await session.refresh();
+    socket.reauthenticate();
     first.resolve();
     await vi.advanceTimersByTimeAsync(0);
     expect(authenticate).toHaveBeenCalledTimes(2);
@@ -162,6 +168,7 @@ describe('acknowledged socket lifecycle', () => {
     await socket.prepare();
     socket.accepted(original.accessToken);
     await session.refresh();
+    socket.reauthenticate();
     if (!stopEarly) await vi.advanceTimersByTimeAsync(750);
     const attempts = stopEarly ? 1 : 3;
     expect(authenticate).toHaveBeenCalledTimes(attempts);

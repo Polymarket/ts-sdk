@@ -141,7 +141,10 @@ describe('bearer socket boundaries', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('keeps a CLOB handle across a first bind and ends it when the session binds another wallet', async () => {
+  it.each([
+    'open',
+    'reconnecting',
+  ])('keeps the CLOB stream on first bind and ends the %s stream on wallet switch', async (state) => {
     const first = expectEvmAddress(
       '0x0000000000000000000000000000000000000002',
     );
@@ -195,14 +198,16 @@ describe('bearer socket boundaries', () => {
       { type: 'user', auth: { accessToken: initial } },
       { type: 'auth', auth: { accessToken: firstBound } },
     ]);
+    if (state === 'reconnecting') socket?.disconnect();
     await session.bind(second);
     await expect(next).rejects.toThrow(
       new TransportError(
         'The wallet binding changed. Subscribe again to receive the events of the new wallet.',
       ),
     );
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(1_000);
     // The socket never receives the token of the second wallet.
+    expect(ControlledSocket.sockets).toHaveLength(1);
     expect(socket?.frames).toHaveLength(2);
     expect(socket?.readyState).toBe(ControlledSocket.CLOSED);
     session.close();
@@ -284,7 +289,10 @@ describe('bearer socket boundaries', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('Polybolt requires its matching fresh rid and keeps subscriptions alive on non-closing rejection', async () => {
+  it.each([
+    'before',
+    'after',
+  ])('Polybolt reauthenticates once when the token changes %s the initial ACK and stays open on rejection', async (timing) => {
     const original = pair();
     const replacement = pair(1);
     const session = createBearerSession(
@@ -296,6 +304,7 @@ describe('bearer socket boundaries', () => {
     );
     const failed = vi.fn();
     const connection = new PolyboltConnection({
+      session,
       createAuthentication: bearerSocketAuthentication(session),
       url: 'wss://synthetic.invalid/prices',
     });
@@ -306,12 +315,14 @@ describe('bearer socket boundaries', () => {
       disconnected: vi.fn(),
       failed,
     });
+    ControlledSocket.accept = false;
     const initial = connection.authorize();
     await vi.advanceTimersByTimeAsync(110);
-    await initial;
     const socket = ControlledSocket.sockets[0];
-    ControlledSocket.accept = false;
-    await session.refresh();
+    if (timing === 'before') await session.refresh();
+    socket?.receive({ op: 'authed', rid: socket.frames[0]?.rid });
+    await initial;
+    if (timing === 'after') await session.refresh();
     await vi.advanceTimersByTimeAsync(110);
     const renewal = socket?.frames.at(-1);
     expect(renewal).toMatchObject({
@@ -323,6 +334,7 @@ describe('bearer socket boundaries', () => {
     socket?.receive({ op: 'error', code: 'auth_invalid', rid: renewal?.rid });
     await vi.advanceTimersByTimeAsync(0);
     expect(socket?.readyState).toBe(1);
+    expect(socket?.frames).toHaveLength(2);
     expect(failed).not.toHaveBeenCalled();
     expect(JSON.stringify(socket?.frames)).not.toContain('refresh');
     await connection.close();
@@ -348,6 +360,50 @@ describe('bearer socket boundaries', () => {
       { type: 'auth', auth: { accessToken: pair(1).accessToken } },
     ]);
     expect(JSON.stringify(frames)).not.toContain('refresh');
+    await rfq.close();
+    await manager.shutdown();
+    session.close();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('RFQ catches up after a refresh during the handshake and listens once after reconnect', async () => {
+    let sequence = 0;
+    const session = createBearerSession(
+      {
+        ...unusedRequests,
+        refresh: async () => ({
+          ...pair(++sequence),
+          identity,
+          expiresIn: 900,
+        }),
+      },
+      { ...pair(), identity, expiresIn: 900 },
+    );
+    const manager = maker(session);
+    ControlledSocket.accept = false;
+    const connecting = manager.connect();
+    await vi.advanceTimersByTimeAsync(0);
+    const first = ControlledSocket.sockets[0];
+    await session.refresh();
+    expect(first?.frames).toHaveLength(1);
+    first?.receive({ type: 'auth', success: true });
+    const rfq = await connecting;
+    expect(first?.frames.at(-1)).toEqual({
+      type: 'auth',
+      auth: { accessToken: pair(1).accessToken },
+    });
+    first?.receive({ type: 'auth', success: true });
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(first?.frames).toHaveLength(2);
+    first?.disconnect();
+    ControlledSocket.accept = true;
+    await vi.advanceTimersByTimeAsync(1_000);
+    await session.refresh();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ControlledSocket.sockets[1]?.frames).toEqual([
+      { type: 'auth', auth: { accessToken: pair(1).accessToken } },
+      { type: 'auth', auth: { accessToken: pair(2).accessToken } },
+    ]);
     await rfq.close();
     await manager.shutdown();
     session.close();
@@ -482,6 +538,7 @@ it.each([
   const sessionTimers = vi.getTimerCount();
   const changes = vi.spyOn(session, 'onChange');
   const connection = new PolyboltConnection({
+    session,
     createAuthentication: bearerSocketAuthentication(session),
     url: 'wss://synthetic.invalid/prices',
   });

@@ -30,6 +30,7 @@ describe('price authentication', () => {
     const session = testSession();
     const pool = new SocketPool({
       url: 'wss://example.test/prices',
+      session,
       createAuthentication: bearerSocketAuthentication(session),
     });
     const pending = Promise.all([
@@ -118,6 +119,7 @@ describe('price channel lifecycle', () => {
     session = testSession();
     pool = new SocketPool({
       url: 'wss://example.test/prices',
+      session,
       createAuthentication: bearerSocketAuthentication(session),
     });
   });

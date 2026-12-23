@@ -654,6 +654,7 @@ class BaseSecureClient<
           url: environment.sports.ws,
         }),
         realtime: new RealtimeWebSocketManager({
+          session,
           createAuthentication,
           url: environment.realtime.ws,
           headers: environment.realtime.headers,

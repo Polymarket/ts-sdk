@@ -4,7 +4,10 @@ import type {
   PriceSubscription,
   SubscriptionHandle,
 } from '../../actions/subscriptions';
-import type { CreateSocketAuthentication } from '../authentication';
+import type {
+  CreateSocketAuthentication,
+  SessionChanges,
+} from '../authentication';
 import type { WebSocketSubscriptionManager } from '../types';
 import { SocketPool } from './pool';
 
@@ -13,6 +16,7 @@ export type { SubscribeError } from '../../actions/subscriptions';
 export type RealtimeWebSocketManagerOptions = {
   url: string;
   headers?: Record<string, string>;
+  session: SessionChanges;
   createAuthentication: CreateSocketAuthentication;
 };
 

@@ -18,6 +18,7 @@ import type {
 import { RequestRejectedError, TransportError } from '../../errors';
 import type {
   CreateSocketAuthentication,
+  SessionChanges,
   SubscriptionAuthentication,
 } from '../authentication';
 import { createSubscriptionHandle } from '../handle';
@@ -41,9 +42,8 @@ import {
   userMatcherFor,
 } from './protocol';
 
-type WalletSession = {
+type WalletSession = SessionChanges & {
   readonly identity: IssuedIdentity;
-  onChange(listener: () => void): () => void;
 };
 
 export type ClobUserWebSocketManagerOptions = {
@@ -91,9 +91,7 @@ export class ClobUserWebSocketManager
     this.#headers = options.headers;
     this.#session = options.session;
     this.#url = options.url;
-    // Check the wallet before reauthentication so a wallet switch closes
-    // the old stream before it can send the new wallet's token.
-    options.session.onChange(() => this.#followWallet());
+    options.session.onChange(() => this.#onSessionChange());
   }
 
   async subscribe(
@@ -116,20 +114,23 @@ export class ClobUserWebSocketManager
    * wallet. A bind to another wallet ends them, so that the events of the
    * new wallet do not reach them.
    */
-  #followWallet(): void {
+  #onSessionChange(): void {
     if (!this.#subscriptions.hasActiveSubscriptions()) return;
     const { wallet } = this.#session.identity;
-    if (this.#wallet === undefined) {
-      this.#wallet = wallet;
+    if (
+      this.#wallet !== undefined &&
+      (wallet === undefined || !isSameEvmAddress(wallet, this.#wallet))
+    ) {
+      this.#subscriptions.endAll(
+        new TransportError(
+          'The wallet binding changed. Subscribe again to receive the events of the new wallet.',
+        ),
+      );
+      void this.close();
       return;
     }
-    if (wallet !== undefined && isSameEvmAddress(wallet, this.#wallet)) return;
-    this.#subscriptions.endAll(
-      new TransportError(
-        'The wallet binding changed. Subscribe again to receive the events of the new wallet.',
-      ),
-    );
-    void this.close();
+    this.#wallet = wallet;
+    this.#authentication.reauthenticate();
   }
 
   async #registerSubscriber(

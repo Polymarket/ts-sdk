@@ -2,6 +2,10 @@ import type { BearerCredentials } from '@polymarket/bindings';
 import { setNonBlockingTimeout } from '@polymarket/types';
 import { RequestRejectedError, TransportError } from '../errors';
 
+export type SessionChanges = {
+  onChange(listener: () => void): () => void;
+};
+
 type SessionLifecycle = {
   readonly failure: Error | undefined;
   ready(): Promise<void>;
@@ -11,12 +15,10 @@ type SessionLifecycle = {
 export type BearerSocketSession = SessionLifecycle & {
   readonly credentials: BearerCredentials;
   readonly expiresAt: number;
-  onChange(listener: (credentials: BearerCredentials) => void): () => void;
 };
 
 export type CookieSocketSession = SessionLifecycle & {
   readonly credentials: null;
-  onChange(listener: () => void): () => void;
 };
 
 type SocketHandlers = {
@@ -35,6 +37,7 @@ export interface SubscriptionAuthentication {
   prepare(): Promise<void>;
   subscribe(send: (accessToken?: string) => void): void;
   authorize(): Promise<void>;
+  reauthenticate(): void;
   stop(): void;
 }
 
@@ -87,6 +90,8 @@ class CookieAuthentication implements SubscriptionAuthentication {
     return Promise.resolve();
   }
 
+  reauthenticate(): void {}
+
   stop(): void {
     this.#unlisten?.();
     this.#unlisten = undefined;
@@ -103,7 +108,6 @@ export class BearerAuthentication implements SubscriptionAuthentication {
   #deadline: ReturnType<typeof setTimeout> | undefined;
   #retry: ReturnType<typeof setTimeout> | undefined;
   #cancelRetry: (() => void) | undefined;
-  #unlisten: (() => void) | undefined;
   #unfail: (() => void) | undefined;
   #handshakeExpiresAt: number | undefined;
   #pending: { accessToken: string; expiresAt: number } | undefined;
@@ -145,15 +149,6 @@ export class BearerAuthentication implements SubscriptionAuthentication {
     expiresAt = this.#handshakeExpiresAt ?? this.#options.session.expiresAt,
   ): void {
     this.#active = true;
-    if (this.#unlisten === undefined) {
-      this.#unlisten = this.#options.session.onChange(({ accessToken }) => {
-        this.#pending = {
-          accessToken,
-          expiresAt: this.#options.session.expiresAt,
-        };
-        void this.#reauthenticate();
-      });
-    }
     clearTimeout(this.#deadline);
     const delay = expiresAt + SOCKET_EXPIRY_GRACE_MS - Date.now();
     this.#deadline = setNonBlockingTimeout(
@@ -161,18 +156,21 @@ export class BearerAuthentication implements SubscriptionAuthentication {
       Math.min(2_147_483_647, Math.max(0, delay)),
     );
     // The session can refresh while the socket waits for an acknowledgement.
-    const current = this.#options.session.credentials.accessToken;
-    if (current !== token) {
-      this.#pending = {
-        accessToken: current,
-        expiresAt: this.#options.session.expiresAt,
-      };
-      void this.#reauthenticate();
-    }
+    if (this.#options.session.credentials.accessToken !== token)
+      this.reauthenticate();
   }
 
-  async #reauthenticate(): Promise<void> {
-    if (!this.#active || this.#reauthenticating) return;
+  reauthenticate(): void {
+    if (!this.#active) return;
+    const { session } = this.#options;
+    this.#pending = {
+      accessToken: session.credentials.accessToken,
+      expiresAt: session.expiresAt,
+    };
+    if (!this.#reauthenticating) void this.#sendPendingToken();
+  }
+
+  async #sendPendingToken(): Promise<void> {
     this.#reauthenticating = true;
     const generation = this.#generation;
     try {
@@ -218,8 +216,6 @@ export class BearerAuthentication implements SubscriptionAuthentication {
     clearTimeout(this.#retry);
     this.#cancelRetry?.();
     this.#cancelRetry = undefined;
-    this.#unlisten?.();
-    this.#unlisten = undefined;
     this.#unfail?.();
     this.#unfail = undefined;
   }
