@@ -17,6 +17,7 @@ import { describe, expect, it, runMeteredTests } from './fixtures';
 import { findHighVolumeLowPriceMarket } from './markets';
 import {
   clientIdOf,
+  createSignerOnlyClient,
   endAuthenticationAfterTest,
   obtainL2Credentials,
   sentRequests,
@@ -225,17 +226,15 @@ describe('clients', () => {
       }
     });
 
-    it('restores the saved credentials returned by wallet binding', async ({
+    it('restores the wallet from saved bound credentials without binding again', async ({
       environment,
       randomEoaSigner,
     }) => {
       const signerAddress = await randomEoaSigner.getAddress();
-      const firstClient = await createSecureClient({
+      const firstClient = await createSignerOnlyClient({
         environment,
         signer: randomEoaSigner,
-        walletSetup: false,
       });
-      endAuthenticationAfterTest(firstClient);
       const saved = await firstClient.bindCredentials({
         wallet: signerAddress,
       });
@@ -245,13 +244,10 @@ describe('clients', () => {
           credentials: saved,
           environment,
           signer: randomEoaSigner,
-          wallet: signerAddress,
         });
         endAuthenticationAfterTest(secondClient);
-        const binds = fetchSpy.mock.calls.filter(([input]) =>
-          new URL(
-            input instanceof Request ? input.url : String(input),
-          ).pathname.endsWith('/v1/auth/bind'),
+        const binds = sentRequests(fetchSpy).filter((request) =>
+          request.url.pathname.endsWith('/v1/auth/bind'),
         );
         vi.restoreAllMocks();
 
@@ -448,17 +444,75 @@ describe('clients', () => {
       }
     });
 
-    it('creates a client from a signer-only login without wallet setup, then binds the wallet later', async ({
+    it('binds the existing Deposit Wallet when restoring signer-only credentials without a wallet', async ({
+      depositWalletAddress,
+      depositWalletSigner,
+      environment,
+    }) => {
+      const initialClient = await createSignerOnlyClient({
+        environment,
+        signer: depositWalletSigner,
+      });
+      const signTypedData = vi.spyOn(depositWalletSigner, 'signTypedData');
+
+      try {
+        const restored = await createSecureClient({
+          credentials: initialClient.credentials,
+          environment,
+          signer: depositWalletSigner,
+        });
+        endAuthenticationAfterTest(restored);
+
+        expect(signTypedData).not.toHaveBeenCalled();
+        expect(restored.account.wallet).toBe(depositWalletAddress);
+        expect(walletClaim(restored.credentials.accessToken)).toBe(
+          depositWalletAddress.toLowerCase(),
+        );
+        await restored.listOpenOrders().firstPage();
+      } finally {
+        vi.restoreAllMocks();
+      }
+    });
+
+    it.runIf(runMeteredTests)(
+      'deploys and binds the default Deposit Wallet when restoring a fresh signer-only session',
+      async ({ environment, platformKey, randomEoaSigner }) => {
+        const apiKey = platformApiKey(platformKey);
+        const initialClient = await createSignerOnlyClient({
+          apiKey,
+          environment,
+          signer: randomEoaSigner,
+        });
+        const depositWallet = initialClient.account.wallet;
+        await expect(isWalletDeployed(initialClient)).resolves.toBe(false);
+
+        const restored = await createSecureClient({
+          apiKey,
+          credentials: initialClient.credentials,
+          environment,
+          signer: randomEoaSigner,
+        });
+        endAuthenticationAfterTest(restored);
+
+        expect(restored.account.wallet).toBe(depositWallet);
+        expect(walletClaim(restored.credentials.accessToken)).toBe(
+          depositWallet.toLowerCase(),
+        );
+        await expect(isWalletDeployed(restored)).resolves.toBe(true);
+        await restored.listOpenOrders().firstPage();
+      },
+      120_000,
+    );
+
+    it('restores a signer-only session with setup disabled, then binds an explicit EOA on restore', async ({
       environment,
       randomEoaSigner,
     }) => {
       const signerAddress = await randomEoaSigner.getAddress();
-      const initialClient = await createSecureClient({
+      const initialClient = await createSignerOnlyClient({
         environment,
         signer: randomEoaSigner,
-        walletSetup: false,
       });
-      endAuthenticationAfterTest(initialClient);
       const signTypedData = vi.spyOn(randomEoaSigner, 'signTypedData');
       const changed = vi.fn();
 
@@ -576,44 +630,39 @@ describe('clients', () => {
       }
     });
 
-    it('keeps subscriptions open while upgrading the credentials', async ({
+    it('keeps a market subscription open across a first bind', async ({
       environment,
       publicClient,
       randomEoaSigner,
     }) => {
       const signerAddress = await randomEoaSigner.getAddress();
       const market = await findHighVolumeLowPriceMarket(publicClient);
-      const secureClient = await createSecureClient({
+      const secureClient = await createSignerOnlyClient({
         environment,
         signer: randomEoaSigner,
-        walletSetup: false,
       });
 
-      try {
-        const handle = await secureClient.subscribe([
-          {
-            tokenIds: [expectPresent(market.outcomes.yes.tokenId)],
-            topic: 'market',
-          },
-        ]);
-        const consumed = (async () => {
-          for await (const _event of handle) {
-            // Market events keep arriving until the handle is closed.
-          }
-          return 'ended';
-        })();
+      const handle = await secureClient.subscribe([
+        {
+          tokenIds: [expectPresent(market.outcomes.yes.tokenId)],
+          topic: 'market',
+        },
+      ]);
+      const consumed = (async () => {
+        for await (const _event of handle) {
+          // Market events keep arriving until the handle is closed.
+        }
+        return 'ended';
+      })();
 
-        await secureClient.bindCredentials({ wallet: signerAddress });
+      await secureClient.bindCredentials({ wallet: signerAddress });
 
-        // A first bind keeps open subscriptions, so the iterator stays open.
-        await expect(
-          Promise.race([consumed, delay(5_000).then(() => 'open')]),
-        ).resolves.toBe('open');
-        await handle.close();
-        await expect(consumed).resolves.toBe('ended');
-      } finally {
-        await secureClient.endAuthentication();
-      }
+      // A first bind keeps open subscriptions, so the iterator stays open.
+      await expect(
+        Promise.race([consumed, delay(5_000).then(() => 'open')]),
+      ).resolves.toBe('open');
+      await handle.close();
+      await expect(consumed).resolves.toBe('ended');
     });
 
     // Invalid/expired restoration is covered deterministically in gateway-auth.test.ts.
@@ -669,21 +718,20 @@ describe('clients', () => {
   });
 
   describe('SecureClient.bindCredentials', () => {
-    it('rebinds a bound session to another wallet and keeps the client usable', async ({
+    it('rebinds an EOA session to an undeployed Deposit Wallet and keeps the client usable', async ({
       environment,
       randomEoaSigner,
     }) => {
       const signerAddress = await randomEoaSigner.getAddress();
-      const secureClient = await createSecureClient({
+      const secureClient = await createSignerOnlyClient({
         environment,
         signer: randomEoaSigner,
-        walletSetup: false,
       });
       const depositWallet = secureClient.account.wallet;
+      await secureClient.bindCredentials({ wallet: signerAddress });
+      expect(secureClient.account.walletType).toBe(WalletType.EOA);
 
       try {
-        await secureClient.bindCredentials({ wallet: signerAddress });
-        // The bind checks the wallet, not its deployment.
         const fetchSpy = vi.spyOn(globalThis, 'fetch');
         await secureClient.bindCredentials({ wallet: depositWallet });
         const binds = sentRequests(fetchSpy).filter((request) =>
@@ -698,10 +746,10 @@ describe('clients', () => {
         expect(walletClaim(secureClient.credentials.accessToken)).toBe(
           depositWallet.toLowerCase(),
         );
+        await expect(isWalletDeployed(secureClient)).resolves.toBe(false);
         await secureClient.listOpenOrders().firstPage();
       } finally {
         vi.restoreAllMocks();
-        await secureClient.endAuthentication();
       }
     });
 
@@ -710,32 +758,27 @@ describe('clients', () => {
       randomEoaSigner,
     }) => {
       const signerAddress = await randomEoaSigner.getAddress();
-      const secureClient = await createSecureClient({
+      const secureClient = await createSignerOnlyClient({
         environment,
         signer: randomEoaSigner,
-        walletSetup: false,
       });
 
-      try {
-        const handle = await secureClient.subscribe([{ topic: 'user' }]);
-        const consumed = (async () => {
-          for await (const _event of handle) {
-            // No account activity is expected.
-          }
-          return 'ended';
-        })();
+      const handle = await secureClient.subscribe([{ topic: 'user' }]);
+      const consumed = (async () => {
+        for await (const _event of handle) {
+          // No account activity is expected.
+        }
+        return 'ended';
+      })();
 
-        await secureClient.bindCredentials({ wallet: signerAddress });
+      await secureClient.bindCredentials({ wallet: signerAddress });
 
-        // The stream re-authenticates with the bound token and stays open.
-        await expect(
-          Promise.race([consumed, delay(5_000).then(() => 'open')]),
-        ).resolves.toBe('open');
-        await handle.close();
-        await expect(consumed).resolves.toBe('ended');
-      } finally {
-        await secureClient.endAuthentication();
-      }
+      // The stream re-authenticates with the bound token and stays open.
+      await expect(
+        Promise.race([consumed, delay(5_000).then(() => 'open')]),
+      ).resolves.toBe('open');
+      await handle.close();
+      await expect(consumed).resolves.toBe('ended');
     });
 
     it.runIf(runMeteredTests)(

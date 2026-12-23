@@ -31,7 +31,7 @@ import { expectAcceptedOrderResponse } from './helpers';
 import { findHighVolumeLowPriceMarket } from './markets';
 import {
   clientIdOf,
-  endAuthenticationAfterTest,
+  createSignerOnlyClient,
   headerValues,
   obtainL2Credentials,
   type SentRequest,
@@ -243,20 +243,16 @@ describe('authorization', () => {
     }) => {
       const signerAddress = await randomEoaSigner.getAddress();
       const apiKey = platformApiKey(platformKey);
-      const attributed = await createSecureClient({
+      const attributed = await createSignerOnlyClient({
         apiKey,
         environment,
         signer: randomEoaSigner,
-        walletSetup: false,
       });
-      endAuthenticationAfterTest(attributed);
-      const unattributed = await createSecureClient({
+      const unattributed = await createSignerOnlyClient({
         environment,
         signer: randomEoaSigner,
         nonce: 1,
-        walletSetup: false,
       });
-      endAuthenticationAfterTest(unattributed);
       const applicationId = clientIdOf(attributed.credentials.accessToken);
 
       expect(applicationId).toEqual(expect.any(String));
@@ -266,15 +262,13 @@ describe('authorization', () => {
         applicationId,
       );
 
-      const restored = await createSecureClient({
+      const restored = await createSignerOnlyClient({
         apiKey,
         credentials: attributed.credentials,
         environment,
         signer: randomEoaSigner,
-        walletSetup: false,
       });
 
-      endAuthenticationAfterTest(restored);
       expect(clientIdOf(restored.credentials.accessToken)).toBe(applicationId);
 
       await restored.bindCredentials({ wallet: signerAddress });
@@ -330,13 +324,11 @@ describe('authorization', () => {
       platformKey,
     }) => {
       const apiKey = platformApiKey(platformKey);
-      const initialClient = await createSecureClient({
+      const initialClient = await createSignerOnlyClient({
         apiKey,
         environment,
         signer: depositWalletSigner,
-        walletSetup: false,
       });
-      endAuthenticationAfterTest(initialClient);
       const signTypedData = vi.spyOn(depositWalletSigner, 'signTypedData');
       const fetchSpy = vi.spyOn(globalThis, 'fetch');
       const onboardingClient = await createSecureClient({
