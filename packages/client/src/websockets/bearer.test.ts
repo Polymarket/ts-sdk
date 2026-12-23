@@ -422,6 +422,46 @@ describe('bearer socket boundaries', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it.each([
+    'timeout',
+    'auth_unavailable',
+  ])('RFQ retries a failed reconnect on a fresh socket after %s', async (failure) => {
+    const session = createBearerSession(
+      {
+        ...unusedRequests,
+        refresh: async () => ({ ...pair(1), identity, expiresIn: 900 }),
+      },
+      { ...pair(), identity, expiresIn: 900 },
+    );
+    const manager = maker(session);
+    const rfq = await manager.connect();
+    ControlledSocket.accept = false;
+    ControlledSocket.sockets[0]?.disconnect(1006, 'lost');
+    await vi.advanceTimersByTimeAsync(1_000);
+    const stalled = ControlledSocket.sockets[1];
+    expect(stalled?.frames).toEqual([
+      { type: 'auth', auth: { accessToken: pair().accessToken } },
+    ]);
+
+    ControlledSocket.accept = true;
+    if (failure === 'auth_unavailable')
+      stalled?.receive({ type: 'auth', success: false, error: failure });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(stalled?.readyState).toBe(ControlledSocket.CLOSED);
+    expect(ControlledSocket.sockets).toHaveLength(3);
+
+    await session.refresh();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ControlledSocket.sockets[2]?.frames).toEqual([
+      { type: 'auth', auth: { accessToken: pair().accessToken } },
+      { type: 'auth', auth: { accessToken: pair(1).accessToken } },
+    ]);
+    await rfq.close();
+    await manager.shutdown();
+    session.close();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('RFQ catches up after a refresh during the handshake and listens once after reconnect', async () => {
     let sequence = 0;
     const session = createBearerSession(

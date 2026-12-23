@@ -261,12 +261,16 @@ class RfqWebSocketSession implements RfqSession, RfqEventController {
         throw new TransportError('RFQ authentication was cancelled.');
       this.#reconnect.resetBackoff();
     } catch (error) {
-      // A rejected token ends the session. An unavailable authenticator is retried on reconnect.
       if (
         error instanceof RequestRejectedError &&
         error.code !== 'auth_unavailable'
-      )
+      ) {
         void this.#fail(error);
+      } else {
+        // A retry needs a fresh socket so onOpen sends the auth frame again.
+        this.#stopAuthentication();
+        await this.#connection.close();
+      }
       throw error;
     } finally {
       clearTimeout(authTimeout);
