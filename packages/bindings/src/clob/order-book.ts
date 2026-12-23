@@ -21,6 +21,55 @@ export type OrderBookLevel = {
 /** SHA-1 hash of the serialized order book summary, encoded as bare lowercase hex. */
 export type OrderBookHash = string & { readonly __tag: 'OrderBookHash' };
 
+/**
+ * Position of an order book update in its update stream.
+ *
+ * Each level update advances `value` by one within the same `epoch`. A book
+ * snapshot reports the latest `value` it reflects, or `0` before the first
+ * level update. A different `epoch` or a skipped `value` means updates were
+ * missed; resubscribe to get a fresh snapshot.
+ *
+ * Both outcome tokens of a market share one counter, so a level update carries
+ * the same `value` on each token's book. Track the sequence per asset. The
+ * first snapshot after subscribing may not carry a sequence; start checking
+ * from the first one that does.
+ */
+export type OrderBookSequence = {
+  /** Identifier of the update stream. A new epoch restarts the counter. */
+  epoch: string;
+  /** Number of level updates in the stream up to and including this one. */
+  value: number;
+};
+
+/**
+ * Optional wire sequence metadata (`epoch`, `seq`). Malformed or missing
+ * fields parse as `undefined` instead of failing the book or event.
+ *
+ * @internal
+ */
+export const OrderBookSequenceFieldsSchema = z.object({
+  epoch: z.string().nullish().catch(undefined),
+  seq: z
+    .union([z.number(), z.string().regex(/^\d+$/).transform(Number)])
+    .pipe(z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER))
+    .nullish()
+    .catch(undefined),
+});
+
+/** @internal */
+export function toOrderBookSequence({
+  epoch,
+  seq,
+}: z.infer<typeof OrderBookSequenceFieldsSchema>):
+  | OrderBookSequence
+  | undefined {
+  if (!epoch || seq == null) {
+    return undefined;
+  }
+
+  return { epoch, value: seq };
+}
+
 export type OrderBook = {
   /** Exchange asset identifier for a CTF token or Polymarket V2 position. */
   assetId: TokenId | PositionId;
@@ -46,6 +95,8 @@ export type OrderBook = {
    * and price changes.
    */
   hash?: OrderBookHash;
+  /** Position of this snapshot in the book's update stream, when provided. */
+  sequence?: OrderBookSequence;
 };
 
 export const OrderBookLevelSchema = z.object({
@@ -84,6 +135,7 @@ export const OrderBookSchema = z
     last_trade_price: DecimalStringSchema.nullish(),
     hash: OptionalOrderBookHashSchema,
   })
+  .extend(OrderBookSequenceFieldsSchema.shape)
   .transform(
     ({
       market,
@@ -92,6 +144,8 @@ export const OrderBookSchema = z
       tick_size,
       neg_risk,
       last_trade_price,
+      epoch,
+      seq,
       ...rest
     }) => ({
       ...rest,
@@ -102,6 +156,7 @@ export const OrderBookSchema = z
       tickSize: tick_size,
       negRisk: neg_risk,
       lastTradePrice: last_trade_price,
+      sequence: toOrderBookSequence({ epoch, seq }),
     }),
   ) satisfies z.ZodType<OrderBook>;
 
