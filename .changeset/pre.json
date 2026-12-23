@@ -14,6 +14,7 @@
     "bearer-sessions",
     "calm-moose-brush",
     "challenge-signer-address",
+    "combo-position-plans",
     "combo-rfq-bearer-session",
     "cookie-client-credentials",
     "directional-module-support",
@@ -35,6 +36,7 @@
     "service-client-no-content",
     "session-bind-path",
     "signer-mismatch-error",
+    "subscription-authentication",
     "trade-match-time-micro",
     "typed-position-metadata",
     "wallet-migration"
