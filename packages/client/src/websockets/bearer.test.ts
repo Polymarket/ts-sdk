@@ -214,6 +214,62 @@ describe('bearer socket boundaries', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('closes the current CLOB socket on a wallet switch while an earlier socket is still closing', async () => {
+    const wallet = expectEvmAddress(
+      '0x0000000000000000000000000000000000000002',
+    );
+    const session = createBearerSession(
+      {
+        ...unusedRequests,
+        refresh: vi.fn(),
+        bind: async () => ({
+          accessToken: pair(1).accessToken,
+          identity: {
+            ...identity,
+            wallet,
+            walletType: WalletType.DEPOSIT_WALLET,
+          },
+          expiresIn: 900,
+        }),
+      },
+      { ...pair(), identity, expiresIn: 900 },
+    );
+    const manager = new ClobUserWebSocketManager({
+      session,
+      createAuthentication: bearerSocketAuthentication(session),
+      url: 'wss://synthetic.invalid/user',
+    });
+    const original = await manager.subscribe({ topic: 'user' });
+    const [first] = ControlledSocket.sockets;
+    if (!first) throw new Error('Expected an open socket.');
+    vi.spyOn(first, 'close').mockImplementationOnce(() => {
+      first.readyState = ControlledSocket.CLOSING;
+    });
+    const closing = original.close();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(first.readyState).toBe(ControlledSocket.CLOSING);
+    const current = await manager.subscribe({ topic: 'user' });
+    await session.bind(wallet);
+    await expect(current[Symbol.asyncIterator]().next()).rejects.toThrow(
+      'The wallet binding changed',
+    );
+    const next = await manager.subscribe({ topic: 'user' });
+    expect(ControlledSocket.sockets[1]?.readyState).toBe(
+      ControlledSocket.CLOSED,
+    );
+    expect(ControlledSocket.sockets[1]?.frames).toEqual([
+      { type: 'user', auth: { accessToken: pair().accessToken } },
+    ]);
+    expect(ControlledSocket.sockets[2]?.frames).toEqual([
+      { type: 'user', auth: { accessToken: pair(1).accessToken } },
+    ]);
+    first.disconnect();
+    await closing;
+    await next.close();
+    session.close();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it.each([
     'event',
     'ack',

@@ -170,22 +170,24 @@ export class ClobUserWebSocketManager
   }
 
   async close(): Promise<void> {
-    if (this.#closing === undefined) {
-      this.#closing = this.#shutdown().finally(() => {
-        this.#closing = undefined;
-      });
+    // A new subscription can open a socket while the previous one is closing.
+    const closing = this.#shutdown(this.#closing);
+    this.#closing = closing;
+    try {
+      await closing;
+    } finally {
+      if (this.#closing === closing) this.#closing = undefined;
     }
-    await this.#closing;
   }
 
-  async #shutdown(): Promise<void> {
+  async #shutdown(previous?: Promise<void>): Promise<void> {
     this.#authUnavailable = 0;
     this.#authentication.stop();
     this.#auth?.reject(new TransportError('User connection closed.'));
     this.#reconnectScheduler.stop();
     this.#subscriptions.endAll();
 
-    await this.#connection.close();
+    await Promise.all([previous, this.#connection.close()]);
   }
 
   #connect(): Promise<WebSocketConnectionResult> {
