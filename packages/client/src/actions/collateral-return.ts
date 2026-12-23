@@ -8,11 +8,9 @@ import {
   CollateralReturnPlanSchema,
   type CollateralReturnRouterCall,
   CollateralReturnScope,
-  type DirectionalCollateralReturnPlanRequest,
   type DirectionalCollateralReturnPlanResponse,
   DirectionalCollateralReturnPlanResponseSchema,
   DirectionalCollateralReturnPlanSchema,
-  toDirectionalCollateralReturnPlanRequestBody,
 } from '@polymarket/bindings/combos';
 import { WalletType } from '@polymarket/bindings/gamma';
 import { DirectionalConditionIdSchema } from '@polymarket/bindings/protocol';
@@ -23,7 +21,6 @@ import {
   RelayerTransactionType,
 } from '@polymarket/bindings/relayer';
 import {
-  delay,
   type EvmSignature,
   type HexString,
   invariant,
@@ -44,20 +41,24 @@ import {
   UserInputError,
 } from '../errors';
 import { parseUserInput } from '../input';
-import { directionalEventIdOf } from '../protocol';
 import type { RequestOptions } from '../request-options';
 import type { TransactionCall, TransactionHandle } from '../types';
 import { completeWith } from '../workflow';
 import {
+  type DirectionalPlanInput,
+  planCalls,
+  planRequest,
+  planSubmission,
+} from './collateral-plan';
+import {
   buildDepositWalletExecuteRequest,
   buildProxyWalletExecuteRequest,
   buildSafeWalletExecuteRequest,
-  extractOnChainNonceFromSubmitError,
   GaslessTransactionHandle,
   type GaslessWorkflowRequest,
-  isRetryableGaslessSubmitError,
   resignDepositWalletExecuteRequest,
 } from './gasless';
+import { submitGaslessWorkflow } from './gasless/submission';
 import { assertSplitSigner } from './positions';
 
 export {
@@ -168,10 +169,11 @@ export async function planCollateralReturn(
     );
   }
 
-  return client.combos.postRead('/v1/collateral-return/plan', {
+  const { path, json } = planRequest({ wallet: client.account.wallet });
+  return client.combos.postRead(path, {
     ...options,
     timeout: options?.timeout ?? COLLATERAL_RETURN_REQUEST_TIMEOUT_MS,
-    json: { wallet: client.account.wallet },
+    json,
     schema: CollateralReturnPlanResponseSchema,
   });
 }
@@ -248,10 +250,7 @@ export async function planDirectionalSplit(
       wallet: client.account.wallet,
       scope: CollateralReturnScope.DirectionalSplit,
       maxSpend: params.maxSpend,
-      eventId:
-        params.conditionId === undefined
-          ? undefined
-          : directionalEventIdOf(params.conditionId),
+      conditionId: params.conditionId,
     },
     options,
   );
@@ -259,13 +258,14 @@ export async function planDirectionalSplit(
 
 function requestDirectionalPlan(
   client: BaseSecureClient,
-  body: DirectionalCollateralReturnPlanRequest,
+  body: DirectionalPlanInput,
   options?: RequestOptions,
 ): Promise<DirectionalCollateralReturnPlanResponse> {
-  return client.combos.postRead('/v1/positions/plan', {
+  const { path, json } = planRequest(body);
+  return client.combos.postRead(path, {
     ...options,
     timeout: options?.timeout ?? COLLATERAL_RETURN_REQUEST_TIMEOUT_MS,
-    json: toDirectionalCollateralReturnPlanRequestBody(body),
+    json,
     schema: DirectionalCollateralReturnPlanResponseSchema.refine(
       (plan) => plan.scope === body.scope,
       'Expected a plan matching the requested scope',
@@ -390,88 +390,41 @@ export async function prepareCollateralReturnExecution(
   }
 
   const { scope } = plan;
-  const [first, ...rest] = plan.routerCalls;
-  invariant(first !== undefined, 'Expected a plan with at least one call');
-  const calls: NonEmptyArray<TransactionCall> = [
-    { ...first, value: 0n },
-    ...rest.map((call) => ({ ...call, value: 0n })),
-  ];
-
-  if (scope !== undefined) {
-    if (
-      calls.some(
-        (call) =>
-          !isSameEvmAddress(
-            call.to,
-            client.environment.contracts.protocolV2Router,
-          ),
-      )
-    ) {
-      throw new UnexpectedResponseError(
-        'Every directional plan call must target the configured Router.',
-      );
-    }
-    if (scope === CollateralReturnScope.DirectionalSplit) {
-      assertSplitSigner(client);
-    }
+  const calls = planCalls(
+    plan.routerCalls,
+    scope,
+    client.environment.contracts.protocolV2Router,
+  );
+  if (scope === CollateralReturnScope.DirectionalSplit) {
+    assertSplitSigner(client);
   }
 
   return async function* (): CollateralReturnExecutionWorkflow {
-    for (
-      let attempt = 0;
-      attempt <= COLLATERAL_RETURN_SUBMIT_RETRY_ATTEMPTS;
-      attempt += 1
-    ) {
-      try {
-        const envelope = yield* buildCollateralReturnEnvelope(
-          client,
-          calls,
-          scope !== undefined,
-        );
-
-        try {
-          return await submitCollateralReturnPlan(
-            client,
-            plan.planHash,
-            scope,
-            envelope,
-          );
-        } catch (error) {
-          const nonce = extractOnChainNonceFromSubmitError(error);
-          if (
-            nonce === undefined ||
-            envelope.type !== RelayerTransactionType.WALLET
-          ) {
-            throw error;
-          }
-
-          const resignedEnvelope = yield* resignDepositWalletExecuteRequest(
-            client,
-            envelope,
-            calls,
-            nonce,
-          );
-
-          return await submitCollateralReturnPlan(
-            client,
-            plan.planHash,
-            scope,
-            resignedEnvelope,
-          );
-        }
-      } catch (error) {
-        if (
-          !isRetryableGaslessSubmitError(error) ||
-          attempt === COLLATERAL_RETURN_SUBMIT_RETRY_ATTEMPTS
-        ) {
-          throw error;
-        }
-
-        await delay(client.environment.relayerPollFrequencyMs);
-      }
-    }
-
-    invariant(false, 'Expected collateral return submit retry loop to return');
+    return yield* submitGaslessWorkflow(
+      {
+        build: () =>
+          buildCollateralReturnEnvelope(client, calls, scope !== undefined),
+        submit: (envelope) =>
+          submitCollateralReturnPlan(client, plan.planHash, scope, envelope),
+        resign:
+          client.account.walletType === WalletType.DEPOSIT_WALLET
+            ? (envelope, nonce) => {
+                invariant(
+                  envelope.type === RelayerTransactionType.WALLET,
+                  'Expected Deposit Wallet envelope',
+                );
+                return resignDepositWalletExecuteRequest(
+                  client,
+                  envelope,
+                  calls,
+                  nonce,
+                );
+              }
+            : undefined,
+      },
+      COLLATERAL_RETURN_SUBMIT_RETRY_ATTEMPTS,
+      client.environment.relayerPollFrequencyMs,
+    );
   }.call(null);
 }
 
@@ -595,17 +548,9 @@ async function submitCollateralReturnPlan(
   scope: CollateralReturnScope | undefined,
   envelope: CollateralReturnEnvelope,
 ): Promise<TransactionHandle> {
-  // Combo plans stay on the collateral return route.
-  const path =
-    scope === undefined
-      ? '/v1/collateral-return/submit'
-      : '/v1/positions/plan/submit';
+  const { path, json } = planSubmission(planHash, scope, envelope);
   const response = await client.combos.post(path, {
-    json: {
-      envelope,
-      plan_hash: planHash,
-      ...(scope === undefined ? {} : { scope }),
-    },
+    json,
     // A replayed submit could relay the same envelope twice.
     retry: false,
     timeout: COLLATERAL_RETURN_REQUEST_TIMEOUT_MS,

@@ -6,8 +6,8 @@ import {
   CollateralReturnKnownOperationKind,
   CollateralReturnScope,
   createSecureClient,
-  production,
   RequestRejectedError,
+  UserInputError,
   WalletType,
 } from '@polymarket/client';
 import { expectHexString } from '@polymarket/types';
@@ -34,19 +34,8 @@ describe('Collateral return', () => {
   });
 
   it('plans directional return and a budgeted split for the same wallet', async ({
-    environment,
     secureClientWithDepositWallet: client,
-    skip,
   }) => {
-    if (
-      environment.combos.collateralReturn.rest ===
-      production.combos.collateralReturn.rest
-    ) {
-      return skip(
-        'Requires an explicitly configured staging collateral return endpoint',
-      );
-    }
-
     const plan = await client.planCollateralReturn({
       scope: 'directional',
     });
@@ -54,12 +43,7 @@ describe('Collateral return', () => {
     expect(plan.wallet.toLowerCase()).toBe(client.account.wallet.toLowerCase());
     expect(plan.routerCalls).toHaveLength(plan.operationCount);
 
-    // Any condition of the event scopes the plan: use threshold line 1.
-    const eventId = process.env.POLYMARKET_DCR_EVENT_ID?.slice(0, 60);
-    const split = await client.planDirectionalSplit({
-      maxSpend: 1,
-      conditionId: eventId === undefined ? undefined : `${eventId}8001`,
-    });
+    const split = await client.planDirectionalSplit({ maxSpend: 1 });
     expect(split.scope).toBe(CollateralReturnScope.DirectionalSplit);
     expect(split.routerCalls).toHaveLength(split.operationCount);
     expect(Number(split.requiredPusdInput)).toBeGreaterThanOrEqual(0);
@@ -72,6 +56,31 @@ describe('Collateral return', () => {
         (op) => op.kind === CollateralReturnKnownOperationKind.SplitDirectional,
       ),
     ).toBe(true);
+  });
+
+  it('rejects plans for another wallet or chain before signing or submitting', async ({
+    secureClientWithDepositWallet: client,
+  }) => {
+    const plan = await fetchPlan(client);
+    const sign = vi.spyOn(client.signer, 'signTypedData');
+    const fetch = vi.spyOn(globalThis, 'fetch');
+    try {
+      await expect(
+        client.executePlan({
+          plan: { ...plan, wallet: client.account.signer },
+        }),
+      ).rejects.toBeInstanceOf(UserInputError);
+      await expect(
+        client.executePlan({
+          plan: { ...plan, chainId: client.environment.chainId + 1 },
+        }),
+      ).rejects.toBeInstanceOf(UserInputError);
+      expect(sign).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      sign.mockRestore();
+      fetch.mockRestore();
+    }
   });
 
   it('plans a collateral return for a Safe Wallet account', async ({
