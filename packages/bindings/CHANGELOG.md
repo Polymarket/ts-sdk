@@ -1,5 +1,11 @@
 # @polymarket/bindings
 
+## 0.23.0
+
+### Minor Changes
+
+- 2486ebf: Ordinary trades in `listActivity` now have an optional `eventSlug`. Check for it before building an event link.
+
 ## 0.22.0
 
 ### Minor Changes

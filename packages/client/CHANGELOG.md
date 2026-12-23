@@ -1,5 +1,17 @@
 # @polymarket/client
 
+## 0.25.0
+
+### Minor Changes
+
+- 2486ebf: Ordinary trades in `listActivity` now have an optional `eventSlug`. Check for it before building an event link.
+
+### Patch Changes
+
+- bd84c8b: Fix Ethers v5 `wait()` to throw `TransactionFailedError` when a repriced transaction reverts. The transaction handle keeps the replacement hash for inspection.
+- Updated dependencies [2486ebf]
+  - @polymarket/bindings@0.23.0
+
 ## 0.24.0
 
 ### Minor Changes
