@@ -68,7 +68,6 @@ import {
   bearerSessionRequests,
   createBearerSession,
   createCookieSession,
-  type EstablishedSession,
   restoreBearerSession,
   restoreCookieSession,
 } from './session';
@@ -921,7 +920,7 @@ type SecureClientConfig<Mode extends AuthMode> = {
   clientConfig: ClientConfig;
   account: AccountIdentity;
   auth: ServiceClient;
-  session: EstablishedSession & AuthSession<CredentialsFor<Mode>>;
+  session: AuthSession<CredentialsFor<Mode>>;
   signer: Signer;
 };
 

@@ -41,15 +41,6 @@ type SessionCallbacks = {
   onRefreshFailed?: RefreshFailed;
 };
 
-/** Session lifecycle owned by SecureClient. @internal */
-export interface AuthSession<Credentials extends SessionCredentials> {
-  readonly credentials: Credentials;
-  readonly identity: IssuedIdentity;
-  bind(wallet: EvmAddress): Promise<void>;
-  logout(): Promise<void>;
-  close(): void;
-}
-
 type BearerSessionRequests = {
   refresh(refreshToken: string, signal?: AbortSignal): Promise<TokenResponse>;
   bind(
@@ -90,7 +81,9 @@ type BearerSession = Session<BearerCredentials>;
 type CookieSession = Session<null>;
 
 /** @internal */
-export type EstablishedSession = BearerSession | CookieSession;
+export type AuthSession<
+  Credentials extends SessionCredentials = SessionCredentials,
+> = (BearerSession | CookieSession) & { readonly credentials: Credentials };
 
 /** @internal */
 export function createBearerSession(
@@ -220,7 +213,7 @@ interface SessionDelivery<Credentials extends SessionCredentials> {
 }
 
 class Session<Credentials extends SessionCredentials>
-  implements AuthSession<Credentials>, RequestAuthentication
+  implements RequestAuthentication
 {
   readonly #delivery: SessionDelivery<Credentials>;
   readonly #callbacks?: SessionCallbacks;
