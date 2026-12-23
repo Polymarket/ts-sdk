@@ -1,0 +1,69 @@
+name: Perps MM Integration Tests
+
+# Perps market-maker integration tests. They run on a dedicated runner that only
+# this workflow, on main, may use.
+#
+# Keep the trigger list to workflow_dispatch. Do not add workflow_call,
+# pull_request, pull_request_target, workflow_run or issue_comment: each one would
+# let code from a fork or another branch run on that runner.
+on:
+  workflow_dispatch:
+    inputs:
+      environment_config:
+        description: JSON environment fork for integration endpoints
+        required: false
+        default: '{}'
+        type: string
+      test_file_pattern:
+        description: Optional integration test file pattern
+        required: false
+        default: ''
+        type: string
+      test_name_pattern:
+        description: Optional Vitest test name pattern
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perps-mm-integration
+  cancel-in-progress: false
+
+jobs:
+  integration-tests:
+    name: Run
+    # The runner accepts this workflow from main only; fail fast on any other ref.
+    if: github.ref == 'refs/heads/main'
+    runs-on: arc-sdk-perps-mm-euw1
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set Up Repository
+        uses: ./.github/actions/setup
+
+      - name: Run
+        # Inputs reach the shell only through env, never through ${{ }} in the script.
+        env:
+          TEST_FILE_PATTERN: ${{ inputs.test_file_pattern }}
+          TEST_NAME_PATTERN: ${{ inputs.test_name_pattern }}
+          POLYMARKET_INTEGRATION_ENVIRONMENT_CONFIG: ${{ inputs.environment_config }}
+          POLYMARKET_RUN_METERED_TESTS: '1'
+          POLYMARKET_PRIVATE_KEY: ${{ secrets.POLYMARKET_PRIVATE_KEY }}
+          POLYMARKET_DEPOSIT_WALLET: ${{ vars.POLYMARKET_DEPOSIT_WALLET }}
+        run: |
+          args=()
+          if [ -n "$TEST_FILE_PATTERN" ]; then
+            args+=("$TEST_FILE_PATTERN")
+          fi
+          if [ -n "$TEST_NAME_PATTERN" ]; then
+            args+=("-t" "$TEST_NAME_PATTERN")
+          fi
+          pnpm test:client:integration "${args[@]}"

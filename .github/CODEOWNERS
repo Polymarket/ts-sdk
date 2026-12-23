@@ -1,2 +1,6 @@
 * @cesarenaldi @kartojal @mcamara
 /.github/ @Polymarket/eng-defi-dev-tooling @Polymarket/security
+
+# perps-mm-integration.yml runs on a self-hosted runner that can reach a private network.
+# Its triggers must stay workflow_dispatch only, so every change needs Security review.
+/.github/workflows/perps-mm-integration.yml @Polymarket/security
