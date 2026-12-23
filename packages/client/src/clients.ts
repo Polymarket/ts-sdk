@@ -90,7 +90,11 @@ import {
   type SecureWebSocketManagers,
   SportsWebSocketManager,
 } from './websockets';
-import { socketAuthentication } from './websockets/authentication';
+import {
+  bearerSocketAuthentication,
+  cookieSocketAuthentication,
+  type SocketAuthenticationFactory,
+} from './websockets/authentication';
 
 export type AuthMode = 'bearer' | 'cookie';
 const AuthModeSchema = z.enum(['bearer', 'cookie']).default('bearer');
@@ -497,6 +501,7 @@ class BasePublicClient<
       clientConfig: this.#config,
       account,
       session,
+      sockets: bearerSocketAuthentication(session),
       auth,
       signer,
     });
@@ -581,7 +586,7 @@ class BaseSecureClient<
 
   /** @internal */
   constructor(config: SecureClientConfig<Mode>) {
-    const { clientConfig, session, auth, account } = config;
+    const { clientConfig, session, sockets, auth, account } = config;
     const {
       sessionEnvironment: environment,
       fetch,
@@ -619,7 +624,6 @@ class BaseSecureClient<
         ? account
         : resolveAccountIdentity(environment, account.signer, wallet);
     }
-    const sockets = socketAuthentication(session);
     const rfqQuoter = sockets.bearer
       ? new RfqQuoterWebSocketManager({
           account: currentAccount,
@@ -943,6 +947,7 @@ type SecureClientConfig<Mode extends AuthMode> = {
   account: AccountIdentity;
   auth: ServiceClient;
   session: EstablishedSession & AuthSession<CredentialsFor<Mode>>;
+  sockets: SocketAuthenticationFactory;
   signer: Signer;
 };
 
@@ -1223,6 +1228,9 @@ export async function createSecureClient(
       throw new UnexpectedResponseError(
         'The wallet type does not match the session wallet.',
       );
+    const session = createCookieSession(auth, metadata, {
+      onRefreshFailed: params.onRefreshFailed,
+    });
     const secure = new BaseSecureClient<
       PublicActions,
       SecureActions<'cookie'>,
@@ -1230,9 +1238,8 @@ export async function createSecureClient(
     >({
       clientConfig,
       auth,
-      session: createCookieSession(auth, metadata, {
-        onRefreshFailed: params.onRefreshFailed,
-      }),
+      session,
+      sockets: cookieSocketAuthentication(session),
       account,
       signer: options.signer,
     });

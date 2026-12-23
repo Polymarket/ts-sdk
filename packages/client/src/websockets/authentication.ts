@@ -19,8 +19,6 @@ export type CookieSocketSession = SessionLifecycle & {
   onChange(listener: () => void): () => void;
 };
 
-type SubscriptionSession = BearerSocketSession | CookieSocketSession;
-
 type SocketHandlers = {
   authenticate: (accessToken: string) => Promise<void>;
   fail: (error: Error) => void;
@@ -44,24 +42,24 @@ export type CreateSocketAuthentication = (
   handlers: SocketHandlers,
 ) => SubscriptionAuthentication;
 
-/** Select delivery once per client. Each connection owns its renewal state. */
-export function socketAuthentication(session: SubscriptionSession): {
+export type SocketAuthenticationFactory = {
   create: CreateSocketAuthentication;
   bearer?: BearerSocketSession;
-} {
-  if (isBearerSession(session)) {
-    return {
-      bearer: session,
-      create: (handlers) => new BearerAuthentication({ session, ...handlers }),
-    };
-  }
-  return { create: ({ fail }) => new CookieAuthentication(session, fail) };
+};
+
+export function bearerSocketAuthentication(
+  session: BearerSocketSession,
+): SocketAuthenticationFactory {
+  return {
+    bearer: session,
+    create: (handlers) => new BearerAuthentication({ session, ...handlers }),
+  };
 }
 
-function isBearerSession(
-  session: SubscriptionSession,
-): session is BearerSocketSession {
-  return session.credentials !== null;
+export function cookieSocketAuthentication(
+  session: CookieSocketSession,
+): SocketAuthenticationFactory {
+  return { create: ({ fail }) => new CookieAuthentication(session, fail) };
 }
 
 // Subscribe before waiting for readiness so a terminal failure during the

@@ -10,7 +10,7 @@ import {
   vi,
 } from 'vitest';
 import { production } from '../../environments';
-import { socketAuthentication } from '../authentication';
+import { bearerSocketAuthentication } from '../authentication';
 import {
   captureConnection,
   collectFrames,
@@ -28,7 +28,7 @@ const session = testSession();
 const auth = { accessToken: session.credentials.accessToken };
 const manager = new ClobUserWebSocketManager({
   session,
-  createAuthentication: socketAuthentication(session).create,
+  createAuthentication: bearerSocketAuthentication(session).create,
   url: production.clob.user.ws,
 });
 
@@ -222,7 +222,7 @@ describe('ClobUserWebSocketManager', () => {
       subscribe: async () => {
         const observedManager = new ClobUserWebSocketManager({
           session,
-          createAuthentication: socketAuthentication(session).create,
+          createAuthentication: bearerSocketAuthentication(session).create,
           url: production.clob.user.ws,
         });
         const events = await observedManager.subscribe({ topic: 'user' });
@@ -241,7 +241,7 @@ describe('ClobUserWebSocketManager', () => {
       subscribe: async () => {
         const observedManager = new ClobUserWebSocketManager({
           session,
-          createAuthentication: socketAuthentication(session).create,
+          createAuthentication: bearerSocketAuthentication(session).create,
           url: production.clob.user.ws,
         });
         const events = await observedManager.subscribe({

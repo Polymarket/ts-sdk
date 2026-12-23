@@ -6,7 +6,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PriceSubscription } from '../../actions/subscriptions';
 import { TransportError } from '../../errors';
-import { socketAuthentication } from '../authentication';
+import { bearerSocketAuthentication } from '../authentication';
 import { PolyboltWebSocketHeartbeat } from '../heartbeat';
 import { TestWebSocket, testSession } from '../testing';
 import { SocketPool } from './pool';
@@ -30,7 +30,7 @@ describe('price authentication', () => {
     const session = testSession();
     const pool = new SocketPool({
       url: 'wss://example.test/prices',
-      createAuthentication: socketAuthentication(session).create,
+      createAuthentication: bearerSocketAuthentication(session).create,
     });
     const pending = Promise.all([
       pool.subscribe({ topic: 'prices.equity', symbol: 'aapl' }),
@@ -118,7 +118,7 @@ describe('price channel lifecycle', () => {
     session = testSession();
     pool = new SocketPool({
       url: 'wss://example.test/prices',
-      createAuthentication: socketAuthentication(session).create,
+      createAuthentication: bearerSocketAuthentication(session).create,
     });
   });
   afterEach(async () => {
