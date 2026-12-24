@@ -42,6 +42,13 @@ permissions:
 jobs:
   integration-tests:
     name: Run
+    # This job runs on a self-hosted runner and reads wallet secrets. In a
+    # called workflow, `github` is the caller's context, so only a push or a
+    # manual run in this repository gets the runner. A pull request (from a
+    # fork or a branch) that calls this file is skipped.
+    if: >-
+      github.repository == 'Polymarket/ts-sdk' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: arc-public-runner-set-euw1
 
     steps:
@@ -53,8 +60,9 @@ jobs:
 
       - name: Run
         run: |
-          test_file_pattern='${{ inputs.test_file_pattern }}'
-          test_name_pattern='${{ inputs.test_name_pattern }}'
+          # Inputs come through env, never into the script text.
+          test_file_pattern="$TEST_FILE_PATTERN"
+          test_name_pattern="$TEST_NAME_PATTERN"
           args=()
 
           if [ -n "$test_file_pattern" ]; then
@@ -71,6 +79,8 @@ jobs:
             pnpm test:client:integration
           fi
         env:
+          TEST_FILE_PATTERN: ${{ inputs.test_file_pattern }}
+          TEST_NAME_PATTERN: ${{ inputs.test_name_pattern }}
           POLYMARKET_INTEGRATION_ENVIRONMENT_CONFIG: ${{ inputs.environment_config }}
           POLYMARKET_RUN_METERED_TESTS: '1'
           PRIVY_TEST_APP_ID: ${{ vars.PRIVY_TEST_APP_ID }}
