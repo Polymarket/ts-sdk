@@ -26,6 +26,7 @@ import {
   TradeStatusSchema,
   toIsoDateTimeString,
 } from '../shared';
+import { OptionalTickTableSchema, type TickTable } from '../tick-table';
 
 // The websocket serializes absent optional decimals as an empty string (for
 // example `fee_rate_bps` on a trade with no fee, or `best_bid`/`best_ask` when
@@ -343,10 +344,18 @@ export const MarketTickSizeChangeEventSchema = z
     asset_id: ClobAssetIdSchema,
     old_tick_size: OptionalDecimalStringSchema,
     new_tick_size: DecimalStringSchema,
+    tick_table: OptionalTickTableSchema,
     timestamp: EpochMillisecondsStringSchema.nullish(),
   })
   .transform(
-    ({ event_type, asset_id, old_tick_size, new_tick_size, ...rest }) => {
+    ({
+      event_type,
+      asset_id,
+      old_tick_size,
+      new_tick_size,
+      tick_table,
+      ...rest
+    }) => {
       return {
         // Normalize to a consistent event envelope: `topic`, `type`, and `payload`.
         topic: 'market' as const,
@@ -359,6 +368,7 @@ export const MarketTickSizeChangeEventSchema = z
           tokenId: asset_id,
           oldTickSize: old_tick_size,
           newTickSize: new_tick_size,
+          tickTable: tick_table,
         },
       };
     },
@@ -376,6 +386,8 @@ export type MarketTickSizeChangeEvent = {
     market: ConditionId;
     oldTickSize: DecimalString | null | undefined;
     newTickSize: DecimalString;
+    /** Price steps by range. Without one, `newTickSize` applies at every price. */
+    tickTable?: TickTable | null;
     timestamp?: EpochMilliseconds | null;
   };
 };
@@ -457,6 +469,7 @@ export const NewMarketEventSchema = z
       EpochMillisecondsToIsoDateTimeStringSchema.nullish(),
     ),
     order_price_min_tick_size: OptionalDecimalStringSchema,
+    tick_table: OptionalTickTableSchema,
     group_item_title: z.string().nullish(),
     taker_base_fee: OptionalDecimalStringSchema,
     fees_enabled: z.boolean().nullish(),
@@ -472,6 +485,7 @@ export const NewMarketEventSchema = z
       sports_market_type,
       game_start_time,
       order_price_min_tick_size,
+      tick_table,
       group_item_title,
       taker_base_fee,
       fees_enabled,
@@ -492,6 +506,7 @@ export const NewMarketEventSchema = z
           sportsMarketType: sports_market_type,
           gameStartTime: game_start_time,
           orderPriceMinTickSize: order_price_min_tick_size,
+          tickTable: tick_table,
           groupItemTitle: group_item_title,
           takerBaseFee: taker_base_fee,
           feesEnabled: fees_enabled,
@@ -516,6 +531,8 @@ export type NewMarketEvent = {
     sportsMarketType: string | null | undefined;
     gameStartTime: IsoDateTimeString | null | undefined;
     orderPriceMinTickSize: DecimalString | null | undefined;
+    /** Price steps by range. Without one, `orderPriceMinTickSize` applies at every price. */
+    tickTable?: TickTable | null;
     groupItemTitle: string | null | undefined;
     takerBaseFee: DecimalString | null | undefined;
     feesEnabled: boolean | null | undefined;

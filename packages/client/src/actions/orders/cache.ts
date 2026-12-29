@@ -3,6 +3,7 @@ import type {
   ClobAssetId,
   ConditionId,
   TickSizeValue,
+  TickTable,
 } from '@polymarket/bindings';
 import type { MarketFeeInfo, MarketInfo } from '@polymarket/bindings/clob';
 import type { BaseClient } from '../../clients';
@@ -21,6 +22,7 @@ export type OrderMarketMetadata = {
   feeInfo: MarketFeeInfo;
   negRisk: boolean;
   tickSize: TickSizeValue;
+  tickTable?: TickTable | null;
 };
 
 /** @internal */
@@ -57,6 +59,7 @@ export class OrderMetadataCache {
       feeInfo: market.feeInfo,
       negRisk: market.negRisk,
       tickSize: market.tickSize,
+      tickTable: market.tickTable,
     };
   }
 
@@ -91,6 +94,7 @@ export class OrderMetadataCache {
       feeInfo: market.feeInfo,
       negRisk: market.negRisk,
       tickSize: market.tickSize,
+      tickTable: market.tickTable,
     };
   }
 
@@ -141,6 +145,7 @@ export class OrderMetadataCache {
       feeInfo: market.feeInfo,
       negRisk: market.negRisk,
       tickSize: market.tickSize,
+      tickTable: market.tickTable,
       assetIds,
     };
   }

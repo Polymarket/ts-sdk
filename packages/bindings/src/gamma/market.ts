@@ -29,6 +29,7 @@ import {
   type TokenId,
   TokenIdSchema,
 } from '../shared';
+import { OptionalTickTableSchema, type TickTable } from '../tick-table';
 import {
   type ClobRewards,
   ClobRewardsSchema,
@@ -185,7 +186,10 @@ export type MarketPrices = {
 
 export type MarketTrading = {
   minimumOrderSize?: DecimalString | null;
+  /** Finest price step; with a `tickTable` not every multiple is a valid price. */
   minimumTickSize?: TickSizeValue | null;
+  /** Price steps by range. Without one, `minimumTickSize` applies at every price. */
+  tickTable?: TickTable | null;
   /** @deprecated Use takerDelayMs instead. */
   secondsDelay?: number | null;
   /** Taker delay in milliseconds. */
@@ -350,6 +354,7 @@ export const GammaMarketSchema = z.object({
   umaEndDate: MixedDateTimeStringSchema.nullish(),
   enableOrderBook: z.boolean().nullish(),
   orderPriceMinTickSize: TickSizeValueSchema.nullish(),
+  tickTable: OptionalTickTableSchema,
   orderMinSize: DecimalishSchema.nullish(),
   umaResolutionStatus: z
     .preprocess(emptyStringToNull, UmaResolutionStatusSchema.nullish())
@@ -562,6 +567,7 @@ export function normalizeMarket(market: GammaMarket): Market {
     trading: {
       minimumOrderSize: market.orderMinSize,
       minimumTickSize: market.orderPriceMinTickSize,
+      tickTable: market.tickTable,
       secondsDelay: market.secondsDelay,
       takerDelayMs: market.takerDelayMs,
       feesEnabled: market.feesEnabled,

@@ -6,6 +6,7 @@ import {
 import type { MarketInfo } from '@polymarket/bindings/clob';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { UnexpectedResponseError } from '../../errors';
+import { getTickTable } from '../../tick-table';
 import { OrderMetadataCache } from './cache';
 
 const TOKEN_YES = TokenIdSchema.parse('111');
@@ -124,6 +125,26 @@ describe('OrderMetadataCache', () => {
     expect(deps.fetchMarket).toHaveBeenCalledTimes(3);
   });
 
+  it('refreshes the tick table together with the tick size', async () => {
+    const { cache, deps } = createCache();
+    const tickTable = getTickTable({ tickSize: 0.001 });
+
+    expect((await cache.resolveMarket(TOKEN_YES)).tickTable).toBeUndefined();
+    deps.fetchMarket.mockResolvedValueOnce({
+      ...market,
+      tickSize: 0.001,
+      tickTable,
+    });
+    await cache.fetchCurrentMarket(TOKEN_YES);
+
+    expect(await cache.resolveMarket(TOKEN_YES)).toEqual({
+      feeInfo: market.feeInfo,
+      negRisk: false,
+      tickSize: 0.001,
+      tickTable,
+    });
+  });
+
   it('caches builder taker fees until the metadata TTL expires', async () => {
     vi.useFakeTimers();
     const { cache, deps } = createCache();
@@ -144,7 +165,7 @@ describe('OrderMetadataCache', () => {
 function createCache() {
   const deps = {
     fetchBuilderTakerFeeRate: vi.fn(async () => 0.01),
-    fetchMarket: vi.fn(async () => market),
+    fetchMarket: vi.fn(async (): Promise<MarketInfo> => market),
     resolveCondition: vi.fn(async () => CONDITION_ID),
   };
 

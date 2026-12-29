@@ -22,6 +22,7 @@ import {
 import {
   resolveOrderExchangeAddress,
   validatePriceOnTickGrid,
+  validatePriceOnTickTable,
 } from './context';
 import type { ScaledPrice } from './fixed';
 import type { OrderDraft, PrepareLimitOrderRequest } from './types';
@@ -144,7 +145,7 @@ function buildLimitOrderContext(
   params: ResolveLimitOrderContextParams,
   metadata: OrderMarketMetadata,
 ): LimitOrderContext {
-  const price = validateExactPriceOnTickGrid(params.price, metadata.tickSize);
+  const price = validateExactPrice(params.price, metadata);
 
   return {
     exchangeAddress: resolveOrderExchangeAddress(
@@ -159,12 +160,14 @@ function buildLimitOrderContext(
   };
 }
 
-function validateExactPriceOnTickGrid(
+function validateExactPrice(
   price: number,
-  tickSize: TickSizeValue,
+  { tickSize, tickTable }: OrderMarketMetadata,
 ): ScaledPrice {
   try {
-    return validatePriceOnTickGrid(price, tickSize);
+    return tickTable
+      ? validatePriceOnTickTable(price, tickTable)
+      : validatePriceOnTickGrid(price, tickSize);
   } catch (error) {
     if (!(error instanceof UserInputError)) {
       throw error;

@@ -11,6 +11,7 @@ import {
   TickSizeValueSchema,
   type TokenId,
 } from '../shared';
+import { OptionalTickTableSchema, type TickTable } from '../tick-table';
 
 export const MidpointSchema = z.object({
   mid: DecimalStringSchema,
@@ -135,11 +136,13 @@ export const MarketInfoSchema = z
     mts: TickSizeValueSchema,
     nr: z.boolean().optional(),
     t: z.array(MarketTokenSchema),
+    tick_table: OptionalTickTableSchema,
   })
-  .transform(({ fd, mts, nr, t }) => ({
+  .transform(({ fd, mts, nr, t, tick_table }) => ({
     feeInfo: fd ?? { rate: 0, exponent: 0 },
     negRisk: nr ?? false,
     tickSize: mts,
+    tickTable: tick_table,
     tokens: t,
   })) satisfies z.ZodType<MarketInfo>;
 
@@ -155,7 +158,10 @@ export type MarketToken = {
 export type MarketInfo = {
   feeInfo: MarketFeeInfo;
   negRisk: boolean;
+  /** Finest price step; with a `tickTable` not every multiple is a valid price. */
   tickSize: TickSizeValue;
+  /** Price steps by range. Without one, `tickSize` applies at every price. */
+  tickTable?: TickTable | null;
   tokens: MarketToken[];
 };
 export type FetchMarketInfoResponse = MarketInfo;
