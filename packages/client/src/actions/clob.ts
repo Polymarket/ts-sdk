@@ -233,6 +233,9 @@ export const FetchTickSizeError = makeErrorGuard(
  * Fetches the minimum price tick size for an exchange asset's order book.
  *
  * @remarks
+ * On a market with a tick table this is the finest price step, so not every
+ * multiple of it is a valid price.
+ *
  * This is a low-level function. Most SDK consumers should prefer the client instance API.
  *
  * @throws {@link FetchTickSizeError}

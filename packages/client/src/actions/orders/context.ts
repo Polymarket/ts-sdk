@@ -1,9 +1,14 @@
-import type { ClobAssetId, TickSizeValue } from '@polymarket/bindings';
+import type {
+  ClobAssetId,
+  TickSizeValue,
+  TickTable,
+} from '@polymarket/bindings';
 import type { EvmAddress } from '@polymarket/types';
 import { invariant } from '@polymarket/types';
 import type { BaseSecureClient } from '../../clients';
 import { UserInputError } from '../../errors';
 import { isV2PositionId } from '../../protocol';
+import { resolveTickRange } from '../../tick-table';
 import { FIXED_SCALE, type ScaledPrice, toScaledPrice } from './fixed';
 
 export type RoundingConfig = {
@@ -58,6 +63,33 @@ export function validatePriceOnTickGrid(
   if (scaledPrice % scaledTick !== 0n) {
     throw new UserInputError(
       `${price} must be a multiple of tick size ${tickSize}.`,
+    );
+  }
+
+  return scaledPrice;
+}
+
+/**
+ * Normalizes a user-supplied order price to six-decimal fixed point and
+ * validates it against the step of the tick table range it falls in.
+ *
+ * @internal
+ */
+export function validatePriceOnTickTable(
+  price: number,
+  tickTable: TickTable,
+): ScaledPrice {
+  const scaledPrice = toScaledPrice(price);
+
+  if (scaledPrice <= 0n || scaledPrice >= FIXED_SCALE) {
+    throw new UserInputError('must be greater than 0 and less than 1.');
+  }
+
+  const { start, end, increment } = resolveTickRange(scaledPrice, tickTable);
+
+  if (scaledPrice % toScaledPrice(Number(increment)) !== 0n) {
+    throw new UserInputError(
+      `${price} must be a multiple of ${increment}, the tick size from ${start} to ${end}.`,
     );
   }
 

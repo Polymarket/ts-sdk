@@ -99,5 +99,12 @@ export type {
   ServiceClientResponseType,
 } from './ServiceClient';
 export { ServiceClientRequestError } from './ServiceClient';
+export {
+  getTickTable,
+  isValidPrice,
+  nextTick,
+  prevTick,
+  roundToValidPrice,
+} from './tick-table';
 export * from './types';
 export { type AccountIdentity, SignerType } from './wallet';

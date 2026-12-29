@@ -1,6 +1,7 @@
 import { OrderSide, OrderType, type TickSizeValue } from '@polymarket/bindings';
 import { describe, expect, it, vi } from 'vitest';
 import { UserInputError } from '../../errors';
+import { getTickTable, roundToValidPrice } from '../../tick-table';
 import type { OrderMarketMetadata } from './cache';
 import { FIXED_SCALE, toScaledPrice } from './fixed';
 import {
@@ -237,6 +238,51 @@ describe('protected market order amounts', () => {
     });
     expect(deps.fetchCurrentMarket).toHaveBeenCalledTimes(1);
     expect(deps.resolveBuilderTakerFeeRate).not.toHaveBeenCalled();
+  });
+
+  it('signs a price that rounds onto the tick table in the user favour', async () => {
+    const tickTable = getTickTable({
+      tickSize: 0.001,
+      tickTable: {
+        ranges: [
+          { start: '0', end: '0.1', increment: '0.001' },
+          { start: '0.1', end: '0.9', increment: '0.01' },
+          { start: '0.9', end: '1', increment: '0.001' },
+        ],
+      },
+    });
+    const deps = createProtectedDeps({ ...metadata(0.001), tickTable });
+
+    for (let tick = 1; tick < 1000; tick += 1) {
+      const price = tick / 1000;
+      const buy = await resolveProtectedMarketOrderAmounts(
+        buyParams({ amount: 25, maxPrice: price }),
+        deps,
+      );
+      const sell = await resolveProtectedMarketOrderAmounts(
+        PrepareMarketOrderParamsSchema.parse({
+          tokenId: '123',
+          side: OrderSide.SELL,
+          shares: 25,
+          minPrice: price,
+        }),
+        deps,
+      );
+
+      for (const [side, dollars, shares] of [
+        [OrderSide.BUY, buy.amounts.offeredAmount, buy.amounts.requestedAmount],
+        [
+          OrderSide.SELL,
+          sell.amounts.requestedAmount,
+          sell.amounts.offeredAmount,
+        ],
+      ] as const) {
+        expect(
+          roundToValidPrice(Number(dollars) / Number(shares), tickTable, side),
+        ).toBe(roundToValidPrice(price, tickTable, side));
+      }
+    }
+    expect(deps.fetchCurrentMarket).not.toHaveBeenCalled();
   });
 
   it('reports the existing public error type when safe sizing is impossible', async () => {
